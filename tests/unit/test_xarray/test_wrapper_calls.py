@@ -514,7 +514,7 @@ def test_plot_wrappers_forward_calls(
             "nrows": 1,
             "ncols": 1,
             "dpi": 120,
-            "resample_interpolation": "linear",
+            "resample_interpolation": "auto",
             "resample_fill_value": None,
         },
     )
