@@ -24,7 +24,7 @@ Current development version for the next ConfUSIus release.
   `plot_contours` and the `fusi.plot.*` wrappers expose the same parameters;
   `resample_interpolation` now defaults to `"auto"` (`"nearest"` for integer
   dtype, `"linear"` otherwise) instead of `"linear"`
-  ([#TBD-PR](https://github.com/confusius-tools/confusius/pull/TBD-PR)).
+  ([#497](https://github.com/confusius-tools/confusius/pull/497)).
 
 ### :bug: Fixes
 
@@ -35,7 +35,7 @@ Current development version for the next ConfUSIus release.
   over a volume plotted with `resample_fill_value=np.nan` no longer raises (or,
   before [#481](https://github.com/confusius-tools/confusius/pull/481), outlined
   the field of view as a phantom label)
-  ([#TBD-PR](https://github.com/confusius-tools/confusius/pull/TBD-PR)).
+  ([#497](https://github.com/confusius-tools/confusius/pull/497)).
 
 ## 0.11.0
 
