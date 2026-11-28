@@ -111,10 +111,10 @@ the original affine parameters.
 
 ## Multiple probe poses
 
-The `pose` dimension selects geometry; ConfUSIus uses it to represent probe poses,
-not components or repetitions. It requires `voxel_to_world.shape == (npose, 4, 4)`,
-even for a single probe pose. Spatial scale magnitudes must agree across grids;
-origins and orientations may differ, and identical affines are valid. Do not
+The `pose` dimension identifies probe poses. Use one `(4, 4)` voxel-to-world
+affine when all poses share a grid, including a recording with a single pose.
+When the grid varies by pose, supply an `(npose, 4, 4)` stack. Spatial scale
+magnitudes must agree across these grids. Origins and orientations may differ. Do not
 silently resample mismatched grids. Leading dimensions may have any order;
 optional canonicalization places extra axes first and keeps `time` and `pose` in their input order.
 
@@ -131,8 +131,8 @@ may share a 1D time coordinate:
 sweep. Determine it from the acquisition protocol rather than relying on the fallback
 inferred from inter-pose timing.
 
-World coordinates depend on `(pose, k, j, i)`. Select one pose before world-coordinate
-selection. For time-label selection:
+With per-pose geometry, select one pose before world-coordinate selection.
+With per-pose timestamps, select one pose before time-label selection:
 
 ```python
 one = data.isel(pose=0).set_xindex("time")

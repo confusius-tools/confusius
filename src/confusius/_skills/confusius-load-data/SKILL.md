@@ -78,8 +78,8 @@ convert the full affine instead.
 
 Spacing must be positive. Units label coordinates but do not convert them. See [geometry
 details](references/geometry.md) for affine conversions, rotations, cropping, defaults,
-and multi-pose acquisitions. A `pose` dimension requires one affine per pose and, for
-recordings, pose-dependent timestamps.
+and multi-pose acquisitions. Poses on one grid can share a single affine. Supply a stack
+when the grid varies by pose and per-pose timestamps when acquisition times differ.
 
 For example, suppose two NPY exports share a spatial grid stored in
 `(i, j, k)` order, with spacing and origin metadata in `(x, y, z)` order:
