@@ -63,8 +63,8 @@ else gridded in space. A VoxelData array is **always**:
   `attrs["affines"]`. Zarr I/O serializes them under
   `voxel_to_world_named_affines`, with ordered dependencies in
   `voxel_to_world_geometry_dims`, and reconstructs the index on load. NIfTI sidecars
-  retain their wire-format `ConfUSIusAffines` mapping. B-spline initialization is
-  transform metadata (`attrs["bspline_initialization"]`), not a named world frame.
+  retain their wire-format `ConfUSIusAffines` mapping. A B-spline control grid stores its optional
+  fixed-to-moving affine initialization in `.vd.affines["bspline_initialization"]`.
 
 Every 3D spatial array in the codebase must be VoxelData. Use these terms
 consistently in code, docstrings, and docs:

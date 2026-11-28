@@ -24,8 +24,6 @@ from confusius._napari._registration._panel_transforms import (
     refresh_transform_controls,
 )
 from confusius._napari._registration._transform_payloads import (
-    _deserialize_bspline_dataarray,
-    _serialize_bspline_dataarray,
     get_affine_transform_from_payload,
     get_bspline_transform_from_payload,
     get_input_grid_from_payload,
@@ -182,11 +180,24 @@ class TestRefreshLayers:
 
 
 class TestTransformPayloads:
-    def test_bspline_payload_round_trip_preserves_string_component_coords(self):
+    def test_bspline_payload_round_trip_preserves_geometry(self, tmp_path):
         transform = _make_bspline_transform()
-
-        payload = _serialize_bspline_dataarray(transform)
-        roundtripped = _deserialize_bspline_dataarray(payload)
+        init = np.eye(4)
+        init[:3, 3] = [1.0, -2.0, 3.0]
+        transform = transform.vd.set_affine("bspline_initialization", init)
+        payload = make_bspline_transform_payload(
+            transform,
+            reference=transform.isel(component=0, drop=True),
+            source_layer_name="moving",
+            target_layer_name="fixed",
+            operation="register_volume",
+            transform_model="bspline",
+            metric="correlation",
+            diagnostics=_FakeDiagnostics(),
+        )
+        path = tmp_path / "transform.nii.gz"
+        save_transform_payload(path, payload)
+        roundtripped = get_bspline_transform_from_payload(load_transform_payload(path))
 
         np.testing.assert_array_equal(
             roundtripped.coords["component"].values, ["k", "j", "i"]
@@ -198,6 +209,10 @@ class TestTransformPayloads:
             roundtripped.coords["x"].isel(k=0, j=0).values, [0.0, 0.1, 0.2, 0.3]
         )
         np.testing.assert_allclose(roundtripped.values, transform.values)
+        np.testing.assert_array_equal(
+            roundtripped.vd.affines["bspline_initialization"],
+            transform.vd.affines["bspline_initialization"],
+        )
 
 
 class TestOperationMode:

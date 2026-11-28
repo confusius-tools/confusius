@@ -20,7 +20,7 @@ Current development version for the next ConfUSIus release.
   place with the [metadata migration script](downloads/migrate_voxeldata_zarr.py).
   Run `python migrate_voxeldata_zarr.py recording.zarr` with the store closed
   to other writers. It records the affine dependencies, moves named frames
-  and B-spline initialization to their new metadata fields, and refreshes
+  into the VoxelData index metadata, and refreshes
   consolidated metadata when present. Signal chunks are untouched. This script
   applies to the ordinary array format in Zarr v2 and v3
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
@@ -29,7 +29,12 @@ Current development version for the next ConfUSIus release.
   `.fusi.direction`. Named world frames live on the VoxelData index and are
   managed with `.vd.set_affine` and read with `.vd.affines[name]`, not DataArray attributes
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Probe positions use `pose` with `geometry_dims=("pose",)`. Leading dimensions
+- B-spline control grids store their optional fixed-to-moving affine in
+  `.vd.affines["bspline_initialization"]`. Registration uses it when reconstructing
+  the complete transform for resampling
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- Probe positions use `pose`. A shared grid uses `geometry_dims=()`, and
+  per-pose grids use `geometry_dims=("pose",)`. Leading dimensions
   may appear in any order. Canonicalization places extra dimensions first and
   preserves the relative order of `time` and `pose`, including on Zarr save
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).

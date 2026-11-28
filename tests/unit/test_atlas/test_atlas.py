@@ -722,11 +722,7 @@ class TestNonlinearMesh:
             "confusius.atlas._world_to_base_transform.sample_displacement_field_like",
             lambda transform, ref: field,
         )
-        bspline = xr.DataArray(
-            np.zeros((2, 2, 2, 3)),
-            dims=["cz", "cy", "cx", "comp"],
-            attrs={"type": "bspline_transform"},
-        )
+        bspline = xr.zeros_like(field).assign_attrs(type="bspline_transform", order=3)
         ds = _with_world_to_base_transform(atlas_ds, bspline)
 
         warped, _ = ds.atlas.get_meshes(997)["root"]
@@ -909,7 +905,7 @@ class TestTransformComposition:
         field = _field_on_grid(reference, data)
         init = np.eye(4)
         init[2, 3] = 0.01  # its inverse seeds the iteration near the true pre-image
-        field.attrs["bspline_initialization"] = init
+        field = field.vd.set_affine("bspline_initialization", init)
         ds = _with_world_to_base_transform(atlas_ds, field)
 
         warped, _ = ds.atlas.get_meshes(997)["root"]
@@ -938,11 +934,7 @@ class TestTransformComposition:
             "confusius.atlas._world_to_base_transform.sample_displacement_field_like",
             lambda transform, ref: field,
         )
-        bspline = xr.DataArray(
-            np.zeros((2, 2, 2, 3)),
-            dims=["cz", "cy", "cx", "comp"],
-            attrs={"type": "bspline_transform"},
-        )
+        bspline = xr.zeros_like(field).assign_attrs(type="bspline_transform", order=3)
         ds = _with_world_to_base_transform(atlas_ds, bspline)
         affine = np.eye(4)
         affine[2, 3] = 0.02

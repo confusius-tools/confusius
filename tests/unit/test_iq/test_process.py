@@ -1588,8 +1588,12 @@ class TestProcessIqToBmode:
         self, sample_voxeldata_iq_dataarray
     ):
         """Output carries over the input's voxel-to-world geometry, not just its shape."""
+        probe = np.eye(4)
+        probe[:3, 3] = (1, 2, 3)
+        iq = sample_voxeldata_iq_dataarray.vd.set_affine("probe", probe)
+        iq = iq.vd.set_affine("scanner", np.eye(4))
         result = process_iq_to_bmode(
-            sample_voxeldata_iq_dataarray,
+            iq,
             bmode_window_width=10,
             bmode_window_stride=5,
         )
@@ -1599,3 +1603,6 @@ class TestProcessIqToBmode:
             result.vd.voxel_to_world,
             sample_voxeldata_iq_dataarray.vd.voxel_to_world,
         )
+        assert result.vd.affines.keys() == iq.vd.affines.keys()
+        for name, affine in iq.vd.affines.items():
+            assert_allclose(result.vd.affines[name], affine)

@@ -13,6 +13,7 @@ from confusius._utils.geometry import (
     get_affine_direction_matrix,
     get_voxel_to_world_affine,
 )
+from confusius.io import load, save
 from confusius.registration._utils import (
     get_defined_spatial_spacing,
     initialize_single_slice_rigid_transform,
@@ -1597,7 +1598,7 @@ class TestInitialization:
         )
         assert diagnostics.status == "completed"
         assert isinstance(bspline_tx, xr.DataArray)
-        assert "bspline_initialization" in bspline_tx.attrs
+        assert_array_equal(bspline_tx.vd.affines["bspline_initialization"], pre_affine)
 
     def test_bspline_without_affine_initialization_has_no_pre_affine(
         self, sample_voxeldata_2d_registration
@@ -1614,6 +1615,41 @@ class TestInitialization:
         assert isinstance(bspline_tx, xr.DataArray)
         affines = bspline_tx.vd.affines
         assert "bspline_initialization" not in affines
+
+    @pytest.mark.filterwarnings(
+        "ignore:The data type .*FixedLengthUTF32.*:zarr.errors.UnstableSpecificationWarning"
+    )
+    @pytest.mark.parametrize("suffix", [".nii.gz", ".zarr"])
+    def test_initialized_bspline_roundtrip_preserves_displacement(
+        self, tmp_path, suffix
+    ):
+        """Sampling the saved grid reproduces the original fixed-to-moving transform."""
+        import SimpleITK as sitk
+
+        spline = sitk.BSplineTransformInitializer(
+            sitk.Image([8, 8, 8], sitk.sitkFloat32), [1, 1, 1]
+        )
+        coefficients = np.zeros((3, spline.GetNumberOfParameters() // 3))
+        coefficients[0] = 0.5
+        spline.SetParameters(coefficients.ravel())
+        affine = np.eye(4)
+        affine[0, 0] = 2.0
+        affine[1, 3] = 3.0
+        path = tmp_path / f"transform{suffix}"
+        save(sitk_bspline_to_dataarray(spline, pre_affine=affine), path)
+
+        with load(path) as restored:
+            field = sample_displacement_field(
+                restored,
+                shape=(2, 2, 2),
+                spacing=(1, 1, 1),
+                origin=(0, 0, 0),
+                dims=("k", "j", "i"),
+            )
+        for point in np.ndindex(2, 2, 2):
+            refined = spline.TransformPoint(point)
+            expected = affine[:3, :3] @ refined + affine[:3, 3] - point
+            assert_allclose(field.values[(slice(None), *point)], expected, atol=1e-6)
 
     def test_center_moments_uses_moments_initializer(
         self, sample_voxeldata_2d_registration, monkeypatch

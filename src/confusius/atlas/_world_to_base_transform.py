@@ -341,7 +341,7 @@ def _apply_world_to_base_transform(
         field = sample_displacement_field_like(transform, template)
 
     initial_guess_affine: npt.NDArray[np.float64] | None = None
-    pre_affine = transform.attrs.get("bspline_initialization")
+    pre_affine = transform.vd.affines.get("bspline_initialization")
     if pre_affine is not None:
         initial_guess_affine = cast(
             npt.NDArray[np.float64],

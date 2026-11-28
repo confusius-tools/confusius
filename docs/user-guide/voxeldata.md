@@ -211,9 +211,10 @@ coordinate systems:
   space through affine transforms stored in `.vd.affines`.
 
 For most recordings, one voxel-to-world affine defines one world grid for the whole
-DataArray. Multi-pose acquisitions are the main exception: they carry one affine per
-`pose`, so `(x, y, z)` become pose-dependent coordinates and a scalar `pose` selection
-is required before selecting by world coordinate.
+DataArray. Poses on the same grid can share one affine. When the grid varies by
+pose, supply one affine per pose. The world coordinates then depend on `pose`:
+select a pose before selecting by world coordinate. Consolidating a spatial sweep
+requires distinct grid positions along the sweep axis.
 
 Each space feeds the next: array position gets a voxel label, a voxel label gets a world
 coordinate, and a world coordinate can reach any number of reference spaces:

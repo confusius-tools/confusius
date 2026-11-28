@@ -664,11 +664,10 @@ def register_volume(
         dense deformation field. The first dimension is `component` with length 3,
         followed by spatial dimensions in ConfUSIus order (`("k", "j", "i")`). The
         coordinate values along each spatial axis are
-        the world positions of the control points. Attributes include `type =
-        "bspline_transform"`, the spline `order`, and the control-grid `direction`
-        matrix. When an affine `initialization` was also supplied, the DataArray also
-        includes `attrs["bspline_initialization"]` so that the full
-        composite transform (pre-affine + B-spline) can be reconstructed for later
+        the world positions of the control points. The spline order is stored in
+        `attrs["order"]` and the control-grid orientation is available through
+        `.vd.direction`. When supplied, `.vd.affines["bspline_initialization"]`
+        holds the fixed-to-moving affine applied to the output of the spline during
         resampling.
     diagnostics : confusius.registration.RegistrationDiagnostics
         Per-iteration metric values, final metric value, iteration count, and the

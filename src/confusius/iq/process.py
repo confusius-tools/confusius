@@ -97,10 +97,7 @@ def _attach_iq_output_geometry(
     """Build a processed-IQ output DataArray, carrying over `iq`'s voxel-to-world geometry.
 
     Processing only ever resamples the `time` axis (via sliding windows); the spatial
-    voxel dims and their sizes are always unchanged from `iq`. Copying `iq.coords["z"]`
-    (etc.) directly into a fresh `xr.DataArray(coords=...)` call would silently drop
-    the `VoxelToWorldIndex` backing those derived coordinates, so the voxel dims are
-    reattached explicitly here via `attach_voxel_to_world_index`.
+    voxel labels, grid affine, units, and named world frames are copied from `iq`.
 
     Parameters
     ----------
@@ -132,6 +129,7 @@ def _attach_iq_output_geometry(
         j=iq.coords["j"],
         i=iq.coords["i"],
         voxel_to_world=get_voxel_to_world_affine(iq),
+        affines=iq.vd.affines,
         units=get_voxel_to_world_units(iq),
         name=name,
         attrs=attrs,

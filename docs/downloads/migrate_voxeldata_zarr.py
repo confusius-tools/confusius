@@ -47,17 +47,6 @@ def migrate(path: Path) -> None:
             raise ValueError("Expected a shared affine or one affine per pose.")
 
         frames = dict(attrs.pop("affines", {}))
-        if "bspline_initialization" in frames and (
-            attrs.get("transform_type") == "bspline_transform"
-            or attrs.get("type") == "bspline_transform"
-        ):
-            initial = frames.pop("bspline_initialization")
-            if (
-                "bspline_initialization" in attrs
-                and attrs["bspline_initialization"] != initial
-            ):
-                raise ValueError("Conflicting B-spline initializations.")
-            attrs["bspline_initialization"] = initial
         for name, matrix in [("voxel_to_world", affine), *frames.items()]:
             values = np.asarray(matrix, dtype=float)
             if (

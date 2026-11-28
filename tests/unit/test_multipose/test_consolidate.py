@@ -332,6 +332,19 @@ class TestConsolidatePoses:
         with pytest.raises(ValueError, match="no pose-dependent primary geometry"):
             consolidate_poses(da)
 
+    def test_affines_indexed_by_view_do_not_define_a_pose_sweep(self):
+        """A stack varying across views can still be shared across probe poses."""
+        affines = np.stack([np.eye(4), np.eye(4)])
+        affines[1, 0, 3] = 1
+        data = create_voxeldata(
+            np.zeros((2, 2, 1, 2, 2)),
+            dims=("view", "pose", "k", "j", "i"),
+            voxel_to_world=affines,
+            geometry_dims=("view",),
+        )
+        with pytest.raises(ValueError, match="no pose-dependent primary geometry"):
+            consolidate_poses(data)
+
     def test_irregular_positions_raises(self, scan_3d_irregular_path: Path) -> None:
         """consolidate_poses raises ValueError when positions are not regularly spaced."""
         da = load_scan(scan_3d_irregular_path)
@@ -537,8 +550,7 @@ class TestConsolidatePoses:
         """
         npose = 3
         data = np.random.default_rng(11).random((npose, 2, 4, 3))
-        # A genuine per-pose stack (satisfying create_voxeldata's pose invariant)
-        # where every pose is numerically identical -- not really pose-dependent.
+        # A per-pose stack can still describe coincident grids.
         affine = np.diag([0.2, 0.2, 0.2, 1.0])
         da = create_voxeldata(
             data,

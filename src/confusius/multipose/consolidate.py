@@ -229,7 +229,7 @@ def consolidate_poses(
     voxel_dims = list(get_voxel_to_world_spatial_dims(da))
 
     affine = get_voxel_to_world_affine(da)  # (npose, 4, 4) when pose-dependent.
-    if affine.ndim != 3:
+    if da.vd.geometry_dims != ("pose",):
         raise ValueError(
             "DataArray has no pose-dependent primary geometry; consolidate_poses "
             "requires a pose-dependent VoxelToWorldIndex (see "
