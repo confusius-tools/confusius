@@ -430,12 +430,10 @@ class SignalPanel(QWidget):
     def _on_cursor_toggled(self, checked: bool) -> None:
         """Connect or disconnect the x-axis step event and update the plotter."""
         if checked:
-            self._viewer.dims.events.current_step.connect(self._on_xaxis_step_changed)
+            self._viewer.dims.events.point.connect(self._on_xaxis_step_changed)
         else:
             try:
-                self._viewer.dims.events.current_step.disconnect(
-                    self._on_xaxis_step_changed
-                )
+                self._viewer.dims.events.point.disconnect(self._on_xaxis_step_changed)
             except RuntimeError:
                 pass
         if self._plotter is not None:
@@ -679,7 +677,9 @@ class SignalPanel(QWidget):
     def _on_xaxis_changed(self) -> None:
         """Handle x-axis dimension selection change."""
         self._cached_xaxis_dim_index = None
-        self._apply_settings()
+        dim = self._xaxis_combo.currentText()
+        if self._plotter is not None and dim:
+            self._plotter.set_xaxis_dim(dim)
 
     def _spatial_info(self) -> tuple[tuple[int, ...], dict[str, Any]] | None:
         """Return the spatial shape and layer geometry of the first signal layer.

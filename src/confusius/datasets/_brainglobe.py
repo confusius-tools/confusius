@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import warnings
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import dask.array as da
 import numpy as np
@@ -117,123 +117,30 @@ def _fetch_all_meshes(atlas: BrainGlobeAtlas) -> None:
         raise
 
 
-def _load_lazy_ngff_array(
-    atlas: BrainGlobeAtlas, location: str, name: str, pyramid_level: int
-) -> da.Array:
-    """Lazily load one BrainGlobe v3 zarr array as a Dask array.
+def _volume_level_dirs(atlas: BrainGlobeAtlas) -> list[Path]:
+    """Locate the cached Zarr pyramid level of each atlas volume read from disk.
 
-    `brainglobe_atlasapi.core.Atlas.template`/`.annotation`/`.hemispheres`
-    resolve the on-disk zarr path, download it if missing, then call
-    `.compute()` before returning — there is no public lazy-loading entry
-    point (see [brainglobe/brainglobe-atlasapi#882](https://github.com/brainglobe/brainglobe-atlasapi/issues/882)).
-    This reimplements that resolve/download logic but stops short of
-    `.compute()`, so it depends on `BrainGlobeAtlas` v3 internals
-    (`root_dir`, `metadata`, `fs`, the `_template_pyramid_level`/
-    `_annotation_pyramid_level` attrs) that aren't part of BrainGlobe's public
-    API and may change without notice.
+    BrainGlobe has no public query for "is this volume downloaded", so this mirrors
+    where `BrainGlobeAtlas.template`/`.annotation`/`.hemispheres` look before they
+    download: it depends on `BrainGlobeAtlas` v3 internals (`root_dir`, `metadata`,
+    the `_template_pyramid_level`/`_annotation_pyramid_level` attrs) that may change
+    without notice. Reads the store metadata only, never the voxels.
 
     Parameters
     ----------
     atlas : brainglobe_atlasapi.bg_atlas.BrainGlobeAtlas
         An already-loaded
         [`BrainGlobeAtlas`][brainglobe_atlasapi.bg_atlas.BrainGlobeAtlas] instance.
-    location : str
-        Atlas-relative directory containing the zarr store, e.g.
-        `atlas.metadata["annotation_set"]["location"][1:]`.
-    name : str
-        Zarr store directory name, e.g. `brainglobe_atlasapi.descriptors.V3_ANNOTATION_NAME`.
-    pyramid_level : int
-        Resolution pyramid level to load, e.g. `atlas._annotation_pyramid_level`.
 
     Returns
     -------
-    dask.array.Array
-        Lazy array for the requested resolution level, not yet computed.
-    """
-    from brainglobe_atlasapi.descriptors import remote_url_s3
-    from fsspec.callbacks import TqdmCallback
-
-    multiscale, dataset_path, resolution_path = _open_ngff_level(
-        atlas, location, name, pyramid_level
-    )
-    if not _ngff_level_is_on_disk(resolution_path):
-        remote_path = remote_url_s3.format(f"{location}/{name}/{dataset_path}/")
-        atlas.fs.get(
-            remote_path, resolution_path, recursive=True, callback=TqdmCallback()
-        )
-
-    return multiscale.images[pyramid_level].data
-
-
-def _open_ngff_level(
-    atlas: BrainGlobeAtlas, location: str, name: str, pyramid_level: int
-) -> tuple[Any, str, Path]:
-    """Open a BrainGlobe v3 zarr store and locate one of its pyramid levels on disk.
-
-    Reads the store metadata only, never the voxels.
-
-    Parameters
-    ----------
-    atlas : brainglobe_atlasapi.bg_atlas.BrainGlobeAtlas
-        An already-loaded
-        [`BrainGlobeAtlas`][brainglobe_atlasapi.bg_atlas.BrainGlobeAtlas] instance.
-    location : str
-        Atlas-relative directory containing the zarr store.
-    name : str
-        Zarr store directory name.
-    pyramid_level : int
-        Resolution pyramid level to locate.
-
-    Returns
-    -------
-    multiscale : ngff_zarr.Multiscales
-        The opened multiscale image.
-    dataset_path : str
-        Store-relative path of the level, e.g. `"0"`.
-    resolution_path : pathlib.Path
-        Local directory of the level; its `c` subdirectory holds the chunks once
+    list[pathlib.Path]
+        Local directory of the pyramid level backing `template`, `annotation` and,
+        for asymmetric atlases only, `hemispheres` (BrainGlobe synthesizes symmetric
+        hemispheres in memory). A level's `c` subdirectory holds its chunks once
         downloaded.
     """
     import ngff_zarr as nz
-
-    path = atlas.root_dir / location / name
-    multiscale = nz.from_ngff_zarr(path)
-    dataset_path = multiscale.metadata.datasets[pyramid_level].path
-    return multiscale, dataset_path, path / dataset_path
-
-
-def _ngff_level_is_on_disk(resolution_path: Path) -> bool:
-    """Whether a pyramid level's chunks were downloaded into the BrainGlobe cache.
-
-    Parameters
-    ----------
-    resolution_path : pathlib.Path
-        Local directory of the level, from `_open_ngff_level`.
-
-    Returns
-    -------
-    bool
-        Whether the level's `c` chunk directory exists.
-    """
-    return (resolution_path / "c").exists()
-
-
-def _volume_sources(atlas: BrainGlobeAtlas) -> dict[str, tuple[str, str, int]]:
-    """Locate the zarr pyramid level backing each atlas volume read from disk.
-
-    Parameters
-    ----------
-    atlas : brainglobe_atlasapi.bg_atlas.BrainGlobeAtlas
-        An already-loaded
-        [`BrainGlobeAtlas`][brainglobe_atlasapi.bg_atlas.BrainGlobeAtlas] instance.
-
-    Returns
-    -------
-    dict[str, tuple[str, str, int]]
-        `(location, name, pyramid_level)` arguments for `_load_lazy_ngff_array`,
-        keyed by volume: `template`, `annotation` and, for asymmetric atlases only,
-        `hemispheres` (BrainGlobe synthesizes symmetric hemispheres in memory).
-    """
     from brainglobe_atlasapi.descriptors import (
         V3_ANNOTATION_NAME,
         V3_HEMISPHERES_NAME,
@@ -243,25 +150,21 @@ def _volume_sources(atlas: BrainGlobeAtlas) -> dict[str, tuple[str, str, int]]:
     metadata = atlas.metadata
     template_location = metadata["annotation_set"]["template"]["location"][1:]
     annotation_location = metadata["annotation_set"]["location"][1:]
-    sources = {
-        "template": (
-            template_location,
-            V3_TEMPLATE_NAME,
-            atlas._template_pyramid_level,
-        ),
-        "annotation": (
-            annotation_location,
-            V3_ANNOTATION_NAME,
-            atlas._annotation_pyramid_level,
-        ),
-    }
+    sources = [
+        (template_location, V3_TEMPLATE_NAME, atlas._template_pyramid_level),
+        (annotation_location, V3_ANNOTATION_NAME, atlas._annotation_pyramid_level),
+    ]
     if not metadata["symmetric"]:
-        sources["hemispheres"] = (
-            annotation_location,
-            V3_HEMISPHERES_NAME,
-            atlas._annotation_pyramid_level,
+        sources.append(
+            (annotation_location, V3_HEMISPHERES_NAME, atlas._annotation_pyramid_level)
         )
-    return sources
+
+    level_dirs = []
+    for location, name, pyramid_level in sources:
+        path = atlas.root_dir / location / name
+        dataset_path = nz.from_ngff_zarr(path).metadata.datasets[pyramid_level].path
+        level_dirs.append(path / dataset_path)
+    return level_dirs
 
 
 def is_brainglobe_atlas_cached(atlas_name: str) -> bool:
@@ -295,11 +198,10 @@ def is_brainglobe_atlas_cached(atlas_name: str) -> bool:
     # cache listing first so this stays offline.
     if atlas_name not in get_downloaded_atlases():
         return False
-    atlas = BrainGlobeAtlas(atlas_name, check_latest=False)  # ty: ignore[invalid-argument-type]
-    return all(
-        _ngff_level_is_on_disk(_open_ngff_level(atlas, *source)[2])
-        for source in _volume_sources(atlas).values()
-    )
+    # `BrainGlobeAtlas` types `atlas_name` as a Literal of every known atlas name;
+    # any str is accepted here so new atlases work without a stub bump.
+    atlas = BrainGlobeAtlas(atlas_name, check_latest=False)  # ty: ignore[no-matching-overload]
+    return all((level_dir / "c").exists() for level_dir in _volume_level_dirs(atlas))
 
 
 def _build_dataset_from_brainglobe(atlas: BrainGlobeAtlas) -> xr.Dataset:
@@ -316,7 +218,7 @@ def _build_dataset_from_brainglobe(atlas: BrainGlobeAtlas) -> xr.Dataset:
     xarray.Dataset
         Atlas Dataset with data variables `template`, `annotation`, and `hemispheres`
         on a common voxel-to-world `(k, j, i)` grid, with world `z`/`y`/`x` coordinates
-        in millimetres.
+        in millimetres. Data variables stay backed by lazy `dask.array.Array` data.
     """
     metadata = atlas.metadata
     resolution_mm = [r * 1e-3 for r in metadata["resolution"]]
@@ -339,13 +241,10 @@ def _build_dataset_from_brainglobe(atlas: BrainGlobeAtlas) -> xr.Dataset:
             attrs=attrs,
         )
 
-    sources = _volume_sources(atlas)
-    template_data = _load_lazy_ngff_array(atlas, *sources["template"])
-    template = _build(template_data.astype(np.float32), {"cmap": "gray"})
+    template = _build(atlas.template.astype(np.float32), {"cmap": "gray"})
 
-    annotation_data = _load_lazy_ngff_array(atlas, *sources["annotation"])
     annotation = _build(
-        annotation_data.view(np.int32),  # type: ignore
+        atlas.annotation.view(np.int32),
         {
             "rgb_lookup": rgb_lookup,
             "roi_labels": roi_labels,
@@ -356,14 +255,8 @@ def _build_dataset_from_brainglobe(atlas: BrainGlobeAtlas) -> xr.Dataset:
 
     world_to_base = np.eye(4)
 
-    if "hemispheres" in sources:
-        hemispheres_data = _load_lazy_ngff_array(atlas, *sources["hemispheres"])
-    else:
-        # Synthesized in-memory from `shape` by BrainGlobe itself, not read from disk —
-        # no laziness to preserve here.
-        hemispheres_data = atlas.hemispheres
     hemispheres = _build(
-        hemispheres_data.view(np.int8),  # type: ignore
+        atlas.hemispheres.view(np.int8),
         {
             "left": int(getattr(atlas, "left_hemisphere_value", 1)),
             "right": int(getattr(atlas, "right_hemisphere_value", 2)),
@@ -431,7 +324,7 @@ def fetch_brainglobe_atlas(
         Atlas Dataset with data variables `template`, `annotation`, and `hemispheres`
         on a common voxel-to-world `(k, j, i)` grid with world `z`/`y`/`x` coordinates
         in millimetres, and the `.atlas` accessor for structure queries, masks, and
-        meshes.
+        meshes. Data variables stay backed by lazy `dask.array.Array` data.
 
     Examples
     --------
@@ -446,5 +339,6 @@ def fetch_brainglobe_atlas(
         atlas_name,
         brainglobe_dir=data_dir,
         check_latest=check_latest,
+        dask=True,
     )
     return _build_dataset_from_brainglobe(bg_atlas)

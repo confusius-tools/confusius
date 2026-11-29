@@ -88,8 +88,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--video",
         type=Path,
         help=(
-            "Path to a video file (.mp4, .mov, .avi) to display side-by-side "
-            "with the first fUSI data file. Requires at least one data file."
+            "Path to a video file (.mp4, .mov, .avi) to open in the video viewer, "
+            "time-synchronized with any fUSI data file loaded."
         ),
     )
     # Importing the template registry here is cheap; `confusius.datasets` is not,
@@ -283,8 +283,8 @@ def run(args: argparse.Namespace, viewer: napari.Viewer | None = None) -> napari
     napari.Viewer
         The viewer with the ConfUSIus widget docked and the requested data
         files added as layers (one layer per file, in the same order as
-        `args.path`; see `_open_paths` for how the layer type is chosen). The
-        first loaded layer is paired with `args.video` if it is also set. The atlas
+        `args.path`; see `_open_paths` for how the layer type is chosen).
+        `args.video`, if set, is opened in the dedicated video viewer. The atlas
         and templates named in `args.atlas` / `args.template` are loaded through
         the Atlas tab in background workers, so their layers appear once the
         downloads finish.
@@ -298,15 +298,11 @@ def run(args: argparse.Namespace, viewer: napari.Viewer | None = None) -> napari
     widget = ConfUSIusWidget(viewer)
     viewer.window.add_dock_widget(widget, name="ConfUSIus")
 
-    layers = _open_paths(viewer, args.path, lazy=args.lazy) if args.path else []
+    if args.path:
+        _open_paths(viewer, args.path, lazy=args.lazy)
 
     if args.video is not None:
-        if not layers:
-            build_parser().error(
-                "--video requires a data file to be specified as well."
-            )
-        video_panel = widget._accordion_panels["Video"]
-        video_panel._add_video(args.video, layers[0])  # type: ignore
+        widget._video_panel.add_video(args.video)
 
     if args.atlas or args.template:
         atlas_panel = widget._accordion_panels["Atlas"]
@@ -350,15 +346,15 @@ def _open_paths(
     *,
     lazy: bool,
 ) -> list[napari.layers.Image | napari.layers.Labels]:
-    """Load each path and add it to the viewer as an image or labels layer.
+    """Load each path and add it to the viewer, with one layer per pose.
 
     Parameters
     ----------
     viewer : napari.Viewer
         Active napari viewer to add the loaded layers to.
     paths : list of pathlib.Path
-        One path per fUSI data file. Each becomes its own layer named after
-        the file's basename.
+        One path per fUSI data file. Layers are named after the file's basename,
+        with a pose suffix for each pose in multipose data.
     lazy : bool
         Whether to keep the data Dask-backed (`True`) or materialise it into
         memory before plotting (`False`).
@@ -380,6 +376,8 @@ def _open_paths(
         if not lazy:
             da = da.compute()
         layer_type = infer_layer_type(da.dtype)
-        _, layer = plot_napari(da, viewer=viewer, name=path.name, layer_type=layer_type)
-        layers.append(layer)
+        _, added_layers = plot_napari(
+            da, viewer=viewer, name=path.name, layer_type=layer_type
+        )
+        layers.extend(added_layers)
     return layers

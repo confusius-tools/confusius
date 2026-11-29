@@ -80,7 +80,7 @@ def test_tour_leaves_a_loaded_atlas_alone(widget, atlas_ds) -> None:
 def test_atlas_steps_follow_data_io(widget) -> None:
     titles = [step.title for step in build_default_tour(widget, is_dark=True)._steps]
     atlas_index = titles.index("Atlas")
-    assert titles[atlas_index - 1] == "Layer Saving"
+    assert titles[atlas_index - 1] == "Layer Export"
     assert titles[atlas_index : atlas_index + 5] == [
         "Atlas",
         "BrainGlobe Atlases",
@@ -88,4 +88,4 @@ def test_atlas_steps_follow_data_io(widget) -> None:
         "Region Masks",
         "fUSI Templates",
     ]
-    assert titles[atlas_index + 5] == "Video"
+    assert titles[atlas_index + 5] == "Signals"

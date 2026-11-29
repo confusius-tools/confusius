@@ -23,6 +23,17 @@ def test_is_dataset_cached_follows_the_recorded_release_inventory(tmp_path):
     assert is_dataset_cached(name, data_dir=tmp_path) is True
 
 
+def test_is_dataset_cached_is_false_for_the_streamed_iq_sample(tmp_path):
+    """The IQ sample keeps only its release inventory on disk, never its data."""
+    root = next(
+        root for name, _, root in _REGISTRY if name == "fetch_sample_beamformed_iq"
+    )
+    (tmp_path / root).mkdir()
+    (tmp_path / root / "s3_index.json").write_text("{}")
+
+    assert is_dataset_cached("fetch_sample_beamformed_iq", data_dir=tmp_path) is False
+
+
 def test_is_dataset_cached_unknown_fetcher_raises(tmp_path):
     with pytest.raises(KeyError, match="Unknown dataset fetcher 'fetch_nope'"):
         is_dataset_cached("fetch_nope", data_dir=tmp_path)
@@ -52,6 +63,17 @@ def test_registry_entries_are_importable():
         assert hasattr(ds, name), f"{name} not found in confusius.datasets"
 
 
+def test_registry_lists_every_exported_fetcher():
+    """Every public fetcher appears in the registry, BrainGlobe atlases excepted."""
+    import confusius.datasets as ds
+
+    # BrainGlobe atlases live in BrainGlobe's own cache, outside the registry.
+    exported = {name for name in ds.__all__ if name.startswith("fetch_")} - {
+        "fetch_brainglobe_atlas"
+    }
+    assert {name for name, _, _ in _REGISTRY} == exported
+
+
 # ---------------------------------------------------------------------------
 # list_datasets()
 # ---------------------------------------------------------------------------
@@ -71,6 +93,10 @@ def test_list_datasets_marks_cached_datasets(tmp_path, capsys):
     cached_name, _, cached_root = _REGISTRY[0]
     (tmp_path / cached_root).mkdir()
     (tmp_path / cached_root / "s3_index.json").write_text("{}")
+
+    sample_cache = tmp_path / "sample-beamformed-iq"
+    sample_cache.mkdir()
+    (sample_cache / "s3_index.json").write_text("{}")
 
     list_datasets(data_dir=tmp_path)
     captured = capsys.readouterr().out

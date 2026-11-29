@@ -21,6 +21,8 @@ from ._pepe_mariani_2026_bids import _TOTAL_SIZE_BYTES as _pepe_mariani_2026_bid
 from ._pereira_2025 import _BIDS_ROOT as _pereira_2025_bids_root
 from ._pereira_2025 import _TOTAL_SIZE_BYTES as _pereira_2025_size
 from ._s3 import _INDEX_FILENAME
+from ._sample_beamformed_iq import _DATASET_ROOT as _sample_beamformed_iq_root
+from ._sample_beamformed_iq import _TOTAL_SIZE_BYTES as _sample_beamformed_iq_size
 from ._utils import get_datasets_dir
 
 _SIZE_UNITS = ("B", "KB", "MB", "GB", "TB")
@@ -57,6 +59,11 @@ _REGISTRY: tuple[RegistryEntry, ...] = (
         "fetch_khallaf_2026",
         _khallaf_2026_size,
         _khallaf_2026_bids_root,
+    ),
+    (
+        "fetch_sample_beamformed_iq",
+        _sample_beamformed_iq_size,
+        _sample_beamformed_iq_root,
     ),
     (
         "fetch_template_brunner_grillet_2021",
@@ -100,7 +107,8 @@ def is_dataset_cached(fetcher_name: str, data_dir: str | Path | None = None) -> 
 
     True once the fetcher named `fetcher_name` has recorded a complete release in the
     cache, so calling it again reads from disk without downloading (unless it is
-    called with `refresh=True`).
+    called with `refresh=True`). Always False for `fetch_sample_beamformed_iq`, which
+    streams its data instead of downloading it.
 
     Parameters
     ----------
@@ -132,9 +140,11 @@ def is_dataset_cached(fetcher_name: str, data_dir: str | Path | None = None) -> 
             f"Unknown dataset fetcher {fetcher_name!r}; expected one of "
             f"{sorted(roots)}."
         )
-    return (
-        get_datasets_dir(data_dir) / roots[fetcher_name] / _INDEX_FILENAME
-    ).is_file()
+    root = roots[fetcher_name]
+    # The streamed IQ sample caches only its release inventory.
+    if root == _sample_beamformed_iq_root:
+        return False
+    return (get_datasets_dir(data_dir) / root / _INDEX_FILENAME).is_file()
 
 
 def list_datasets(data_dir: str | Path | None = None) -> None:
