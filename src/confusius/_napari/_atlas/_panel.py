@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import re
 import warnings
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
 import xarray as xr
 from napari.qt.threading import thread_worker
 from napari.utils.notifications import show_error, show_warning
@@ -432,6 +433,8 @@ class AtlasPanel(QWidget):
         # Volume reads in flight (Make layers lazily unchecked); the atlas progress
         # bar stays up until the last one ends.
         self._volume_reads = 0
+        # Whether a mask computation is running; Load masks stays disabled meanwhile.
+        self._masks_loading = False
         self._atlases_listed = False
         # Last `_list_atlases` result, kept to rebuild the dropdown after a download.
         self._atlas_list: AtlasListing | None = None
@@ -1078,10 +1081,14 @@ class AtlasPanel(QWidget):
             df = lookup
         else:
             try:
-                # Validate here: a half-typed regex such as "VIS(" otherwise surfaces
-                # as a backend-specific error (`re.error` or pyarrow's) from pandas.
-                re.compile(pattern)
-            except re.error:
+                # Validate here: a half-typed regex such as "VIS(" otherwise raises
+                # from pandas on every keystroke. `search` matches on pandas'
+                # pyarrow-backed string columns, whose RE2 engine rejects some
+                # patterns Python's `re` compiles (e.g. "V*+"), so the pattern is
+                # compiled with pyarrow itself. pyarrow generates its compute
+                # functions at import time, which the type checker cannot see.
+                pc.match_substring_regex(pa.array([""]), pattern)  # ty: ignore[missing-attribute]
+            except pa.ArrowInvalid:
                 df = lookup.iloc[0:0]
             else:
                 df = atlas.atlas.search(pattern)
@@ -1100,13 +1107,23 @@ class AtlasPanel(QWidget):
                 continue
             existing.add(region_id)
             _append_table_row(self._selected_table, region_id, acronym, name)
-        self._load_masks_btn.setEnabled(self._selected_table.rowCount() > 0)
+        self._update_masks_controls()
 
     def _remove_regions(self) -> None:
         """Drop the rows selected in the selected table."""
         for row in reversed(_selected_row_indices(self._selected_table)):
             self._selected_table.removeRow(row)
-        self._load_masks_btn.setEnabled(self._selected_table.rowCount() > 0)
+        self._update_masks_controls()
+
+    def _update_masks_controls(self) -> None:
+        """Enable Load masks only with a region selected and no masks being computed.
+
+        The region tables stay usable while masks are computed, so every change to
+        the selection goes through here instead of enabling the button directly.
+        """
+        self._load_masks_btn.setEnabled(
+            not self._masks_loading and self._selected_table.rowCount() > 0
+        )
 
     def _selected_region_ids(self) -> list[int]:
         """Return the structure ids listed in the selected table, in order.
@@ -1119,17 +1136,21 @@ class AtlasPanel(QWidget):
         return [region_id for region_id, _, _ in _table_rows(self._selected_table)]
 
     def _begin_masks_work(self) -> None:
-        self._load_masks_btn.setEnabled(False)
+        self._masks_loading = True
+        self._update_masks_controls()
         self._load_masks_btn.setText("Loading…")
         self._masks_progress.show()
         QApplication.processEvents()
 
     def _end_masks_work(self) -> None:
-        self._load_masks_btn.setEnabled(self._selected_table.rowCount() > 0)
+        self._masks_loading = False
+        self._update_masks_controls()
         self._load_masks_btn.setText("Load masks")
         self._masks_progress.hide()
 
     def _load_masks(self) -> None:
+        if self._masks_loading:
+            return
         atlas = self._atlas
         region_ids = self._selected_region_ids()
         if atlas is None or not region_ids:

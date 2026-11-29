@@ -499,6 +499,20 @@ class TestRegionSearch:
         loaded_panel._search_edit.setText("ch(")
         assert loaded_panel._results_table.rowCount() == 0
 
+    @pytest.mark.parametrize("pattern", ["c*+", "(?#comment)ch"])
+    def test_regex_only_python_accepts_shows_no_rows(
+        self, loaded_panel, pattern
+    ) -> None:
+        """The search runs on pyarrow's regex engine, which rejects these patterns
+        although Python's `re` compiles them."""
+        import re
+
+        re.compile(pattern)
+
+        loaded_panel._search_edit.setText(pattern)
+
+        assert loaded_panel._results_table.rowCount() == 0
+
     def test_no_atlas_leaves_table_empty(self, panel) -> None:
         panel._search_edit.setText("ch")
         assert panel._results_table.rowCount() == 0
@@ -631,6 +645,40 @@ class TestLazyAtlas:
 
 
 class TestMaskLoading:
+    def test_editing_the_selection_while_masks_load_keeps_load_disabled(
+        self, loaded_panel
+    ) -> None:
+        _select_rows(loaded_panel._results_table, [0])
+        loaded_panel._add_regions()
+        loaded_panel._begin_masks_work()
+
+        _select_rows(loaded_panel._results_table, [1])
+        loaded_panel._add_regions()
+        assert not loaded_panel._load_masks_btn.isEnabled()
+        _select_rows(loaded_panel._selected_table, [0])
+        loaded_panel._remove_regions()
+        assert not loaded_panel._load_masks_btn.isEnabled()
+
+        loaded_panel._end_masks_work()
+        assert loaded_panel._selected_table.rowCount() == 1
+        assert loaded_panel._load_masks_btn.isEnabled()
+
+    def test_load_masks_is_ignored_while_masks_load(
+        self, loaded_panel, monkeypatch
+    ) -> None:
+        started: list[tuple] = []
+        monkeypatch.setattr(
+            "confusius._napari._atlas._panel._compute_masks",
+            lambda *args: started.append(args),
+        )
+        _select_rows(loaded_panel._results_table, [0])
+        loaded_panel._add_regions()
+        loaded_panel._begin_masks_work()
+
+        loaded_panel._load_masks()
+
+        assert started == []
+
     def test_left_side_mask_layer(self, loaded_panel, viewer, atlas_ds) -> None:
         loaded_panel._side_combo.setCurrentText("left")
         masks = atlas_ds.atlas.get_masks([10], sides="left")
