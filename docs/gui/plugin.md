@@ -169,7 +169,7 @@ to the atlas space, its layer aligns with the atlas layers.
 
 ### Region masks
 
-With a loaded atlas, the **Region masks**  lists the structures of the atlas.
+With a loaded atlas, the **Region masks** group lists the structures of the atlas.
 
 1. Type a pattern in **Search** to filter the structures. The pattern is a
    case-insensitive regular expression, as in
