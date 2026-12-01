@@ -16,6 +16,7 @@ import pandas as pd
 import xarray as xr
 from sklearn.base import BaseEstimator
 
+from confusius._utils.frames import use_named_affines_like
 from confusius._utils.progress import progress_bar
 from confusius.extract import extract_with_mask, unmask
 from confusius.glm._contrasts import Contrast
@@ -359,7 +360,11 @@ class FirstLevelModel(BaseEstimator):
         # provide one, fall back to an all-True mask covering every voxel, so the
         # masked and unmasked paths share one code path.
         if self.mask is not None:
-            self._effective_mask_: xr.DataArray = self.mask
+            # unmask takes named frames from the mask; a mask built without them
+            # must not strip the frames of the data from the contrast maps.
+            self._effective_mask_: xr.DataArray = use_named_affines_like(
+                self.mask, run_data[0]
+            )
         else:
             mask_template = run_data[0].isel(time=0, drop=True)
             self._effective_mask_ = canonicalize_voxeldata(

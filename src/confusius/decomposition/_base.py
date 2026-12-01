@@ -10,6 +10,7 @@ import xarray as xr
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.utils.validation import check_is_fitted
 
+from confusius._utils.frames import use_named_affines_like
 from confusius.extract import extract_with_mask, unmask
 from confusius.validation import (
     canonicalize_voxeldata,
@@ -362,7 +363,9 @@ class _BaseFUSIDecomposer(BaseEstimator, TransformerMixin):
         self._spatial_sizes_ = {
             dim: np.int64(X.sizes[dim]).item() for dim in self.spatial_dims_
         }
-        self._reconstruction_mask_ = mask
+        # unmask takes named frames from the mask; a mask built without them must
+        # not strip the frames of the fitted data from reconstructed outputs.
+        self._reconstruction_mask_ = use_named_affines_like(mask, X)
         self._fit_attrs_ = dict(X.attrs)
         self._fit_name_ = X.name
         self.n_features_in_ = np.int64(X_proc.shape[1]).item()

@@ -222,6 +222,21 @@ class TestFirstLevelModelFit:
         outside = z_map.where(~mask, other=np.nan)
         np.testing.assert_array_equal(np.nan_to_num(outside.values), 0.0)
 
+    def test_fit_with_frameless_mask_keeps_data_named_affines(self, fusi_data, events):
+        """Contrast maps keep the data's named frames when the mask carries none."""
+        frame = np.eye(4)
+        frame[:3, 3] = [1.0, 2.0, 3.0]
+        data = fusi_data.vd.set_affine("world_to_brain", frame)
+        mask = xr.ones_like(fusi_data.isel(time=0, drop=True), dtype=bool)
+        assert mask.vd.affines == {}
+
+        model = FirstLevelModel(noise_model="ols", mask=mask)
+        model.fit(data, events=events)
+        z_map = model.compute_contrast("A")
+
+        assert list(z_map.vd.affines) == ["world_to_brain"]
+        assert_allclose(z_map.vd.affines["world_to_brain"], frame)
+
     def test_masked_f_contrast_effect_keeps_contrast_dim(self, fusi_data, events):
         """Masked F-contrast effect maps keep `contrast_dim` and zero-fill outside mask."""
         mask = xr.zeros_like(fusi_data.isel(time=0, drop=True), dtype=bool)
