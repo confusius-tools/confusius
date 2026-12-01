@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -301,6 +302,15 @@ def _deserialize_bspline_dataarray(payload: BSplineDataArrayPayload) -> xr.DataA
     attrs = dict(payload["attrs"])
     voxel_to_world = np.asarray(attrs.pop("voxel_to_world"), dtype=np.float64)
     units = cast("str", attrs.pop("voxel_to_world_units", "mm"))
+    named_affines = attrs.pop("voxel_to_world_named_affines", None)
+    if named_affines is None and "affines" in attrs:
+        warnings.warn(
+            "B-spline payload stores named affines in the legacy attrs['affines'] "
+            "format, which is no longer read: any affine initialization of the "
+            "transform is ignored. Re-run the registration to save a current "
+            "payload.",
+            stacklevel=2,
+        )
 
     transform = create_voxeldata(
         np.asarray(payload["data"], dtype=float),
@@ -308,9 +318,7 @@ def _deserialize_bspline_dataarray(payload: BSplineDataArrayPayload) -> xr.DataA
         extra_coords={"component": component},
         voxel_to_world=voxel_to_world,
         units=units,
-        affines=cast(
-            "dict[str, npt.ArrayLike]", attrs.pop("voxel_to_world_named_affines")
-        ),
+        affines=cast("dict[str, npt.ArrayLike] | None", named_affines),
         attrs=attrs,
     )
     validate_bspline(transform)

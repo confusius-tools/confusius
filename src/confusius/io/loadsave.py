@@ -1,5 +1,6 @@
 """Generic file loading and saving dispatcher."""
 
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -116,6 +117,14 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
         data_array = vd.load_array(
             path, variable=variable, preserve_dim_order=True, **kwargs
         )
+        if "affines" in data_array.attrs and not data_array.vd.affines:
+            warnings.warn(
+                f"{name} stores named affines in the legacy attrs['affines'] "
+                "format, which is no longer read: the loaded array has no named "
+                "affine frames. Upgrade the store with the migration script "
+                "linked from the ConfUSIus 0.11.0 changelog.",
+                stacklevel=2,
+            )
     else:
         raise ValueError(
             f"Unsupported file extension in {name!r}. Supported"

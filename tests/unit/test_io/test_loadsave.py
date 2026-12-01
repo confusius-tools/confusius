@@ -443,6 +443,19 @@ class TestLoadZarr:
             assert isinstance(result.data, dask_array.Array)
             npt.assert_array_equal(result.compute(), np.zeros((4, 3, 2)))
 
+    def test_zarr_warns_about_legacy_named_affines(self, tmp_path, saveable_volume):
+        """Frames left in the legacy `attrs["affines"]` format are flagged, not read."""
+        path = tmp_path / "legacy.zarr"
+        legacy = saveable_volume.assign_attrs(
+            affines={"world_to_brain": np.eye(4).tolist()}
+        )
+        save(legacy, path)
+
+        with pytest.warns(UserWarning, match="legacy attrs\\['affines'\\]"):
+            loaded = load(path)
+
+        assert loaded.vd.affines == {}
+
     def test_zarr_backend_indexing_can_be_requested(self, single_var_zarr):
         """Explicit chunks=None opts into backend indexing instead of Dask."""
         with load(single_var_zarr, chunks=None) as result:

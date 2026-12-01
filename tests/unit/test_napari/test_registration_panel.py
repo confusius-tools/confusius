@@ -180,6 +180,30 @@ class TestRefreshLayers:
 
 
 class TestTransformPayloads:
+    def test_legacy_bspline_payload_warns_about_ignored_initialization(self):
+        """A payload keeping frames in legacy `attrs["affines"]` loads with a warning."""
+        transform = _make_bspline_transform().vd.set_affine(
+            "bspline_initialization", np.eye(4)
+        )
+        payload = make_bspline_transform_payload(
+            transform,
+            reference=transform.isel(component=0, drop=True),
+            source_layer_name="moving",
+            target_layer_name="fixed",
+            operation="register_volume",
+            transform_model="bspline",
+            metric="correlation",
+            diagnostics=_FakeDiagnostics(),
+        )
+        attrs = payload["bspline"]["attrs"]
+        attrs["affines"] = attrs.pop("voxel_to_world_named_affines")
+
+        with pytest.warns(UserWarning, match="legacy attrs\\['affines'\\]"):
+            loaded = get_bspline_transform_from_payload(payload)
+
+        assert loaded.vd.affines == {}
+        np.testing.assert_allclose(loaded.values, transform.values)
+
     def test_bspline_payload_round_trip_preserves_geometry(self, tmp_path):
         transform = _make_bspline_transform()
         init = np.eye(4)
