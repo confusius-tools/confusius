@@ -62,7 +62,7 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
         automatically.
     **kwargs
         Additional keyword arguments forwarded to the underlying loader. Zarr
-        defaults to `chunks="auto"` for Dask-backed loading; pass `chunks=None`
+        defaults to storage-aligned Dask chunks (`chunks={}`); pass `chunks=None`
         for backend lazy indexing without Dask arrays.
 
     Returns
@@ -113,7 +113,6 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
     elif name.endswith(".raw"):
         data_array = _iconeus_raw.load_iconeus_raw(path, **kwargs)
     elif name.endswith(".zarr"):
-        kwargs.setdefault("chunks", "auto")
         data_array = vd.load_array(
             path, variable=variable, preserve_dim_order=True, **kwargs
         )
