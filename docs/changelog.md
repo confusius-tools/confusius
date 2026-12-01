@@ -53,14 +53,16 @@ Current development version for the next ConfUSIus release.
   function re-exports remain available
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - `canonicalize_voxeldata` now normalizes and validates in one call, replacing
-  `ensure_voxeldata`; its `.vd.canonicalize()` counterpart replaces `.vd.ensure()`.
-  Use `.vd.get_relative_affine(other, via=...)` instead of `.vd.to(...)`, and
-  `.vd.affines[name]` instead of `.vd.get_affine(name)`. Redundant accessor
-  properties `world_dims`, `voxel_dims`, `fixed_voxel_coords`, and `scalings`
-  are removed; advanced geometry state remains available through `.vd.index`
+  `ensure_voxeldata`; `.vd.canonicalize()` is its generic accessor counterpart.
+  Use `.vd.get_relative_affine(other, via=...)` instead of
+  `.fusi.affine.to(other, via=...)`, and `.vd.affines[name]` instead of
+  `attrs["affines"][name]`; frames left in `attrs["affines"]` are ignored.
+  Advanced geometry state is available through `.vd.index`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - World transforms restore scalar-selected voxel dimensions automatically unless
-  using `inplace=True`; canonicalize before other geometry mutators when needed
+  using `inplace=True`; canonicalize before other geometry mutators when needed.
+  `.vd.set_voxel_to_world()` drops existing named frames with a warning unless
+  `named_affines` is passed
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Import extraction functions from `confusius.extract`, not its former `mask`,
   `labels`, or `reconstruction` submodules. These are direct VoxelData re-exports:

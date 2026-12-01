@@ -737,7 +737,7 @@ fig, ax = cf.plotting.plot_matrix(
     labels=region_order,
     groups=group_labels,
     group_colors=group_colors,
-    pose="gray",
+    grid="gray",
     cbar_label="correlation",
 )
 ```

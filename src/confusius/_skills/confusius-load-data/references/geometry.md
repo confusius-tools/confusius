@@ -102,7 +102,7 @@ When reversing an **existing VoxelData** with `data.isel(i=slice(None, None, -1)
 labels already track the reversal; do not modify the affine again.
 
 Read geometry through `data.vd.voxel_to_world` and `data.vd.world_units`;
-modify it using `set_voxel_to_world` and `set_units`. Do not edit `z/y/x` coordinate
+modify it using `set_voxel_to_world` and `set_world_units`. Do not edit `z/y/x` coordinate
 attributes directly. Changing units metadata does not rescale coordinates.
 
 `data.vd.origin`, `.spacing`, and `.direction` describe the sampled **array-space
@@ -113,8 +113,9 @@ the original affine parameters.
 
 The `pose` dimension identifies probe poses. Use one `(4, 4)` voxel-to-world
 affine when all poses share a grid, including a recording with a single pose.
-When the grid varies by pose, supply an `(npose, 4, 4)` stack. Spatial scale
-magnitudes must agree across these grids. Origins and orientations may differ. Do not
+When the grid varies by pose, supply an `(npose, 4, 4)` stack. Origins, orientations,
+and spatial scales may differ; `.vd.spacing` is then defined only after selecting a
+pose. Do not
 silently resample mismatched grids. Leading dimensions may have any order;
 optional canonicalization places extra axes first and keeps `time` and `pose` in their input order.
 

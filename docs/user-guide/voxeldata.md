@@ -151,9 +151,10 @@ rather than acquired simultaneously.
 
 ### Unconsolidated Multi-Pose Data
 
-While a VoxelData array still carries a `pose` dimension, `time` must be pose-dependent
+While a VoxelData array still carries a `pose` dimension, `time` may be pose-dependent
 with shape `(time, pose)` instead of the plain 1D coordinate above. `time` then
-describes each pose's acquisition timestamp. 
+describes each pose's acquisition timestamp. Poses acquired simultaneously may share a
+plain 1D `time` coordinate.
 
 In this shape, `volume_acquisition_duration` and `volume_acquisition_reference` describe
 **one pose's own `(k, j, i)` acquisition window**, not the time it takes to sweep
@@ -277,8 +278,9 @@ Xarray.
 The world space is defined by the DataArray's voxel-to-world affine transformation (or
 transformations, for multi-pose data) contained in the `VoxelToWorldIndex` and exposed
 as coordinates `(x, y, z)`. For ordinary single-pose data these coordinates are arrays
-with shape `(k, j, i)`. For multi-pose data they are pose-dependent with shape `(pose,
-k, j, i)`, so selecting in world space requires a scalar `pose` first. The unit shared
+with shape `(k, j, i)`. For multi-pose data with per-pose geometry they are
+pose-dependent with shape `(pose, k, j, i)`, so selecting in world space requires a
+scalar `pose` first. The unit shared
 by `x`/`y`/`z` is exposed as `data.vd.world_units` and set with
 `data.vd.set_world_units(...)`; millimeters are the usual default for fUSI
 recordings.
@@ -349,8 +351,8 @@ replaced outright with
 [`.vd.set_voxel_to_world`][voxeldata.accessors.VoxelDataAccessor.set_voxel_to_world].
 
 Scalar spatial selection, such as `data.isel(k=0)`, removes a required voxel
-dimension. Before `.vd.apply()` or `.vd.reindex_voxels()`, restore it explicitly:
-`canonicalize_voxeldata(data.isel(k=0)).vd.apply(matrix)`. A scalar-selected `pose` is
+dimension. World transforms such as `.vd.apply()` restore it automatically unless
+`inplace=True`. A scalar-selected `pose` is
 not restored; it selects one probe pose and its geometry.
 
 That raw mapping is rarely what you want directly, though: most tools that consume
@@ -453,7 +455,7 @@ stacked affine is applied pose-by-pose.
 Take the `sform`/`qform` example from [Reference Spaces](#reference-spaces). A NIfTI
 file with `sform_code > 0` anchors its world space to the `sform` space, and the
 relationship to the `qform` space (a 90° rotation in the `(z, y)` plane, here) is
-carried on the `world_to_qform` affine attribute:
+carried by the `world_to_qform` named affine in `.vd.affines`:
 
 ```pycon
 >>> da.coords["z"].values.flatten()

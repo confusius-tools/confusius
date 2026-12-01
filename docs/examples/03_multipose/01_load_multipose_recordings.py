@@ -97,8 +97,8 @@ print("time origins:", tuple(multipose.time.isel(time=0).values.round(2)))
 # %% [markdown]
 # ## Pose-transparent vs. pose-specific geometry
 #
-# Some geometry queries are well-defined without picking a pose. For example, voxel
-# when voxel spacing is identical across poses,
+# Some geometry queries are well-defined without picking a pose. For example, when
+# voxel spacing is identical across poses,
 # [`.vd.spacing`][voxeldata.accessors.VoxelDataAccessor.spacing] works directly on the
 # multi-pose array.
 #

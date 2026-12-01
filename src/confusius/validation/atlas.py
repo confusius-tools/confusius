@@ -71,10 +71,7 @@ def validate_atlas(ds: xr.Dataset, *, require_mesh_use: bool = False) -> None:
     5. **Attributes**: `attrs["structures"]` is present and is a brainglobe
        `StructuresDict`. The descriptive metadata the builder adds (`name`, `citation`,
        `species`, `orientation`) is not required.
-    6. **Affines**: where two data variables both define an affine of the same name (in
-       `.vd.affines`), the matrices must be equal — a mismatch means the variables
-       are not on a common world frame.
-    7. **Mesh use** (only when `require_mesh_use` is set): `attrs["world_to_base"]` — the
+    6. **Mesh use** (only when `require_mesh_use` is set): `attrs["world_to_base"]` — the
        pull mesh transform get_meshes needs — is present, and at least one structure
        references a mesh file that exists on disk.
 
