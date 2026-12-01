@@ -405,7 +405,9 @@ any number of other named spaces on the VoxelData index. Read them through
 a new DataArray unless `inplace=True` is specified. Named frames never live in
 DataArray attributes. Reference spaces can be an atlas space, a scanner or lab space, another
 recording's world space, or a space the data has already moved away from (e.g. the raw
-probe-relative space a recording started in).
+probe-relative space a recording started in). Reference spaces are expressed in the
+array's world units (`.vd.world_units`): a frame has no unit of its own, so supply
+its translation in those units.
 
 A space counts as a "reference space" rather than *the* world space only because
 reaching it currently takes an affine.
