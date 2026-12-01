@@ -15,25 +15,34 @@ def _add_identity_affine(da):
 
 
 def _spacing(da, dim):
-    """Return the physical voxel spacing or time sampling interval."""
-    return float(da.vd.dt if dim == "time" else da.vd.spacing[dim])
+    """Return the physical voxel spacing."""
+    return float(da.vd.spacing[dim])
 
 
 class TestSmoothVolume:
     """Tests for smooth_volume."""
 
-    def test_fwhm_dict_preserves_nonspatial_coordinate_sampling(
-        self, sample_voxeldata_3d
-    ):
-        """Explicit feature-axis smoothing still uses that axis's own coordinates."""
+    def test_scalar_fwhm_leaves_nonspatial_dims_unsmoothed(self, sample_voxeldata_3d):
+        """A scalar FWHM smooths voxel dims only, never a feature axis."""
         data = sample_voxeldata_3d.expand_dims(channel=[2, 4, 6]).copy(deep=True)
         data.data = np.stack(
             [sample_voxeldata_3d.values + offset for offset in (0, 10, 30)]
         )
-        result = smooth_volume(data, fwhm={"channel": 4.0})
-        sigma = 4.0 / (2 * np.sqrt(2 * np.log(2)) * 2.0)
-        expected = scipy.ndimage.gaussian_filter(data.values, [sigma, 0, 0, 0])
-        np.testing.assert_allclose(result.values, expected)
+
+        result = smooth_volume(data, fwhm=0.3)
+
+        for channel in range(3):
+            np.testing.assert_allclose(
+                result.isel(channel=channel).values,
+                smooth_volume(data.isel(channel=channel), fwhm=0.3).values,
+            )
+
+    @pytest.mark.parametrize("dim", ["time", "channel"])
+    def test_raises_for_nonspatial_fwhm_key(self, sample_voxeldata_3dt, dim):
+        """Only voxel dimensions can be smoothed, even when named explicitly."""
+        data = sample_voxeldata_3dt.expand_dims(channel=[2, 4])
+        with pytest.raises(ValueError, match="only smooths the voxel dimensions"):
+            smooth_volume(data, fwhm={"k": 0.3, dim: 1.0})
 
     def test_matches_scipy_3d(self, sample_voxeldata_3d):
         """smooth_volume should match scipy.ndimage.gaussian_filter on a 3D volume."""
@@ -117,26 +126,6 @@ class TestSmoothVolume:
             fwhm_dict["k"] * fwhm_to_sigma / _spacing(vol, "k"),
             0.0,
             fwhm_dict["i"] * fwhm_to_sigma / _spacing(vol, "i"),
-        ]
-        expected = scipy.ndimage.gaussian_filter(
-            vol.values.astype(float), expected_sigmas
-        )
-
-        np.testing.assert_allclose(smoothed.values, expected, rtol=1e-10)
-
-    def test_fwhm_dict_can_smooth_time(self, sample_voxeldata_3dt):
-        """A dict FWHM should be able to target non-spatial dimensions like time."""
-        vol = sample_voxeldata_3dt
-        fwhm_dict = {"time": 1.0}
-
-        smoothed = smooth_volume(vol, fwhm=fwhm_dict)
-
-        fwhm_to_sigma = 1.0 / (2.0 * np.sqrt(2.0 * np.log(2.0)))
-        expected_sigmas = [
-            fwhm_dict["time"] * fwhm_to_sigma / _spacing(vol, "time"),
-            0.0,
-            0.0,
-            0.0,
         ]
         expected = scipy.ndimage.gaussian_filter(
             vol.values.astype(float), expected_sigmas
@@ -258,7 +247,7 @@ class TestSmoothVolume:
 
     def test_raises_invalid_dim(self, sample_voxeldata_3d):
         """Should raise ValueError for dimensions not in the DataArray."""
-        with pytest.raises(ValueError, match="not present in the DataArray"):
+        with pytest.raises(ValueError, match="only smooths the voxel dimensions"):
             smooth_volume(sample_voxeldata_3d, fwhm={"k": 0.3, "nonexistent": 0.3})
 
     def test_raises_nonuniform_spacing(self, sample_voxeldata_3d_irregular_voxels):
@@ -276,7 +265,7 @@ class TestSmoothVolume:
 
     def test_raises_unknown_fwhm_key(self, sample_voxeldata_3d):
         """Should raise ValueError if fwhm dict contains dim names not in the array."""
-        with pytest.raises(ValueError, match="not present in the DataArray"):
+        with pytest.raises(ValueError, match="only smooths the voxel dimensions"):
             smooth_volume(sample_voxeldata_3d, fwhm={"k": 0.3, "w": 0.2})
 
     def test_raises_chunked_spatial_dim(self, sample_voxeldata_3d):

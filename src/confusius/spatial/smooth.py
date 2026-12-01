@@ -6,7 +6,7 @@ import numpy as np
 import scipy.ndimage
 import xarray as xr
 
-from confusius._utils.coordinates import get_coordinate_spacing_info
+from confusius._dims import VOXEL_DIMS
 from confusius.validation import canonicalize_voxeldata
 
 _FWHM_TO_SIGMA = 1.0 / (2.0 * np.sqrt(2.0 * np.log(2.0)))
@@ -41,8 +41,9 @@ def smooth_volume(
     """Smooth a DataArray spatially using a Gaussian kernel.
 
     FWHM values are specified in physical units and converted to voxel-space sigma
-    values using the coordinate spacing of each dimension. Smoothing is only applied to
-    dimensions with uniform coordinate spacing.
+    values using the voxel spacing of each dimension. Only the native voxel dimensions
+    `k`, `j`, and `i` are smoothed; other dimensions, such as `time` or `pose`, are
+    never smoothed.
 
     Parameters
     ----------
@@ -56,7 +57,7 @@ def smooth_volume(
 
     fwhm : float or dict[str, float]
         Full width at half maximum of the Gaussian kernel in world unit. A scalar
-        applies the same FWHM to all dimensions except `"time"`. A dict maps dimension
+        applies the same FWHM to `k`, `j`, and `i`. A dict maps voxel dimension
         names to per-dimension FWHM values, e.g. `{"k": 0.5, "j": 0.2, "i": 0.2}`;
         only the listed dimensions are smoothed. Dimensions of length 1 are left
         untouched.
@@ -76,7 +77,7 @@ def smooth_volume(
     TypeError
         If `data` is not an `xarray.DataArray`.
     ValueError
-        If `fwhm` is a dict and any key is not present in the DataArray, or if any
+        If `fwhm` is a dict and any key is not one of `k`, `j`, `i`, or if any
         smoothed dimension has non-uniform or undefined coordinate spacing, or is
         chunked (for Dask-backed arrays).
 
@@ -128,16 +129,13 @@ def smooth_volume(
 
     all_dims = [str(d) for d in data.dims]
 
-    if isinstance(fwhm, dict):
-        smooth_dims = list(fwhm)
-    else:
-        smooth_dims = [d for d in all_dims if d != "time"]
+    smooth_dims = list(fwhm) if isinstance(fwhm, dict) else list(VOXEL_DIMS)
 
-    invalid = [d for d in smooth_dims if d not in all_dims]
+    invalid = [d for d in smooth_dims if d not in VOXEL_DIMS]
     if invalid:
         raise ValueError(
-            f"Dimensions {invalid} are not present in the DataArray. "
-            f"Available dimensions: {all_dims}."
+            f"smooth_volume only smooths the voxel dimensions {VOXEL_DIMS}; got "
+            f"{invalid}."
         )
 
     smooth_dims = [dim for dim in smooth_dims if data.sizes[dim] > 1]
@@ -148,12 +146,7 @@ def smooth_volume(
 
     smooth_spacing: dict[str, float] = {}
     for dim in smooth_dims:
-        if dim in spacing:
-            s = spacing[dim]
-        elif dim == "time":
-            s = data.vd.dt
-        else:
-            s = get_coordinate_spacing_info(dim, data, 1e-2).value
+        s = spacing[dim]
         if s is None:
             raise ValueError(
                 f"Dimension '{dim}' has non-uniform or undefined coordinate spacing. "

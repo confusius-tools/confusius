@@ -69,6 +69,11 @@ Current development version for the next ConfUSIus release.
   when acquisition-aware canonicalization/validation is required
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
+- `smooth_volume` only smooths the voxel dimensions `k`, `j`, and `i`. A scalar
+  `fwhm` no longer smooths other non-`time` dimensions such as `pose`, and a
+  `fwhm` dict naming any other dimension, including `time`, raises
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+
 ### :sparkles: Enhancements
 
 - Define arbitrary named affine dependencies with `geometry_dims`, independently
