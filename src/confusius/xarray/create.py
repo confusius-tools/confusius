@@ -203,11 +203,14 @@ def create_voxeldata(
     if voxel_to_world is None and spacing is not None and origin is None:
         if len(spacing) != 3:
             raise ValueError("spacing must have length 3 in z/y/x order.")
-        sizes = dict(zip(dims, np.shape(data), strict=True))
-        if all(dim in sizes for dim in ("k", "j", "i")):
-            origin = get_probe_surface_origin(
-                sizes, (spacing[0], spacing[1], spacing[2])
-            )
+        # Missing voxel dims become singletons downstream, so they must also get
+        # the probe default; skipping them silently left the origin at zero. A
+        # dims/shape mismatch is reported by VoxelData with a descriptive error.
+        sizes = dict(zip(dims, np.shape(data), strict=False))
+        origin = get_probe_surface_origin(
+            {dim: sizes.get(dim, 1) for dim in ("k", "j", "i")},
+            (spacing[0], spacing[1], spacing[2]),
+        )
 
     if dt is not None and t0 is None:
         raise ValueError("t0 must be provided when dt is provided.")

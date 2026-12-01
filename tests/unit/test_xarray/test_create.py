@@ -170,6 +170,22 @@ def test_create_voxeldata_uses_default_probe_origins():
     assert_allclose(_world_coord_1d(result, "x"), [-0.3, -0.1, 0.1, 0.3])
 
 
+def test_create_voxeldata_uses_default_probe_origins_for_missing_voxel_dims():
+    """A missing voxel dim is a singleton and still gets the probe default origin."""
+    spacing = (0.4, 0.1, 0.2)
+    planar = create_voxeldata(
+        np.zeros((2, 8, 4)), dims=("time", "j", "i"), dt=1.0, spacing=spacing
+    )
+    explicit = create_voxeldata(
+        np.zeros((2, 1, 8, 4)), dims=("time", "k", "j", "i"), dt=1.0, spacing=spacing
+    )
+
+    assert planar.vd.origin == explicit.vd.origin
+    assert_allclose(
+        [planar.vd.origin[dim] for dim in ("z", "y", "x")], [0.0, 0.05, -0.3]
+    )
+
+
 def test_create_voxeldata_sets_name_and_attrs():
     """`name` and arbitrary `attrs` (e.g. IQ velocity metadata) round-trip and
     satisfy the validation that requires them."""
