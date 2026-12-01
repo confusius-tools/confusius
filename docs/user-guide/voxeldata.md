@@ -40,6 +40,8 @@ are allowed. Timestamp dependencies remain independent of geometry dependencies.
     changes their labels. The world index is separate from their ordinary indexes;
     raw Xarray world-coordinate access can retain stale transform metadata.
     VoxelData access/validation detects mismatching indexed geometry labels.
+    To relabel a geometry dimension, use `.vd.assign_geometry_coords(pose=[...])`
+    rather than `.assign_coords()`, which cannot update the world index.
     `.vd.reindex_voxels()` and `.vd.reindex_voxels_like()` explicitly rebuild geometry
     and remain supported.
 
@@ -351,9 +353,10 @@ replaced outright with
 [`.vd.set_voxel_to_world`][voxeldata.accessors.VoxelDataAccessor.set_voxel_to_world].
 
 Scalar spatial selection, such as `data.isel(k=0)`, removes a required voxel
-dimension. World transforms such as `.vd.apply()` restore it automatically unless
-`inplace=True`. A scalar-selected `pose` is
-not restored; it selects one probe pose and its geometry.
+dimension. Every `.vd` method that changes geometry, such as `.vd.apply()` or
+`.vd.set_affine()`, restores it automatically; with `inplace=True` they raise
+instead. A scalar-selected `pose` is not restored; it selects one probe pose and
+its geometry.
 
 That raw mapping is rarely what you want directly, though: most tools that consume
 world-space geometry think in [array space](#array-space), not in whatever labels the

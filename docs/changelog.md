@@ -54,11 +54,12 @@ Current development version for the next ConfUSIus release.
   `ensure_voxeldata`; `.vd.canonicalize()` is its generic accessor counterpart.
   Use `.vd.get_relative_affine(other, via=...)` instead of
   `.fusi.affine.to(other, via=...)`, and `.vd.affines[name]` instead of
-  `attrs["affines"][name]`; frames left in `attrs["affines"]` are ignored.
+  `attrs["affines"][name]`; frames left in `attrs["affines"]` are ignored. A
+  frame missing from either array raises `KeyError`, not `ValueError`.
   Advanced geometry state is available through `.vd.index`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- World transforms restore scalar-selected voxel dimensions automatically unless
-  using `inplace=True`; canonicalize before other geometry mutators when needed.
+- World transforms and other `.vd` geometry mutators restore scalar-selected voxel
+  dimensions automatically; with `inplace=True` they raise on such arrays.
   `.vd.set_voxel_to_world()` drops existing named frames with a warning unless
   `named_affines` is passed
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
@@ -68,7 +69,10 @@ Current development version for the next ConfUSIus release.
   or validates fUSI timing semantics. Use ConfUSIus `canonicalize_voxeldata` explicitly
   when acquisition-aware canonicalization/validation is required
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-
+- `extract_with_labels` takes spatial label maps only, optionally stacked along
+  `mask`. A label map with a `pose` dimension is rejected; select each pose and
+  extract it separately
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - `smooth_volume` only smooths the voxel dimensions `k`, `j`, and `i`. A scalar
   `fwhm` no longer smooths other non-`time` dimensions such as `pose`, and a
   `fwhm` dict naming any other dimension, including `time`, raises
@@ -81,7 +85,9 @@ Current development version for the next ConfUSIus release.
   named frames. Mask and label extraction support shared geometry across independent
   nonspatial axes; select a geometry first when their physical grids differ.
   Native Xarray `.reindex()` on geometry axes remains unsupported; use `.isel()` or
-  `.sel()` instead ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+  `.sel()` instead, and relabel them with `.vd.assign_geometry_coords()` rather
+  than `.assign_coords()`
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
 ### :bug: Fixes
 
