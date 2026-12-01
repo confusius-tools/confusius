@@ -194,10 +194,21 @@ def test_world_transform_preserves_acquisition_timing(sample_voxeldata_3dt):
     validate_voxeldata(shifted)
 
 
-@pytest.mark.parametrize("labels", [[0, 0], [1, 0], [1, np.inf], ["a", "b"]])
-def test_pose_labels_require_finite_increasing_numbers(labels):
+@pytest.mark.parametrize("labels", [[0, 0], [1, np.inf], ["a", "a"]])
+def test_pose_labels_must_be_unique_and_finite(labels):
     with pytest.raises(ValueError, match="pose"):
         create_voxeldata(np.zeros(2), dims=("pose",), pose=labels, spacing=(1, 1, 1))
+
+
+@pytest.mark.parametrize("labels", [[1, 0], ["left", "right"]])
+def test_pose_labels_need_not_be_numeric_or_sorted(labels):
+    """Poses are identified by label; order and type carry no requirement."""
+    data = create_voxeldata(
+        np.array([3.0, 7.0]), dims=("pose",), pose=labels, spacing=(1, 1, 1)
+    )
+
+    validate_voxeldata(data)
+    assert data.sel(pose=labels[1]).item() == 7.0
 
 
 def test_core_spacing_includes_pose():

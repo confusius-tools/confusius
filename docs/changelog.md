@@ -89,6 +89,11 @@ Current development version for the next ConfUSIus release.
   than `.assign_coords()`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
+- `pose` labels only need to be unique: they may be strings or unsorted numbers,
+  including in `stack_poses`. Saving poses as NIfTI chunks still requires
+  non-negative integers, and its error names the relabelling call
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+
 ### :bug: Fixes
 
 - The first-level GLM example preserves named NIfTI frames when relabeling voxel

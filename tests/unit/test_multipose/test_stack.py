@@ -61,6 +61,27 @@ class TestStackPoses:
 
         np.testing.assert_array_equal(result.coords["pose"].values, [10, 20])
 
+    @pytest.mark.parametrize("labels", [[2, 0], ["anterior", "posterior"]])
+    def test_pose_labels_keep_acquisition_order(self, labels):
+        """Labels of any type or order name the poses without reordering them."""
+        shifted = np.eye(4)
+        shifted[0, 3] = 1.0
+        poses = [_make_pose(np.eye(4)), _make_pose(shifted)]
+
+        result = stack_poses(poses, pose=labels)
+
+        assert list(result.coords["pose"].values) == labels
+        np.testing.assert_array_equal(
+            result.sel(pose=labels[1]).vd.voxel_to_world, shifted
+        )
+
+    @pytest.mark.parametrize("labels", [[1, 1], [0.0, np.nan]])
+    def test_duplicate_or_non_finite_pose_labels_raise(self, labels):
+        """Labels that cannot identify a pose are rejected before stacking."""
+        poses = [_make_pose(np.eye(4)), _make_pose(np.eye(4))]
+        with pytest.raises(ValueError, match="unique and finite"):
+            stack_poses(poses, pose=labels)
+
     def test_shared_time_stays_one_dimensional(self):
         """Identical per-pose time values keep `time` as a plain 1D coordinate."""
         time = np.arange(5) * 2.4

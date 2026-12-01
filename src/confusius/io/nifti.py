@@ -2801,7 +2801,18 @@ def save_nifti(
             or np.any(pose_labels < 0)
             or np.unique(pose_labels).size != pose_labels.size
         ):
-            raise ValueError("Chunk pose labels must be unique non-negative integers.")
+            # The right relabelling call depends on whether geometry varies by pose.
+            relabel = (
+                ".vd.assign_geometry_coords(pose=[...])"
+                if "pose" in data_array.vd.geometry_dims
+                else ".assign_coords(pose=[...])"
+            )
+            raise ValueError(
+                "A {chunk} filename template numbers files by pose label, which "
+                "requires unique non-negative integers, got "
+                f"{pose_labels.tolist()!r}. Relabel the poses with `{relabel}` "
+                "before saving."
+            )
         # Each NIfTI has only one spatial qform/sform and its own timing sidecar.
         for pose in pose_labels:
             save_nifti(

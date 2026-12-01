@@ -317,11 +317,13 @@ def validate_voxeldata(
             raise ValueError("DataArray must not have a 'pose' dimension.")
         if "pose" not in data.coords:
             raise ValueError("Missing required coordinate for dimension 'pose'.")
+        # Poses are identified by label, in acquisition order: labels need not be
+        # numeric or sorted, only distinct. Saving NIfTI chunks adds its own rule.
         labels = data.coords["pose"].values
-        if labels.dtype.kind not in "iuf" or not np.all(np.isfinite(labels)):
-            raise ValueError("Coordinate 'pose' must contain finite numeric labels.")
-        if not np.all(labels[1:] > labels[:-1]):
-            raise ValueError("Coordinate 'pose' must be strictly monotonic-increasing.")
+        if labels.dtype.kind in "iuf" and not np.all(np.isfinite(labels)):
+            raise ValueError("Coordinate 'pose' must contain finite labels.")
+        if not data.get_index("pose").is_unique:
+            raise ValueError("Coordinate 'pose' must contain unique labels.")
     if require_time or require_unchunked_time or require_uniform_time:
         validate_required_time_dimension(data)
         validate_timepoint_count(data, "VoxelData validation")

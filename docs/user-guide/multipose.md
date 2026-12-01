@@ -325,6 +325,9 @@ anat.fusi.save("sub-01_acq-anat_chunk-{chunk}_pwd.nii.gz")
 anat = cf.load("sub-01_acq-anat_chunk-{chunk}_pwd.nii.gz")
 ```
 
-The `pose` labels must be unique, non-negative integers. The `{chunk}` placeholder must
+Pose labels may otherwise be any unique values, but files are numbered by label, so
+saving chunks requires unique, non-negative integers; relabel with
+`.vd.assign_geometry_coords(pose=[...])` first if needed. Loading sorts chunks by
+number, so poses saved out of order come back sorted. The `{chunk}` placeholder must
 appear exactly once in the filename (not in a directory name). Without it, saving to
 NIfTI requires selecting one pose or consolidating the array first.

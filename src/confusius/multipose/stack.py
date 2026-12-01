@@ -36,8 +36,9 @@ def stack_poses(
         non-core dimensions must otherwise agree across poses, exactly as required to
         merge non-concatenated variables in any `xr.concat` call.
     pose : sequence[hashable], optional
-        Strictly increasing finite numeric labels, one per entry of `poses`. If not provided, defaults to
-        `0, 1, ..., len(poses) - 1`.
+        Unique labels, one per entry of `poses`, in any order and of any hashable
+        type. If not provided, defaults to `0, 1, ..., len(poses) - 1`. Saving
+        poses as NIfTI chunks requires non-negative integers.
 
     Returns
     -------
@@ -60,7 +61,8 @@ def stack_poses(
     Raises
     ------
     ValueError
-        If `poses` is empty, if `pose` does not have one label per entry of `poses`,
+        If `poses` is empty, if `pose` does not have one unique, finite label per
+        entry of `poses`,
         if any pose already has a `pose` dimension, or if poses have mismatched
         `time` lengths.
     """
@@ -74,6 +76,13 @@ def stack_poses(
 
     poses = [canonicalize_voxeldata(p, allow_pose=False) for p in poses]
     pose_labels = list(range(len(poses))) if pose is None else list(pose)
+    # Checked before stacking: duplicate or NaN labels otherwise fail later with
+    # an unrelated index error.
+    label_values = np.asarray(pose_labels)
+    if len(set(pose_labels)) != len(pose_labels) or (
+        label_values.dtype.kind == "f" and not np.all(np.isfinite(label_values))
+    ):
+        raise ValueError(f"pose labels must be unique and finite, got {pose_labels!r}.")
     has_time = TIME_DIM in poses[0].dims
 
     per_pose_time: np.ndarray | None = None

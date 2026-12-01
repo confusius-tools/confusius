@@ -1767,25 +1767,32 @@ class TestSaveNifti:
             save_nifti(sample_voxeldata_3dt, tmp_path / "chunk-{chunk}.nii")
         assert not list(tmp_path.iterdir())
 
-    @pytest.mark.parametrize("labels", [[-1, 2], [0.5, 1.5], ["a", "b"], [2, 2]])
+    @pytest.mark.parametrize("labels", [[-1, 2], [0.5, 1.5], ["a", "b"]])
     def test_save_chunk_template_invalid_labels(
         self, tmp_path, sample_voxeldata_3dt_pose, labels
     ):
-        """Unrepresentable labels are rejected without writing any chunks."""
-        source = sample_voxeldata_3dt_pose
-        original = (
-            source.drop_indexes(["z", "y", "x"])
-            .assign_coords(pose=labels)
-            .vd.set_voxel_to_world(
-                source.vd.voxel_to_world,
-                geometry_dims=source.vd.geometry_dims,
-                units=source.vd.world_units,
-                named_affines=source.vd.affines,
-            )
-        )
-        with pytest.raises(ValueError):
+        """Labels that cannot number files are rejected with the relabelling call."""
+        original = sample_voxeldata_3dt_pose.vd.assign_geometry_coords(pose=labels)
+
+        with pytest.raises(ValueError, match=r"assign_geometry_coords\(pose="):
             save_nifti(original, tmp_path / "chunk-{chunk}.nii")
         assert not list(tmp_path.iterdir())
+
+    def test_save_chunk_template_loads_poses_sorted_by_label(
+        self, tmp_path, sample_voxeldata_3dt_pose
+    ):
+        """Unsorted integer labels are valid; chunks come back in numeric order."""
+        original = sample_voxeldata_3dt_pose.vd.assign_geometry_coords(pose=[7, 3])
+        path = tmp_path / "sub-01_chunk-{chunk}_pwd.nii.gz"
+
+        save_nifti(original, path)
+        loaded = load_nifti(path)
+
+        np.testing.assert_array_equal(loaded.pose, [3, 7])
+        for label in (3, 7):
+            np.testing.assert_allclose(
+                loaded.sel(pose=label).values, original.sel(pose=label).values
+            )
 
     def test_save_invalid_extension_raises(self, tmp_path, sample_voxeldata_3d):
         """Saving rejects paths without a NIfTI extension."""
