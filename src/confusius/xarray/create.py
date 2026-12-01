@@ -149,6 +149,7 @@ def create_voxeldata(
         don't count toward the gap.
     spacing : sequence[float], optional
         World spacing in `k/j/i` order. Mutually exclusive with `voxel_to_world`.
+        Describes a single grid, so it cannot be used with a `pose` dimension.
     origin : sequence[float], optional
         World origin in `z/y/x` order. If not provided, ConfUSIus probe defaults are
         used.
@@ -161,8 +162,8 @@ def create_voxeldata(
         `direction`.
     geometry_dims : tuple[str, ...], optional
         Ordered nonspatial dimensions indexing the affine stack. Its shape must
-        be `(*[sizes[d] for d in geometry_dims], 4, 4)`. A shared affine uses `()`,
-        including when a `pose` dimension is present.
+        be `(*[sizes[d] for d in geometry_dims], 4, 4)`. A shared affine uses `()`.
+        A `pose` dimension must be one of them: every pose carries its own affine.
         If not provided, 3D stacks use `("pose",)` when a `pose` dimension is present.
         Timing dependencies are independent of geometry dependencies.
     affines : mapping[str, numpy.typing.ArrayLike], optional

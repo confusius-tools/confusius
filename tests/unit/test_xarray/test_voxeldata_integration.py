@@ -191,15 +191,23 @@ def test_world_transform_preserves_acquisition_timing(sample_voxeldata_3dt):
 
 @pytest.mark.parametrize("labels", [[0, 0], [1, np.inf], ["a", "a"]])
 def test_pose_labels_must_be_unique_and_finite(labels):
-    with pytest.raises(ValueError, match="pose"):
-        create_voxeldata(np.zeros(2), dims=("pose",), pose=labels, spacing=(1, 1, 1))
+    with pytest.raises(ValueError, match="'pose' must contain"):
+        create_voxeldata(
+            np.zeros(2),
+            dims=("pose",),
+            pose=labels,
+            voxel_to_world=np.stack([np.eye(4)] * 2),
+        )
 
 
 @pytest.mark.parametrize("labels", [[1, 0], ["left", "right"]])
 def test_pose_labels_need_not_be_numeric_or_sorted(labels):
     """Poses are identified by label; order and type carry no requirement."""
     data = create_voxeldata(
-        np.array([3.0, 7.0]), dims=("pose",), pose=labels, spacing=(1, 1, 1)
+        np.array([3.0, 7.0]),
+        dims=("pose",),
+        pose=labels,
+        voxel_to_world=np.stack([np.eye(4)] * 2),
     )
 
     validate_voxeldata(data)
@@ -208,7 +216,10 @@ def test_pose_labels_need_not_be_numeric_or_sorted(labels):
 
 def test_core_spacing_includes_pose():
     data = create_voxeldata(
-        np.arange(3), dims=("pose",), pose=[0, 1, 4], spacing=(1, 1, 1)
+        np.arange(3),
+        dims=("pose",),
+        pose=[0, 1, 4],
+        voxel_to_world=np.stack([np.eye(4)] * 3),
     )
     validate_voxeldata(data)
     with pytest.raises(ValueError, match="pose.*regular spacing"):

@@ -53,8 +53,9 @@ else gridded in space. A VoxelData array is **always**:
   lazily derives those world coordinates from `k`/`j`/`i` via the voxel-to-world affine:
   a shared `(4, 4)` affine or a stack indexed by ordered nonspatial `geometry_dims`.
   VoxelData stacks always need explicit names. ConfUSIus's constructor alone
-  supplies probe-pose defaults (`pose`). A single pose or multiple poses on the same
-  grid can use a shared affine with `geometry_dims=()`.
+  supplies probe-pose defaults (`pose`). In ConfUSIus `pose` is always a geometry
+  dimension with one affine per pose (identical ones allowed); validation rejects
+  `pose` data sharing a single affine, which generic VoxelData would accept.
   Probe-pose APIs use `pose`; general geometry may depend on time/views/other axes.
   Native `.reindex()`/alignment that changes geometry labels is unsupported: use
   `.isel()`/`.sel()`. Keep geometry axes independently indexed so extraction and

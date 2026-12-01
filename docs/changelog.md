@@ -33,8 +33,9 @@ Current development version for the next ConfUSIus release.
   `.vd.affines["bspline_initialization"]`. Registration uses it when reconstructing
   the complete transform for resampling
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Probe positions use `pose`. A shared grid uses `geometry_dims=()`, and
-  per-pose grids use `geometry_dims=("pose",)`. Leading dimensions
+- Probe positions use `pose`, which is always a geometry dimension
+  (`geometry_dims=("pose",)`, one affine per pose); arrays without `pose` share
+  one grid with `geometry_dims=()`. Leading dimensions
   may appear in any order. Canonicalization places extra dimensions first and
   preserves the relative order of `time` and `pose`, including on Zarr save
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).

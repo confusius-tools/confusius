@@ -464,12 +464,31 @@ def test_create_voxeldata_grid_can_share_geometry():
     """A shared affine does not depend on unrelated nonspatial dimensions."""
     result = create_voxeldata(
         np.zeros((2, 2, 3, 4)),
-        dims=("pose", "k", "j", "i"),
+        dims=("run", "k", "j", "i"),
         voxel_to_world=np.eye(4),
     )
     assert result.vd.geometry_dims == ()
     assert result.z.dims == ("k", "j", "i")
     assert_allclose(result.vd.voxel_to_world, np.eye(4))
+
+
+@pytest.mark.parametrize(
+    "geometry",
+    [
+        {"voxel_to_world": np.eye(4)},
+        {"spacing": (1.0, 1.0, 1.0)},
+        {
+            "voxel_to_world": np.stack([np.eye(4), np.eye(4)]),
+            "geometry_dims": ("run",),
+        },
+    ],
+)
+def test_create_voxeldata_requires_one_affine_per_pose(geometry):
+    """A `pose` dimension must be a geometry dimension, unlike other dimensions."""
+    with pytest.raises(ValueError, match="Every pose must carry its own affine"):
+        create_voxeldata(
+            np.zeros((2, 2, 2, 3, 4)), dims=("run", "pose", "k", "j", "i"), **geometry
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -972,7 +991,7 @@ def test_per_pose_offsets_give_an_exact_acquisition_duration():
     result = create_voxeldata(
         np.zeros((5, 3, 2, 4, 4)),
         dims=("time", "pose", "k", "j", "i"),
-        spacing=(1.0, 1.0, 1.0),
+        voxel_to_world=np.stack([np.eye(4)] * 3),
         dt=0.3,
         t0=[0.0, 0.1, 0.2],
     )

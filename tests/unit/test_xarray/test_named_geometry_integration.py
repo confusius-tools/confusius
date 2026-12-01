@@ -126,11 +126,11 @@ def test_named_multiaxis_timestamps_roundtrip(
     np.testing.assert_array_equal(restored.transpose(*data.dims).values, data.values)
 
 
-def test_zarr_shared_pose_affine_does_not_infer_dependency(tmp_path):
-    """Shared geometry remains shared when a pose dimension is present."""
+def test_zarr_shared_affine_does_not_infer_dependency(tmp_path):
+    """Shared geometry remains shared when a leading dimension is present."""
     data = create_voxeldata(
         np.arange(12).reshape(2, 1, 2, 3),
-        dims=("pose", "k", "j", "i"),
+        dims=("run", "k", "j", "i"),
         voxel_to_world=np.eye(4),
     )
     path = tmp_path / "shared.zarr"

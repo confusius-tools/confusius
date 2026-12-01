@@ -21,10 +21,12 @@ Creation preserves that order. Canonicalization groups extra dimensions first, t
 keeps `time` and `pose` in their input order. Stacking separate poses in a time series
 creates `(...extra, time, pose, k, j, i)`.
 
-- **Geometry.** Poses on the same grid can share a single `(4, 4)` affine with
-  `geometry_dims=()`. When the grid varies by pose, pass an `(npose, 4, 4)` stack
-  with `geometry_dims=("pose",)`. In that case select a pose before selecting by
-  world position, for example `data.isel(pose=0).sel(z=1.2)`. See [The VoxelData
+- **Geometry.** A pose is a probe position, so every pose carries its own affine:
+  pass an `(npose, 4, 4)` stack, which gives `geometry_dims=("pose",)`. Poses may
+  have identical affines, but a `pose` dimension sharing a single `(4, 4)` affine
+  is rejected; use another dimension name for axes that are not probe positions.
+  Select a pose before selecting by world position, for example
+  `data.isel(pose=0).sel(z=1.2)`. See [The VoxelData
   Model](voxeldata.md#the-voxeldata-model).
 - **Timing**: When poses are acquired sequentially, their timestamps differ. The time
   coordinate then has dimensions `(time, pose)` rather than `(time,)`. Selecting one

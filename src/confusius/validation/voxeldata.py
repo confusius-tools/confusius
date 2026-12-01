@@ -317,6 +317,16 @@ def validate_voxeldata(
             raise ValueError("DataArray must not have a 'pose' dimension.")
         if "pose" not in data.coords:
             raise ValueError("Missing required coordinate for dimension 'pose'.")
+        # In ConfUSIus a pose is a probe position, so every pose carries its own
+        # affine, even when several coincide. VoxelData itself would accept `pose`
+        # as an ordinary dimension sharing one grid.
+        if "pose" not in data.vd.geometry_dims:
+            raise ValueError(
+                "Data has a 'pose' dimension but a single shared voxel-to-world "
+                "affine. Every pose must carry its own affine: pass an "
+                "(npose, 4, 4) voxel_to_world stack, or use another dimension "
+                "name if this is not a probe position."
+            )
         # Poses are identified by label, in acquisition order: labels need not be
         # numeric or sorted, only distinct. Saving NIfTI chunks adds its own rule.
         labels = data.coords["pose"].values

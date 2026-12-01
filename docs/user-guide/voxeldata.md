@@ -28,7 +28,9 @@ A **VoxelData array** satisfies these requirements:
    to ConfUSIus, not to the generic VoxelData model.
 
 ConfUSIus probe-pose APIs use **`pose`**. The ConfUSIus constructor interprets probe affine stacks as
-`geometry_dims=("pose",)` and apply across time and other leading dimensions.
+`geometry_dims=("pose",)` and apply across time and other leading dimensions. A
+`pose` dimension must always be such a geometry dimension: ConfUSIus rejects `pose`
+data sharing a single affine, which generic VoxelData would accept.
 General VoxelData arrays may instead declare dependencies such as
 `geometry_dims=("time", "view")`, requiring `(ntime, nview, 4, 4)` affines. A shared
 matrix has `geometry_dims=()`, even with nonspatial dimensions. Identical matrices
