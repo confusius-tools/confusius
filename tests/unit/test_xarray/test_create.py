@@ -965,3 +965,17 @@ def test_create_voxeldata_rejects_world_dim_names():
             dims=("z", "y", "x"),
             spacing=(0.4, 0.1, 0.2),
         )
+
+
+def test_per_pose_offsets_give_an_exact_acquisition_duration():
+    """The duration inferred from `t0` offsets carries no time-accumulation noise."""
+    result = create_voxeldata(
+        np.zeros((5, 3, 2, 4, 4)),
+        dims=("time", "pose", "k", "j", "i"),
+        spacing=(1.0, 1.0, 1.0),
+        dt=0.3,
+        t0=[0.0, 0.1, 0.2],
+    )
+
+    # Inferring from `t0 + n * dt` instead gave 0.09999999999999987.
+    assert result.coords["time"].attrs["volume_acquisition_duration"] == 0.1

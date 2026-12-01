@@ -257,6 +257,13 @@ def create_voxeldata(
             + np.arange(np.shape(data)[dims.index(TIME_DIM)])[:, None] * step,
             dims=(TIME_DIM, timing_dim),
         )
+        if volume_acquisition_duration is None:
+            # Every time point shares the same pose-to-pose gaps, so they are read
+            # from the offsets themselves: inferring them from `offsets + n * dt`
+            # picked up floating-point noise (e.g. 0.09999999999999987 for 0.1).
+            volume_acquisition_duration = infer_per_pose_duration(
+                offsets[None, :], step
+            )
     generic_t0 = float(np.asarray(t0).item()) if np.ndim(t0) == 0 else 0.0
 
     # VoxelData accepts Dask arrays, but its ArrayLike annotation excludes them.
