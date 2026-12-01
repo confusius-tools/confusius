@@ -7,8 +7,8 @@ import h5py
 import numpy as np
 import pytest
 import xarray as xr
+from voxeldata.geometry import get_voxel_to_world_affine
 
-from confusius._utils.geometry import get_voxel_to_world_affine
 from confusius.io.scan import (
     CONFUSIUS_TO_ICONEUS_AXES,
     ICONEUS_LAB_CORONAL_ROTATION,

@@ -10,15 +10,15 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
-
-from confusius._dims import POSE_DIM, VOXEL_DIMS, WORLD_DIMS
-from confusius._utils.atlas import build_atlas_cmap_and_norm
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     get_array_spacing,
     has_axis_aligned_voxel_to_world_index,
     has_voxel_to_world_index,
     require_single_geometry_affine,
 )
+
+from confusius._dims import POSE_DIM, VOXEL_DIMS, WORLD_DIMS
+from confusius._utils.atlas import build_atlas_cmap_and_norm
 from confusius._utils.mask import select_masked_features
 from confusius._utils.plotting import (
     blend_red_cyan,

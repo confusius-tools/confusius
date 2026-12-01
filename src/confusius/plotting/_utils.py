@@ -5,9 +5,9 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
+from voxeldata.geometry import has_axis_aligned_voxel_to_world_index
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
-from confusius._utils.geometry import has_axis_aligned_voxel_to_world_index
 
 if TYPE_CHECKING:
     from matplotlib.colorbar import Colorbar

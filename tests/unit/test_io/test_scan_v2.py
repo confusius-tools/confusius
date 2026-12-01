@@ -9,8 +9,8 @@ import dask.array as dask_array
 import numpy as np
 import pytest
 import xarray as xr
+from voxeldata.geometry import get_voxel_to_world_affine
 
-from confusius._utils.geometry import get_voxel_to_world_affine
 from confusius.bids import FUSI_BIDS_FIELDS, from_bids, to_bids
 from confusius.io.scan import (
     _SCAN_V2_OFFSETS,

@@ -5,8 +5,8 @@ from typing import Any
 import numpy as np
 import pytest
 import xarray as xr
+from voxeldata.geometry import attach_voxel_to_world_index
 
-from confusius._utils.geometry import attach_voxel_to_world_index
 from confusius.validation import canonicalize_voxeldata, validate_voxeldata
 from confusius.xarray import create_voxeldata
 

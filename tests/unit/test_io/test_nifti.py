@@ -12,11 +12,11 @@ import numpy as np
 import pytest
 import xarray as xr
 from dask import delayed
-
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     attach_voxel_to_world_index,
     get_voxel_to_world_affine,
 )
+
 from confusius.io.nifti import (
     convert_from_nifti,
     convert_to_nifti,
@@ -279,7 +279,9 @@ class TestLoadNifti:
         assert computed.dtype == expected_dtype
         np.testing.assert_array_equal(computed.ravel(), expected_values)
 
-    def test_load_nifti_sizes_auto_chunks_for_scaled_values(self, tmp_path: Path) -> None:
+    def test_load_nifti_sizes_auto_chunks_for_scaled_values(
+        self, tmp_path: Path
+    ) -> None:
         """Auto chunks stay within the chunk-size limit once int16 is scaled to float64."""
         img = nib.Nifti1Image(
             np.zeros((32, 32, 32), dtype=np.int16), np.eye(4), dtype=np.int16
@@ -3758,9 +3760,7 @@ class TestRoundtrip:
         if snapshot:
             data = data.isel(time=0)
         _, metadata = convert_to_nifti(data)
-        np.testing.assert_allclose(
-            metadata["SliceTiming"], offsets, atol=1e-12
-        )
+        np.testing.assert_allclose(metadata["SliceTiming"], offsets, atol=1e-12)
 
     def test_two_extra_dimensions_roundtrip(self, sample_voxeldata_3dt):
         """Distinct extra axes preserve labels, chunk order and voxel values."""

@@ -6,12 +6,12 @@ from typing import Literal, SupportsFloat, SupportsIndex
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
-
-from confusius._dims import VOXEL_DIMS, WORLD_DIMS
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     get_voxel_to_world_direction_matrix,
     get_voxel_to_world_units,
 )
+
+from confusius._dims import VOXEL_DIMS, WORLD_DIMS
 from confusius.registration._utils import (
     replace_named_affines,
     set_sitk_thread_count,

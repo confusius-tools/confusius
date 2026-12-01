@@ -4,13 +4,13 @@ from collections.abc import Hashable, Sequence
 
 import numpy as np
 import xarray as xr
-
-from confusius._dims import CORE_DIMS, POSE_DIM, TIME_DIM
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     attach_voxel_to_world_index,
     get_voxel_to_world_affine,
     get_voxel_to_world_units,
 )
+
+from confusius._dims import CORE_DIMS, POSE_DIM, TIME_DIM
 from confusius.validation import canonicalize_voxeldata, validate_voxeldata
 
 

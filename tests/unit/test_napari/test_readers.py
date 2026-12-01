@@ -17,17 +17,17 @@ import pytest
 import xarray as xr
 from dask.callbacks import Callback
 from napari.layers import Image
+from voxeldata.geometry import (
+    attach_voxel_to_world_index,
+    has_axis_aligned_voxel_to_world_index,
+    has_voxel_to_world_index,
+)
 
 from confusius._napari._io._readers import (
     read_iconeus_raw,
     read_nifti,
     read_scan,
     read_zarr,
-)
-from confusius._utils.geometry import (
-    attach_voxel_to_world_index,
-    has_axis_aligned_voxel_to_world_index,
-    has_voxel_to_world_index,
 )
 from confusius.io.loadsave import save
 from confusius.xarray import create_voxeldata

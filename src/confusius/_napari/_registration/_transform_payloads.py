@@ -18,13 +18,13 @@ from typing import (
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
-
-from confusius._dims import WORLD_DIMS
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     get_voxel_to_world_affine,
     get_voxel_to_world_units,
     has_voxel_to_world_index,
 )
+
+from confusius._dims import WORLD_DIMS
 from confusius.io import load as load_dataarray
 from confusius.io import save as save_dataarray
 from confusius.validation import validate_bspline

@@ -3,13 +3,13 @@
 import numpy as np
 import pytest
 from numpy.testing import assert_array_equal
-
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     attach_voxel_to_world_index,
     get_voxel_to_world_affine,
     get_voxel_to_world_units,
     has_voxel_to_world_index,
 )
+
 from confusius.validation import (
     ensure_labels,
     ensure_mask,
@@ -86,7 +86,9 @@ def test_passes_boolean_through(sample_voxeldata_3dt, make_sample_voxeldata_mask
     assert_array_equal(result.values.ravel(), mask.values.ravel())
 
 
-def test_return_dtype_as_bool_false_preserves_dtype(sample_voxeldata_3dt, make_sample_voxeldata_mask):
+def test_return_dtype_as_bool_false_preserves_dtype(
+    sample_voxeldata_3dt, make_sample_voxeldata_mask
+):
     """With return_dtype_as_bool=False the mask is returned with its original dtype."""
     mask = make_sample_voxeldata_mask(np.int32)
     mask.values.flat[2:5] = 512
@@ -97,7 +99,9 @@ def test_return_dtype_as_bool_false_preserves_dtype(sample_voxeldata_3dt, make_s
     assert_array_equal(result.values.ravel(), mask.values.ravel())
 
 
-def test_coerced_mask_preserves_dims_and_coords(sample_voxeldata_3dt, make_sample_voxeldata_mask):
+def test_coerced_mask_preserves_dims_and_coords(
+    sample_voxeldata_3dt, make_sample_voxeldata_mask
+):
     """The coerced mask keeps the input dimensions and coordinates."""
     mask = make_sample_voxeldata_mask(np.int32)
     mask.values.flat[3:] = 512
@@ -112,7 +116,9 @@ def test_coerced_mask_preserves_dims_and_coords(sample_voxeldata_3dt, make_sampl
     assert_array_equal(result.coords["z"].values, mask.coords["z"].values)
     assert_array_equal(result.coords["y"].values, mask.coords["y"].values)
     assert_array_equal(result.coords["x"].values, mask.coords["x"].values)
-    assert_array_equal(get_voxel_to_world_affine(result), get_voxel_to_world_affine(mask))
+    assert_array_equal(
+        get_voxel_to_world_affine(result), get_voxel_to_world_affine(mask)
+    )
     assert get_voxel_to_world_units(result) == get_voxel_to_world_units(mask)
 
 
@@ -125,7 +131,9 @@ def test_validate_mask_returns_none_for_canonical_aligned_input(
     assert validate_mask(mask, sample_voxeldata_3dt) is None
 
 
-def test_validate_mask_rejects_scalar_reduced_data(sample_voxeldata_3dt, make_sample_voxeldata_mask):
+def test_validate_mask_rejects_scalar_reduced_data(
+    sample_voxeldata_3dt, make_sample_voxeldata_mask
+):
     """validate_mask does not canonicalize: a scalar-reduced data dim is rejected.
 
     Unlike ensure_mask, which restores data.isel(k=0)'s dropped k dim before
@@ -139,7 +147,9 @@ def test_validate_mask_rejects_scalar_reduced_data(sample_voxeldata_3dt, make_sa
         validate_mask(mask, reduced_data)
 
 
-def test_validate_mask_rejects_misaligned_grid(sample_voxeldata_3dt, make_sample_voxeldata_mask):
+def test_validate_mask_rejects_misaligned_grid(
+    sample_voxeldata_3dt, make_sample_voxeldata_mask
+):
     """validate_mask rejects a mask whose voxel grid doesn't match data's."""
     mask = make_sample_voxeldata_mask()
     shifted_affine = get_voxel_to_world_affine(sample_voxeldata_3dt).copy()
@@ -154,7 +164,9 @@ def test_validate_mask_rejects_misaligned_grid(sample_voxeldata_3dt, make_sample
         validate_mask(mask, sample_voxeldata_3dt)
 
 
-def test_ensure_labels_canonicalizes_scalar_reduced_dim(sample_voxeldata_3dt, sample_roi_labels):
+def test_ensure_labels_canonicalizes_scalar_reduced_dim(
+    sample_voxeldata_3dt, sample_roi_labels
+):
     """ensure_labels restores a scalar-reduced voxel dim before validating."""
     result = ensure_labels(sample_roi_labels.isel(k=0), sample_voxeldata_3dt.isel(k=0))
 
@@ -165,7 +177,9 @@ def test_ensure_labels_canonicalizes_scalar_reduced_dim(sample_voxeldata_3dt, sa
     assert_array_equal(result.values, expected.values)
     for coord in ("k", "j", "i"):
         assert_array_equal(result.coords[coord].values, expected.coords[coord].values)
-    assert_array_equal(get_voxel_to_world_affine(result), get_voxel_to_world_affine(expected))
+    assert_array_equal(
+        get_voxel_to_world_affine(result), get_voxel_to_world_affine(expected)
+    )
     assert get_voxel_to_world_units(result) == get_voxel_to_world_units(expected)
 
 
@@ -176,7 +190,9 @@ def test_validate_labels_returns_none_for_canonical_aligned_input(
     assert validate_labels(sample_roi_labels, sample_voxeldata_3dt) is None
 
 
-def test_validate_labels_rejects_scalar_reduced_data(sample_voxeldata_3dt, sample_roi_labels):
+def test_validate_labels_rejects_scalar_reduced_data(
+    sample_voxeldata_3dt, sample_roi_labels
+):
     """validate_labels does not canonicalize: a scalar-reduced data dim is rejected."""
     with pytest.raises(ValueError, match="native voxel dimension"):
         validate_labels(sample_roi_labels, sample_voxeldata_3dt.isel(k=0))

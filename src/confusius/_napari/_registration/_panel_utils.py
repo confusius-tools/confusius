@@ -11,9 +11,9 @@ import xarray as xr
 from qtpy.QtCore import QRegularExpression
 from qtpy.QtGui import QValidator
 from qtpy.QtWidgets import QDoubleSpinBox, QSizePolicy, QWidget
+from voxeldata.geometry import attach_voxel_to_world_index
 
 from confusius._dims import TIME_DIM, VOXEL_DIMS, WORLD_DIMS
-from confusius._utils.geometry import attach_voxel_to_world_index
 
 if TYPE_CHECKING:
     import napari

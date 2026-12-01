@@ -3,18 +3,16 @@
 import numpy as np
 import pytest
 import voxeldata
+from voxeldata.geometry import VoxelToWorldIndex
 
 from confusius import io
-from confusius._utils.geometry import VoxelToWorldIndex, attach_voxel_to_world_index
 from confusius.multipose import stack_poses
 from confusius.validation import canonicalize_voxeldata, validate_voxeldata
 from confusius.xarray import create_voxeldata
 
 
 def test_geometry_owned_by_external_package(sample_voxeldata_3d):
-    """ConfUSIus and external consumers use the same index and accessor classes."""
-    assert VoxelToWorldIndex is voxeldata.VoxelToWorldIndex
-    assert attach_voxel_to_world_index is voxeldata.attach_voxel_to_world_index
+    """ConfUSIus arrays expose VoxelData's accessor, not `.fusi` geometry wrappers."""
     assert isinstance(sample_voxeldata_3d.vd, voxeldata.VoxelDataAccessor)
     for name in (
         "affine",
@@ -194,16 +192,6 @@ def test_world_transform_preserves_acquisition_timing(sample_voxeldata_3dt):
     for dim, offset in zip(("z", "y", "x"), (1, -2, 3), strict=True):
         np.testing.assert_allclose(shifted.coords[dim], source.coords[dim] + offset)
     validate_voxeldata(shifted)
-
-
-def test_internal_geometry_exports_are_voxeldata_functions():
-    """Internal consumers share the same geometry classes and helper functions."""
-    from voxeldata import geometry as generic
-
-    from confusius._utils import geometry
-
-    for name in geometry.__all__:
-        assert getattr(geometry, name) is getattr(generic, name)
 
 
 @pytest.mark.parametrize("labels", [[0, 0], [1, 0], [1, np.inf], ["a", "b"]])

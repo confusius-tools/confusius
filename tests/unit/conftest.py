@@ -12,12 +12,12 @@ import numpy.typing as npt
 import pytest
 import xarray as xr
 from brainglobe_atlasapi.structure_class import StructuresDict
-
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     attach_voxel_to_world_index,
     get_voxel_to_world_affine,
     get_voxel_to_world_units,
 )
+
 from confusius.io.scan import load_scan
 from confusius.xarray import create_voxeldata
 

@@ -6,8 +6,8 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 import xarray as xr
+from voxeldata.geometry import get_voxel_to_world_affine
 
-from confusius._utils.geometry import get_voxel_to_world_affine
 from confusius.io.scan import load_scan
 from confusius.multipose import consolidate_poses
 from confusius.xarray import create_voxeldata

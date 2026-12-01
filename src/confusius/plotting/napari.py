@@ -14,12 +14,12 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import napari
 import numpy as np
 import xarray as xr
-
-from confusius._dims import CORE_DIMS, POSE_DIM, TIME_DIM, WORLD_DIMS
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     get_voxel_to_world_affine,
     get_voxel_to_world_units,
 )
+
+from confusius._dims import CORE_DIMS, POSE_DIM, TIME_DIM, WORLD_DIMS
 from confusius._utils.napari import (
     build_napari_layer_data,
     get_napari_layer_geometry,

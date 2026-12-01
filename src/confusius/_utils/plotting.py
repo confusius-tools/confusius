@@ -7,14 +7,14 @@ from typing import Literal
 import numpy as np
 import xarray as xr
 from numpy.typing import NDArray
-
-from confusius._dims import VOXEL_DIMS, WORLD_DIMS
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     get_array_spacing,
     has_axis_aligned_voxel_to_world_index,
     has_voxel_to_world_index,
     require_single_geometry_affine,
 )
+
+from confusius._dims import VOXEL_DIMS, WORLD_DIMS
 from confusius._utils.stack import find_stack_level
 from confusius.validation import canonicalize_voxeldata
 

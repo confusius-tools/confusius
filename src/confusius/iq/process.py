@@ -8,15 +8,15 @@ from typing import TYPE_CHECKING, Any, Concatenate, Literal, cast
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
+from voxeldata.coordinates import get_representative_step
+from voxeldata.geometry import (
+    get_voxel_to_world_affine,
+    get_voxel_to_world_units,
+)
 
-from confusius._utils.coordinates import get_representative_step
 from confusius._utils.filtering import (
     design_butterworth_filter,
     validate_sos_filter_length,
-)
-from confusius._utils.geometry import (
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
 )
 from confusius._utils.stack import find_stack_level
 from confusius.iq._utils import (

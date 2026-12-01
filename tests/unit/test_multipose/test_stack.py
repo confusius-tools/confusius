@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 import xarray as xr
+from voxeldata.geometry import get_voxel_to_world_affine
 
-from confusius._utils.geometry import get_voxel_to_world_affine
 from confusius.multipose import stack_poses
 from confusius.xarray import create_voxeldata
 

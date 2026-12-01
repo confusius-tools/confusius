@@ -8,14 +8,14 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import xarray as xr
-
-from confusius._dims import WORLD_DIMS
-from confusius._utils.atlas import restore_atlas_cmap_and_norm
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     attach_voxel_to_world_index,
     get_voxel_to_world_affine,
     get_voxel_to_world_units,
 )
+
+from confusius._dims import WORLD_DIMS
+from confusius._utils.atlas import restore_atlas_cmap_and_norm
 from confusius.io._utils import (
     ZARR_V3_CONSOLIDATED_METADATA_WARNING,
     make_attrs_zarr_safe,

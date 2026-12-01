@@ -6,13 +6,13 @@ import numpy as np
 import pytest
 import xarray as xr
 from numpy.testing import assert_allclose, assert_array_equal
-
-from confusius._dims import VOXEL_DIMS, WORLD_DIMS
-from confusius._utils.coordinates import get_grid_info_from_dataarray
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     get_affine_direction_matrix,
     get_voxel_to_world_affine,
 )
+
+from confusius._dims import VOXEL_DIMS, WORLD_DIMS
+from confusius._utils.coordinates import get_grid_info_from_dataarray
 from confusius.io import load, save
 from confusius.registration._utils import (
     get_defined_spatial_spacing,

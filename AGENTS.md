@@ -87,9 +87,10 @@ Use `confusius.xarray.create_voxeldata` to build VoxelData regardless of what th
 array's content represents, including IQ data. IQ-specific metadata such as
 `transmit_frequency` and `beamforming_sound_velocity` are plain DataArray attrs,
 validated with `require_velocity_attrs=True` when needed.
-`confusius._utils.geometry.attach_voxel_to_world_index`/`has_voxel_to_world_index` are
-private internals used by `create_voxeldata` itself—reach for them directly only in rare
-cases (e.g. genuine I/O boundary code).
+`voxeldata.geometry.attach_voxel_to_world_index`/`has_voxel_to_world_index` are
+low-level helpers used by `create_voxeldata` itself—reach for them directly only in rare
+cases (e.g. genuine I/O boundary code). Import geometry and coordinate-spacing helpers
+from `voxeldata` directly; do not re-export or duplicate them in `confusius._utils`.
 
 **There is no second supported data shape.** Do not add "plain z/y/x dims or k/j/i with
 an index" branches, or code that silently degrades to plain-coordinate handling when
@@ -173,9 +174,9 @@ src/confusius/
 
 - **Cross-module shared utilities** live in `confusius/_utils/<topic>.py` with public
   function names (e.g. `confusius/_utils/coordinates.py` exports
-  `get_coordinate_spacings`, not `_get_coordinate_spacings`) — the leading `_` on the
+  `get_coordinate_origins`, not `_get_coordinate_origins`) — the leading `_` on the
   package conveys "internal API", names inside it are not prefixed. Group by topic
-  (`geometry.py`, `mask.py`, `coordinates.py`, `timing.py`, `io.py`, `atlas.py`,
+  (`frames.py`, `mask.py`, `coordinates.py`, `timing.py`, `io.py`, `atlas.py`,
   `plotting.py`, ...); don't pile everything into one file.
 - **Module-private shared helpers** live in `<module>/_utils.py` (e.g.
   `registration/_utils.py`, `glm/_utils.py`) — for a helper shared by 2+ files inside

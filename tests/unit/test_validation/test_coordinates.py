@@ -3,12 +3,12 @@
 import numpy as np
 import pytest
 import xarray as xr
-
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     attach_voxel_to_world_index,
     get_voxel_to_world_affine,
     get_voxel_to_world_units,
 )
+
 from confusius.validation import validate_mask, validate_matching_coordinates
 
 

@@ -15,12 +15,12 @@ import numpy as np
 import numpy.typing as npt
 import xarray as xr
 from scipy.interpolate import interpn
-
-from confusius._dims import WORLD_DIMS
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     get_voxel_to_world_spatial_dims,
     has_voxel_to_world_index,
 )
+
+from confusius._dims import WORLD_DIMS
 from confusius.registration.bspline import sample_displacement_field_like
 from confusius.xarray import create_voxeldata, get_bounding_box
 

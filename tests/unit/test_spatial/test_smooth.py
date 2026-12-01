@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 import scipy.ndimage
 import xarray as xr
+from voxeldata.geometry import attach_voxel_to_world_index
 
-from confusius._utils.geometry import attach_voxel_to_world_index
 from confusius.spatial import smooth_volume
 
 

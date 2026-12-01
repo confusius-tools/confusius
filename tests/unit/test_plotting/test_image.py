@@ -10,12 +10,12 @@ import numpy as np
 import numpy.testing as npt
 import pytest
 import xarray as xr
-
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     attach_voxel_to_world_index,
     get_voxel_to_world_affine,
     get_voxel_to_world_units,
 )
+
 from confusius.plotting import (
     VolumePlotter,
     plot_carpet,

@@ -4,9 +4,9 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import xarray as xr
+from voxeldata.geometry import has_voxel_to_world_index
 
 from confusius._dims import VOXEL_DIMS
-from confusius._utils.geometry import has_voxel_to_world_index
 
 if TYPE_CHECKING:
     from brainglobe_atlasapi.structure_class import StructuresDict

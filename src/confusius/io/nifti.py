@@ -20,17 +20,17 @@ import numpy.typing as npt
 import xarray as xr
 from dask.utils import parse_bytes
 from pydantic import ValidationError
-
-from confusius._dims import VOXEL_DIMS, WORLD_DIMS
-from confusius._utils.coordinates import (
+from voxeldata.coordinates import (
     get_coordinate_spacing_info,
     get_representative_step,
 )
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     get_array_spacing,
     get_voxel_to_world_affine,
     get_voxel_to_world_units,
 )
+
+from confusius._dims import VOXEL_DIMS, WORLD_DIMS
 from confusius._utils.stack import find_stack_level
 from confusius.bids import (
     create_bids_slice_timing_from_coordinate,

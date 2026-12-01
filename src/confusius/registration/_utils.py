@@ -11,9 +11,9 @@ from typing import TYPE_CHECKING, Literal, TypeGuard
 import numpy as np
 import xarray as xr
 from scipy.spatial.transform import Rotation
+from voxeldata.geometry import get_voxel_to_world_spatial_dims
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
-from confusius._utils.geometry import get_voxel_to_world_spatial_dims
 from confusius.validation import canonicalize_voxeldata
 from confusius.xarray.affine import get_geometry_center
 

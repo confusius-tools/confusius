@@ -6,9 +6,9 @@ from typing import Literal
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
+from voxeldata.coordinates import get_representative_step
 
 from confusius._dims import TIME_DIM
-from confusius._utils.coordinates import get_representative_step
 from confusius._utils.stack import find_stack_level
 from confusius._utils.timing import infer_per_pose_duration, interpolate_timeseries
 from confusius.validation.time_series import validate_time_series

@@ -14,12 +14,12 @@ import numpy.testing as npt
 import pytest
 import voxeldata as vd
 import xarray as xr
-
-from confusius._dims import WORLD_DIMS
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     get_voxel_to_world_affine,
     get_voxel_to_world_units,
 )
+
+from confusius._dims import WORLD_DIMS
 from confusius.io.loadsave import load, save
 from confusius.validation import canonicalize_voxeldata
 from confusius.xarray import create_voxeldata

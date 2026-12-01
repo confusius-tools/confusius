@@ -3,8 +3,7 @@
 from collections.abc import Sequence
 
 import xarray as xr
-
-from confusius._utils.geometry import get_voxel_to_world_units
+from voxeldata.geometry import get_voxel_to_world_units
 
 
 def validate_matching_spatial_units(arrays: Sequence[tuple[str, xr.DataArray]]) -> None:

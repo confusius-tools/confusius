@@ -6,11 +6,11 @@ import nibabel as nib
 import numpy as np
 import pytest
 import xarray as xr
-
-import confusius  # noqa: F401  # Import to register accessor.
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     attach_voxel_to_world_index,
 )
+
+import confusius  # noqa: F401  # Import to register accessor.
 from confusius.io import convert_to_nifti
 
 

@@ -11,15 +11,15 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
-
-from confusius._dims import WORLD_DIMS
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     attach_voxel_to_world_index,
     convert_length_units,
     get_voxel_to_world_affine,
     get_voxel_to_world_spatial_dims,
     get_voxel_to_world_units,
 )
+
+from confusius._dims import WORLD_DIMS
 from confusius._utils.stack import find_stack_level
 from confusius.multipose.timing import build_consolidated_time_coordinate
 from confusius.validation import canonicalize_voxeldata
