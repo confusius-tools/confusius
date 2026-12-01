@@ -67,3 +67,26 @@ def test_voxeldata_unmask_preserves_mask_named_frames(sample_voxeldata_3d_obliqu
     np.testing.assert_array_equal(result, expected)
     np.testing.assert_array_equal(result.vd.affines["reference"], frame)
     np.testing.assert_array_equal(result.vd.voxel_to_world, mask.vd.voxel_to_world)
+
+
+def test_per_pose_masks_and_labels_extract_across_poses(sample_voxeldata_3dt_pose):
+    """Masks and label maps with a `pose` dimension follow each pose's own grid."""
+    data = sample_voxeldata_3dt_pose
+    membership = np.zeros(data.isel(time=0).shape, dtype=int)
+    membership[0, 0, 0, :2] = 1
+    membership[1, -1, -1, -2:] = 1
+    membership[1, 0, 0, 0] = 2
+    labels = data.isel(time=0).drop_vars("time").copy(data=membership)
+
+    signals = data.vd.extract_with_mask(labels > 0)
+    regions = data.vd.extract_with_labels(labels)
+
+    assert signals.sizes == {"time": data.sizes["time"], "space": 5}
+    np.testing.assert_array_equal(signals, data.values[:, membership > 0])
+    assert regions.dims == ("time", "region")
+    np.testing.assert_allclose(
+        regions.sel(region=1), data.values[:, membership == 1].mean(axis=1)
+    )
+    np.testing.assert_allclose(
+        regions.sel(region=2), data.values[:, membership == 2].mean(axis=1)
+    )

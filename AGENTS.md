@@ -33,7 +33,7 @@ methods, not `.fusi.extract`, and do not default/validate acquisition metadata; 
 loaders, and explicit validation own that policy. Primary timestamps may depend
 on `time` plus arbitrary nonspatial axes. Auxiliary `slice_time` semantics and
 correction remain in ConfUSIus. Extraction works without optional flox/Dask in VoxelData; ConfUSIus
-retains its existing analysis dependencies and requires published `voxeldata[io]>=0.0.8`.
+retains its existing analysis dependencies and requires published `voxeldata[io]>=0.0.9`.
 Use `uv run --with-editable ../voxeldata pytest ...` when testing further changes
 in the sibling checkout.
 The ordinary Zarr dispatcher delegates to `voxeldata.load_array`/`save`.

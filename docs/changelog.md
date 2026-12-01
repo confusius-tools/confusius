@@ -24,7 +24,7 @@ Current development version for the next ConfUSIus release.
   unsupported: per-pose stores fail to load, and other stores load without their
   named frames, with a warning for recordings
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Geometry and Zarr persistence now come from the external `voxeldata[io]>=0.0.8`
+- Geometry and Zarr persistence now come from the external `voxeldata[io]>=0.0.9`
   package. Use the flat `.vd` accessor instead of `.fusi.affine`, `.fusi.spacing`, `.fusi.origin`, or
   `.fusi.direction`. Named world frames live on the VoxelData index and are
   managed with `.vd.set_affine` and read with `.vd.affines[name]`, not DataArray attributes
@@ -71,10 +71,6 @@ Current development version for the next ConfUSIus release.
   `.vd.set_voxel_to_world()` drops existing named frames with a warning unless
   `named_affines` is passed
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- `extract_with_labels` takes spatial label maps only, optionally stacked along
-  `mask`. A label map with a `pose` dimension is rejected; select each pose and
-  extract it separately
-  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - `smooth_volume` only smooths the voxel dimensions `k`, `j`, and `i`. A scalar
   `fwhm` no longer smooths other non-`time` dimensions such as `pose`, and a
   `fwhm` dict naming any other dimension, including `time`, raises
@@ -91,6 +87,10 @@ Current development version for the next ConfUSIus release.
   than `.assign_coords()`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
+- Arrays in different world units no longer combine silently: they raise, and
+  `.vd.convert_world_units("mm")` converts one explicitly, rescaling its affine
+  and named frames. `.vd.set_world_units()` only relabels the unit
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - `pose` labels only need to be unique: they may be strings or unsorted numbers,
   including in `stack_poses`. Saving poses as NIfTI chunks still requires
   non-negative integers, and its error names the relabelling call

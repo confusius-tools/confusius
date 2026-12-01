@@ -25,9 +25,10 @@ its existing analysis dependencies. VoxelData offers independent `accel` (flox)
 and `lazy` (Dask) extras, or `all` for both; no extra is needed for extraction.
 
 Binary masks flatten all their dimensions into `space`, including extra feature
-axes used by decomposition and multipose GLM. Labels are spatial-only, optionally
-stacked along `mask`. A shared spatial map requires identical physical grids
-across geometry dependencies not included in the mask.
+axes used by decomposition and multipose GLM. Label maps likewise reduce all their
+dimensions, so a `(pose, k, j, i)` map pools each region across poses; a `mask`
+dimension stacks layers instead. A shared spatial map requires identical physical
+grids across geometry dependencies not included in the mask.
 Label aggregation supports overlapping layers and negative or repeated layer ids.
 `unmask` reconstructs eagerly and positionally, preserving the mask's native labels,
 units, geometry, and named frames. With flox, median may need explicit spatial
