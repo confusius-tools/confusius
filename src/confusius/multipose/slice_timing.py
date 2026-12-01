@@ -106,8 +106,10 @@ def correct_slice_timings(
     """
     if "time" not in da.dims:
         raise ValueError("DataArray must have a 'time' dimension.")
-    original_dims = da.dims
     da = canonicalize_voxeldata(da, require_time=True, require_unchunked_time=True)
+    # Captured after canonicalization, which restores scalar-selected voxel dims
+    # that the input order cannot name.
+    original_dims = da.dims
 
     time_coord = da.coords["time"]
     is_pose_dependent_time = set(time_coord.dims) == {"time", POSE_DIM}

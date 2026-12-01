@@ -159,6 +159,18 @@ class TestCorrectSliceTiming:
         result = correct_slice_timings(da)
         np.testing.assert_allclose(result.values, da.values, atol=1e-12)
 
+    def test_scalar_selected_voxel_dim_is_restored(self) -> None:
+        """A scalar-selected voxel dim is restored rather than breaking transposition."""
+        da = _make_consolidated_da(
+            ntime=20, nz=4, slice_offsets=np.linspace(0.0, 0.15, 4)
+        )
+        expected = correct_slice_timings(da).isel(i=[1])
+
+        result = correct_slice_timings(da.isel(i=1))
+
+        assert result.dims == expected.dims
+        np.testing.assert_allclose(result.values, expected.values)
+
     def test_sinusoid_correction_accuracy(self) -> None:
         """Correction resamples shifted sinusoids to the volume reference time.
 
