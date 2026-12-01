@@ -16,15 +16,13 @@ Current development version for the next ConfUSIus release.
   Incremental Zarr writes are rejected to avoid inconsistent geometry metadata;
   save the complete array instead
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Existing single-array Zarr recordings written by `cf.save` can be upgraded in
-  place with the [metadata migration script](downloads/migrate_voxeldata_zarr.py).
-  Run `python migrate_voxeldata_zarr.py recording.zarr` with the store closed
-  to other writers. It records the affine dependencies, moves named frames
-  into the VoxelData index metadata, and refreshes
-  consolidated metadata when present. Signal chunks are untouched. This script
-  applies to the ordinary array format in Zarr v2 and v3. Stores that are not
-  migrated are unsupported: per-pose stores fail to load, and other stores load
-  without their named frames, with a warning
+- Zarr recordings and atlases written by earlier versions must be upgraded in
+  place with the [metadata migration script](downloads/migrate_voxeldata_zarr.py):
+  run `python migrate_voxeldata_zarr.py store.zarr` with the store closed. It
+  records the affine dependencies and moves named frames into the VoxelData index
+  metadata; signal chunks are untouched. Stores that are not migrated are
+  unsupported: per-pose stores fail to load, and other stores load without their
+  named frames, with a warning for recordings
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Geometry and Zarr persistence now come from the external `voxeldata[io]>=0.0.7`
   package. Use the flat `.vd` accessor instead of `.fusi.affine`, `.fusi.spacing`, `.fusi.origin`, or

@@ -380,6 +380,16 @@ def load_atlas(path: str | Path, **kwargs: Any) -> xr.Dataset:
         units = ds.attrs.pop("voxel_to_world_units", "mm")
         named_affines = ds.attrs.pop("voxel_to_world_named_affines", None)
         geometry_dims = ds.attrs.pop("voxel_to_world_geometry_dims", None)
+        if named_affines is None and any(
+            "affines" in variable.attrs for variable in ds.data_vars.values()
+        ):
+            warnings.warn(
+                f"{path.name} stores named affines in the legacy attrs['affines'] "
+                "format, which is no longer read: the loaded atlas has no named "
+                "affine frames. Upgrade the store with the migration script "
+                "linked from the ConfUSIus 0.11.0 changelog.",
+                stacklevel=2,
+            )
         restored_vars = {
             name: attach_voxel_to_world_index(
                 ds[name],
