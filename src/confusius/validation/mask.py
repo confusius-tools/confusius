@@ -1,7 +1,6 @@
 """Acquisition-aware validation layered on VoxelData's mask and label helpers."""
 
 import xarray as xr
-from voxeldata.masks import check_mask_dtype, check_spatial_alignment
 from voxeldata.masks import ensure_labels as ensure_generic_labels
 from voxeldata.masks import ensure_mask as ensure_generic_mask
 from voxeldata.masks import validate_labels as validate_generic_labels
@@ -10,8 +9,6 @@ from voxeldata.masks import validate_mask as validate_generic_mask
 from confusius.validation.voxeldata import canonicalize_voxeldata, validate_voxeldata
 
 __all__ = [
-    "check_mask_dtype",
-    "check_spatial_alignment",
     "ensure_labels",
     "ensure_mask",
     "validate_labels",

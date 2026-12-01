@@ -263,7 +263,7 @@ the spatial scale and origin are consistent regardless of voxel size or data ori
 Once you have finished painting, use
 [`extract_labels_from_layer`][confusius.plotting.extract_labels_from_layer] to convert the Labels layer
 into a stacked integer DataArray compatible with
-[`extract_with_labels`][confusius.extract.extract_with_labels],
+[`extract_with_labels`][voxeldata.extract.labels.extract_with_labels],
 [`plot_contours`][confusius.plotting.plot_contours], and
 [`VolumePlotter.add_contours`][confusius.plotting.VolumePlotter.add_contours]:
 

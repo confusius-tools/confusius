@@ -15,7 +15,6 @@ from scipy.io import loadmat, savemat
 
 import confusius as cf
 from confusius.validation import validate_voxeldata
-from confusius.xarray import reindex_voxels
 
 with TemporaryDirectory(prefix="confusius-load-data-") as tmp:
     root = Path(tmp)
@@ -106,7 +105,7 @@ assert_allclose(
 )
 
 cropped = labels.isel(k=slice(1, 3), i=slice(1, 5, 2))
-rebased = reindex_voxels(cropped)
+rebased = cropped.vd.reindex_voxels()
 validate_voxeldata(rebased)
 assert_array_equal(rebased.i, [0, 1])
 for axis in ("z", "y", "x"):

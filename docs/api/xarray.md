@@ -11,7 +11,8 @@ icon: lucide/brackets
 Geometry is implemented by the external
 [`voxeldata`](https://github.com/confusius-tools/voxeldata) package. Its flat
 `.vd` accessor replaces `.fusi.affine` and the former `.fusi` geometry properties.
-ConfUSIus re-exports module-level affine functions but does not implement them.
+ConfUSIus does not re-export the module-level functions below: use the accessor, or
+import them from `voxeldata`.
 
 ::: voxeldata.accessors.VoxelDataAccessor
 

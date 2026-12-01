@@ -16,15 +16,16 @@ concern — feel free to make breaking API changes when they improve the design.
 
 **VoxelData** is the external `voxeldata` package's `xarray.DataArray` model for
 spatially referenced voxel data. ConfUSIus depends on the published package and
-must not duplicate its geometry implementation. Internal dimension/geometry and
-module-level affine imports are re-exports; `.vd` is the geometry accessor, while
+must not duplicate its geometry implementation, nor re-export its functions:
+import them from `voxeldata`. `.vd` is the geometry accessor, while
 `.fusi` is the fUSI analysis layer. There is no `.fusi.affine` accessor or
 `.fusi.translate`/`rotate`/`zoom`/`flip` wrapper. Use `.vd` for transforms,
 spatial-only `.origin`/`.spacing`, `.world_units`, and shared-time `.dt`.
 
 Generic mask/label validation, extraction, and reconstruction also belong to
-VoxelData (`voxeldata.masks`, `voxeldata.extract`). `confusius.extract` directly
-re-exports VoxelData functions; do not restore per-function wrapper modules.
+VoxelData (`voxeldata.masks`, `voxeldata.extract`). ConfUSIus does not re-export
+VoxelData functions: import them from `voxeldata`, or use the `.vd` accessor. Do not
+restore `confusius.extract`, `confusius.xarray` affine functions, or wrapper modules.
 `confusius.validation.mask` retains explicit acquisition-aware adapters. Do not
 reimplement alignment, stacking, reductions, or reconstruction. Extraction methods
 are flat `.vd.extract_with_mask`, `.vd.extract_with_labels`, and `.vd.unmask`
@@ -153,7 +154,6 @@ src/confusius/
 ├── datasets/       # Downloaders for public fUSI/atlas datasets
 ├── decoding/       # Searchlight decoding
 ├── decomposition/  # PCA/ICA/NMF on VoxelData (_base.py)
-├── extract/        # Direct VoxelData function re-exports; methods live on the flat .vd accessor
 ├── glm/            # First-/second-level GLM (design, contrasts, HRF models)
 ├── io/             # NIfTI, AUTC, EchoFrame, SCAN readers/writers (I/O boundary)
 ├── iq/             # IQ data clutter filtering and power reduction

@@ -20,6 +20,7 @@ import numpy.typing as npt
 import xarray as xr
 from dask.utils import parse_bytes
 from pydantic import ValidationError
+from voxeldata.affine import reindex_voxels
 from voxeldata.coordinates import (
     get_coordinate_spacing_info,
     get_representative_step,
@@ -50,7 +51,6 @@ from confusius.timing import (
     convert_time_units,
 )
 from confusius.validation import canonicalize_voxeldata
-from confusius.xarray.affine import reindex_voxels
 from confusius.xarray.create import create_voxeldata
 
 if TYPE_CHECKING:

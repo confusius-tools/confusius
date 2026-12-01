@@ -6,6 +6,7 @@ from typing import Literal, SupportsFloat, SupportsIndex
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
+from voxeldata.affine import reindex_voxels_like
 from voxeldata.geometry import (
     get_voxel_to_world_direction_matrix,
     get_voxel_to_world_units,
@@ -23,7 +24,6 @@ from confusius.registration.bspline import (
     _voxeldata_to_sitk_displacement_field,
 )
 from confusius.validation import canonicalize_voxeldata, validate_matching_spatial_units
-from confusius.xarray.affine import reindex_voxels_like
 from confusius.xarray.create import create_voxeldata
 
 

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
+from voxeldata.masks import check_spatial_alignment
 
 from confusius._utils.io import is_h5py_backed
 from confusius.registration._utils import validate_intensity_scaling
@@ -14,7 +15,6 @@ from confusius.registration.diagnostics import RegistrationDiagnostics
 from confusius.registration.motion import create_motion_dataframe
 from confusius.registration.volume import register_volume
 from confusius.validation import canonicalize_voxeldata
-from confusius.validation.mask import check_spatial_alignment
 
 if TYPE_CHECKING:
     from threading import Event

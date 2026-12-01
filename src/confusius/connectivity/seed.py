@@ -8,8 +8,8 @@ import numpy as np
 import xarray as xr
 from matplotlib.colors import Normalize
 from sklearn.base import BaseEstimator
+from voxeldata.extract import extract_with_labels, extract_with_mask, unmask
 
-from confusius.extract import extract_with_labels, extract_with_mask, unmask
 from confusius.signal import clean
 from confusius.validation import (
     canonicalize_voxeldata,
@@ -80,7 +80,7 @@ class SeedBasedMaps(BaseEstimator):
 
     - **Mask-based** (`seed_masks`): integer label maps are passed and the seed signals
       are extracted from the (optionally cleaned) data via
-      [`extract_with_labels`][confusius.extract.extract_with_labels]. Signal cleaning
+      [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels]. Signal cleaning
       via [`clean`][confusius.signal.clean] is applied to the full data array *before*
       seed extraction so that both the seed signal and the per-voxel signals are
       preprocessed consistently.
@@ -96,7 +96,7 @@ class SeedBasedMaps(BaseEstimator):
     ----------
     seed_masks : xarray.DataArray, optional
         Integer label maps defining the seed region(s). Two formats are accepted (same
-        as [`extract_with_labels`][confusius.extract.extract_with_labels]):
+        as [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels]):
 
         - **Flat label map**: spatial dims only, e.g. `(k, j, i)`.
           Background voxels are `0`; each unique non-zero integer is a
@@ -132,7 +132,7 @@ class SeedBasedMaps(BaseEstimator):
     mask : xarray.DataArray, optional
         Boolean spatial mask selecting which voxels are included in the correlation
         computation. When provided, voxel signals are first extracted with
-        [`extract_with_mask`][confusius.extract.extract_with_mask], so cleaning and
+        [`extract_with_mask`][voxeldata.extract.mask.extract_with_mask], so cleaning and
         correlation are computed only on masked voxels. Output maps retain the full
         spatial geometry, with voxels outside the mask set to `0`.
 

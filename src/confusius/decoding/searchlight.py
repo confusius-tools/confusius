@@ -19,12 +19,12 @@ from sklearn.model_selection import (
     StratifiedKFold,
     cross_val_score,
 )
+from voxeldata.extract import extract_with_mask, unmask
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
 from confusius._utils.io import is_h5py_backed
 from confusius._utils.progress import progress_bar
 from confusius._utils.stack import find_stack_level
-from confusius.extract import extract_with_mask, unmask
 from confusius.validation import canonicalize_voxeldata, ensure_mask
 
 

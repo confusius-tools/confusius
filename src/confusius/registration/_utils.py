@@ -11,11 +11,11 @@ from typing import TYPE_CHECKING, Literal, TypeGuard
 import numpy as np
 import xarray as xr
 from scipy.spatial.transform import Rotation
+from voxeldata.affine import get_geometry_center
 from voxeldata.geometry import get_voxel_to_world_spatial_dims
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
 from confusius.validation import canonicalize_voxeldata
-from confusius.xarray.affine import get_geometry_center
 
 if TYPE_CHECKING:
     from threading import Event

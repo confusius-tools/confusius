@@ -616,7 +616,7 @@ a 2D matrix of shape
 
 #### Mask-based extraction
 
-[`extract_with_mask`][confusius.extract.extract_with_mask] flattens all voxels selected
+[`extract_with_mask`][voxeldata.extract.mask.extract_with_mask] flattens all voxels selected
 by a boolean (or single-label integer) mask into a `space` dimension:
 
 ```python
@@ -640,7 +640,7 @@ reconstructed = signals.vd.unmask(mask)
 
 #### Label-based extraction
 
-[`extract_with_labels`][confusius.extract.extract_with_labels] aggregates signals by
+[`extract_with_labels`][voxeldata.extract.labels.extract_with_labels] aggregates signals by
 brain region using an integer label map. It accepts two label formats:
 
 - **Flat label map** `(k, j, i)`: each unique non-zero integer identifies a distinct,

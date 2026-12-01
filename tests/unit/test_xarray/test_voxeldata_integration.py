@@ -1,9 +1,10 @@
 """Integration boundaries between VoxelData geometry and fUSI acquisition semantics."""
 
+import importlib
+
 import numpy as np
 import pytest
 import voxeldata
-from voxeldata.geometry import VoxelToWorldIndex
 
 from confusius import io
 from confusius.multipose import stack_poses
@@ -159,26 +160,20 @@ def test_zarr_roundtrip_preserves_grid_geometry_and_named_frames(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "name",
+    ("module", "name"),
     [
-        "TransformCenter",
-        "apply_affine",
-        "apply_translation",
-        "apply_rotation",
-        "apply_zoom",
-        "apply_flip",
-        "get_bounding_box",
-        "get_geometry_center",
-        "get_relative_affine",
-        "reindex_voxels",
-        "reindex_voxels_like",
+        ("confusius.xarray", "apply_affine"),
+        ("confusius.xarray", "reindex_voxels"),
+        ("confusius", "extract"),
     ],
 )
-def test_public_affine_exports_are_voxeldata_functions(name):
-    """The public xarray namespace exposes VoxelData's affine implementations."""
-    from confusius import xarray as extensions
+def test_voxeldata_functions_are_not_reexported(module, name):
+    """VoxelData functions are imported from `voxeldata`, never from ConfUSIus."""
+    namespace = importlib.import_module(module)
 
-    assert getattr(extensions, name) is getattr(voxeldata, name)
+    assert name not in namespace.__all__
+    with pytest.raises(AttributeError):
+        getattr(namespace, name)
 
 
 def test_world_transform_preserves_acquisition_timing(sample_voxeldata_3dt):

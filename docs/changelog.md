@@ -39,16 +39,23 @@ Current development version for the next ConfUSIus release.
   preserves the relative order of `time` and `pose`, including on Zarr save
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - World transforms now use VoxelData's flat `.vd.translate`, `.vd.rotate`,
-  `.vd.zoom`, and `.vd.flip` methods, not `.fusi` transform wrappers. Module-level
-  affine functions are direct VoxelData re-exports. Bounds and centers return
+  `.vd.zoom`, and `.vd.flip` methods, not `.fusi` transform wrappers.
+  `confusius.xarray` no longer exposes `apply_affine`, `apply_translation`,
+  `apply_rotation`, `apply_zoom`, `apply_flip`, `get_bounding_box`,
+  `get_geometry_center`, `get_relative_affine`, `reindex_voxels`, or
+  `reindex_voxels_like`: use the `.vd` methods, or import the functions from
+  `voxeldata`. Bounds and centers return
   world-axis dictionaries enclosing all grids; select a geometry for grid-specific
   values. Use `.vd.world_units` / `.vd.set_world_units`, and `.vd.dt` for time
   sampling; `.vd.origin` and `.vd.spacing` describe spatial dimensions only
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Use VoxelData's `.vd.extract_with_mask`, `.vd.extract_with_labels`, and
-  `.vd.unmask` instead of `.fusi.extract`. `FUSIExtractAccessor` and
-  `confusius.xarray.extract` are removed; module-level `confusius.extract`
-  function re-exports remain available
+  `.vd.unmask` instead of `.fusi.extract` and `confusius.extract`.
+  `FUSIExtractAccessor`, `confusius.xarray.extract`, and the `confusius.extract`
+  module are removed; the functions can be imported from `voxeldata`. Extraction
+  preserves timing metadata but no longer adds acquisition defaults or validates
+  fUSI timing semantics; use ConfUSIus `canonicalize_voxeldata` explicitly when
+  acquisition-aware validation is required
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - `canonicalize_voxeldata` now normalizes and validates in one call, replacing
   `ensure_voxeldata`; `.vd.canonicalize()` is its generic accessor counterpart.
@@ -62,12 +69,6 @@ Current development version for the next ConfUSIus release.
   dimensions automatically; with `inplace=True` they raise on such arrays.
   `.vd.set_voxel_to_world()` drops existing named frames with a warning unless
   `named_affines` is passed
-  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Import extraction functions from `confusius.extract`, not its former `mask`,
-  `labels`, or `reconstruction` submodules. These are direct VoxelData re-exports:
-  extraction preserves timing metadata but no longer adds acquisition defaults
-  or validates fUSI timing semantics. Use ConfUSIus `canonicalize_voxeldata` explicitly
-  when acquisition-aware canonicalization/validation is required
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - `extract_with_labels` takes spatial label maps only, optionally stacked along
   `mask`. A label map with a `pose` dimension is rejected; select each pose and
@@ -105,8 +106,9 @@ Current development version for the next ConfUSIus release.
 - Share ordinary Zarr array persistence with VoxelData, retaining ConfUSIus's
   Dask-backed loading default, acquisition validation, and atlas color restoration
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Re-export extraction and reconstruction directly from VoxelData; accessor
-  methods live on the flat `.vd` accessor, without acquisition-defaulting wrappers.
+- Extraction and reconstruction come from VoxelData; ConfUSIus imports its
+  functions directly and re-exports none of them. Accessor methods live on the
+  flat `.vd` accessor, without acquisition-defaulting wrappers.
   Acquisition-aware mask/label validators, constructors, and loaders remain in
   ConfUSIus. Named timestamps support any number of nonspatial dependencies;
   `slice_time` stays consumer-defined in VoxelData and interpreted by ConfUSIus.
@@ -713,11 +715,11 @@ Released 2026-08-31.
 - [`PCA`][confusius.decomposition.PCA]/[`FastICA`][confusius.decomposition.FastICA]/
   [`NMF`][confusius.decomposition.NMF] are now VoxelData-only; the previously
   documented dual-input support for an already-reduced `(time, region)` signals
-  table (e.g. [`extract_with_labels`][confusius.extract.extract_with_labels]
+  table (e.g. [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels]
   output) is removed, along with the resulting `feature_names_in_` attribute.
   Decomposing a signals table is regular tabular PCA/ICA/NMF with no spatial
   structure to track, so use scikit-learn directly for that instead.
-  [`unmask`][confusius.extract.unmask] correspondingly now always requires a
+  [`unmask`][voxeldata.extract.reconstruction.unmask] correspondingly now always requires a
   VoxelData mask and always returns a VoxelData array.
 - `cf.io.load`'s `.zarr` branch and the napari Zarr reader now reject stores that don't
   contain `attrs["voxel_to_world"]`, instead of silently loading them as non-canonical
@@ -1266,7 +1268,7 @@ Released 2026-07-07.
 - `Atlas.get_masks` now suffixes the `mask`
   coordinate with `_L`/`_R` for `sides="left"`/`"right"`, so requesting the same region
   on both hemispheres no longer produces duplicate `mask` values.
-  [`extract_with_labels`][confusius.extract.extract_with_labels] no longer requires
+  [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels] no longer requires
   unique region ids across stacked mask layers—a layer is already identified by its
   position along `mask`—so `get_masks` output can be passed straight through without
   manual relabeling ([#249](https://github.com/confusius-tools/confusius/pull/249)).

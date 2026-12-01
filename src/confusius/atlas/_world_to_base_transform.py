@@ -15,6 +15,7 @@ import numpy as np
 import numpy.typing as npt
 import xarray as xr
 from scipy.interpolate import interpn
+from voxeldata.affine import get_bounding_box
 from voxeldata.geometry import (
     get_voxel_to_world_spatial_dims,
     has_voxel_to_world_index,
@@ -22,7 +23,7 @@ from voxeldata.geometry import (
 
 from confusius._dims import WORLD_DIMS
 from confusius.registration.bspline import sample_displacement_field_like
-from confusius.xarray import create_voxeldata, get_bounding_box
+from confusius.xarray import create_voxeldata
 
 WorldToBaseTransform = npt.NDArray[np.float64] | xr.DataArray
 """Pull transform mapping the atlas's world coordinates back to base atlas space.

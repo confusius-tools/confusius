@@ -1,8 +1,7 @@
-"""Direct VoxelData extraction exports and separate acquisition validation."""
+"""VoxelData extraction on ConfUSIus arrays and separate acquisition validation."""
 
 import numpy as np
 import pytest
-import voxeldata as vd
 import xarray as xr
 
 from confusius.validation import ensure_labels, ensure_mask
@@ -44,14 +43,6 @@ def test_voxeldata_accessors_preserve_timestamps_without_defaults(
         )
     assert result.time.attrs == {"units": "s"}
     assert data.time.attrs == {"units": "s"}
-
-
-@pytest.mark.parametrize("name", ["extract_with_mask", "extract_with_labels", "unmask"])
-def test_extraction_exports_are_voxeldata_functions(name):
-    """The public extraction namespace contains direct exports, not wrappers."""
-    from confusius import extract
-
-    assert getattr(extract, name) is getattr(vd, name)
 
 
 def test_voxeldata_unmask_preserves_mask_named_frames(sample_voxeldata_3d_oblique):

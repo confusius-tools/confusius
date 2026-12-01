@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 import xarray as xr
 from dask import delayed
+from voxeldata.affine import apply_affine
 from voxeldata.geometry import (
     attach_voxel_to_world_index,
     get_voxel_to_world_affine,
@@ -25,7 +26,6 @@ from confusius.io.nifti import (
 )
 from confusius.multipose import stack_poses
 from confusius.xarray import create_voxeldata
-from confusius.xarray.affine import apply_affine
 
 
 def _coord_values(coord) -> np.ndarray:

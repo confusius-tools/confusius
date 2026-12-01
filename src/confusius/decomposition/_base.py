@@ -9,9 +9,9 @@ import numpy.typing as npt
 import xarray as xr
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.utils.validation import check_is_fitted
+from voxeldata.extract import extract_with_mask, unmask
 
 from confusius._utils.frames import use_named_affines_like
-from confusius.extract import extract_with_mask, unmask
 from confusius.validation import (
     canonicalize_voxeldata,
     ensure_mask,
@@ -35,7 +35,7 @@ class _BaseFUSIDecomposer(BaseEstimator, TransformerMixin):
     `VoxelToWorldIndex`). `mask` selects voxels, and reconstruction
     (`inverse_transform`, `maps_`) restores the full `(k, j, i)` grid. Decomposing an
     already-reduced signals table (e.g. the `(time, region)` output of
-    [`extract_with_labels`][confusius.extract.extract_with_labels]) is regular
+    [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels]) is regular
     tabular PCA/ICA/NMF with no spatial structure to track, so it offers nothing
     over calling scikit-learn directly on the array's values.
     """

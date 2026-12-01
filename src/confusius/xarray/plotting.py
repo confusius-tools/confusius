@@ -256,7 +256,7 @@ class FUSIPlotAccessor:
         >>> # … paint labels in the viewer …
         >>> label_map = pwd.mean("time").fusi.plot.extract_labels_from_layer(labels_layer)
         >>> # Use the label map for region-based analysis.
-        >>> from confusius.extract import extract_with_labels
+        >>> from voxeldata.extract import extract_with_labels
         >>> signals = extract_with_labels(pwd, label_map)
         """
         return extract_labels_from_layer(labels_layer, self._obj)

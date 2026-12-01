@@ -6,13 +6,13 @@ import pandas as pd
 import pytest
 import xarray as xr
 from numpy.testing import assert_allclose
+from voxeldata.extract import extract_with_labels
 from voxeldata.geometry import (
     attach_voxel_to_world_index,
     get_voxel_to_world_affine,
     get_voxel_to_world_units,
 )
 
-from confusius.extract import extract_with_labels
 from confusius.signal import censor_samples, interpolate_samples
 
 # ===========================

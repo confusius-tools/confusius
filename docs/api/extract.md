@@ -2,13 +2,22 @@
 icon: lucide/funnel
 ---
 
-# `confusius.extract`
+# Signal extraction
 
-Mask extraction, label aggregation, and reconstruction are direct re-exports from
-the standalone VoxelData package. Use the public functions or the flat accessor
-methods `.vd.extract_with_mask`, `.vd.extract_with_labels`, and `.vd.unmask`; `.fusi.extract` is removed. They preserve existing timing metadata without adding acquisition
-defaults or validating fUSI timing semantics. ConfUSIus constructors, loaders, and
-explicit acquisition-aware validation retain that responsibility.
+Mask extraction, label aggregation, and reconstruction are implemented by the
+standalone [`voxeldata`](https://github.com/confusius-tools/voxeldata) package;
+ConfUSIus does not re-export them. Use the flat accessor methods
+`.vd.extract_with_mask`, `.vd.extract_with_labels`, and `.vd.unmask`, or import the
+functions below from `voxeldata`. They preserve existing timing metadata without
+adding acquisition defaults or validating fUSI timing semantics. ConfUSIus
+constructors, loaders, and explicit acquisition-aware validation retain that
+responsibility.
+
+```python
+signals = data.vd.extract_with_mask(mask)
+regions = data.vd.extract_with_labels(labels, reduction="mean")
+volume = signals.vd.unmask(mask)
+```
 
 Extraction works out of the box in VoxelData using Xarray. Flox acceleration and
 Dask-backed lazy arrays are optional backends there; ConfUSIus continues to install
@@ -24,4 +33,8 @@ Label aggregation supports overlapping layers and negative or repeated layer ids
 units, geometry, and named frames. With flox, median may need explicit spatial
 rechunking.
 
-::: confusius.extract
+::: voxeldata.extract.mask.extract_with_mask
+
+::: voxeldata.extract.labels.extract_with_labels
+
+::: voxeldata.extract.reconstruction.unmask

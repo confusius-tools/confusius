@@ -399,7 +399,7 @@ def extract_labels_from_layer(
 
     Reads the integer array painted in `labels_layer` and wraps it in a DataArray whose
     spatial dimensions and coordinates match those of `data`. The result is compatible
-    with [`extract_with_labels`][confusius.extract.extract_with_labels],
+    with [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels],
     [`plot_contours`][confusius.plotting.plot_contours], and
     [`VolumePlotter.add_contours`][confusius.plotting.VolumePlotter.add_contours].
 
@@ -421,7 +421,7 @@ def extract_labels_from_layer(
         Stacked integer VoxelData array where the `mask` coordinate holds each unique
         non-zero label integer. Each layer has values `m` where the user painted label
         `m` and `0` elsewhere. This format is directly compatible with
-        [`extract_with_labels`][confusius.extract.extract_with_labels],
+        [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels],
         [`plot_contours`][confusius.plotting.plot_contours], and
         [`VolumePlotter.add_contours`][confusius.plotting.VolumePlotter.add_contours],
         and can be sliced by label (e.g. `label_map.sel(mask=2)`) for per-label display.
@@ -463,7 +463,7 @@ def extract_labels_from_layer(
     >>> # Slice a single label for display alongside a seed map.
     >>> label_map.sel(mask=2)
     >>> # Use the label map for region-based analysis.
-    >>> from confusius.extract import extract_with_labels
+    >>> from voxeldata.extract import extract_with_labels
     >>> signals = extract_with_labels(pwd, label_map)
     """
     data = canonicalize_voxeldata(data)

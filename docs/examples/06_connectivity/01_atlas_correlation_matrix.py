@@ -125,7 +125,7 @@ atlas_native = atlas.atlas.resample_like(moving, subject_to_atlas)
 # sides into one mask would average left/right signals together and hide
 # bilateral FC and interhemispheric differences. `get_masks` names each layer's `mask`
 # coordinate with the acronym suffixed by `_L`/`_R`, and
-# [`extract_with_labels`][confusius.extract.extract_with_labels] carries that name
+# [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels] carries that name
 # through to the output `region` coordinate, so the two hemispheres' masks can be
 # stacked and extracted in a single call. Within each area the left hemisphere is
 # ordered lateral-to-medial and the right medial-to-lateral, so each area block reads
@@ -164,7 +164,7 @@ for area, acronyms in groups.items():
 sides = ["left"] * len(region_acronyms) + ["right"] * len(region_acronyms)
 masks = atlas_native.atlas.get_masks(region_acronyms * 2, sides=sides)
 
-signals = cf.extract.extract_with_labels(data, masks, reduction="mean")
+signals = data.vd.extract_with_labels(masks, reduction="mean")
 # extract_with_labels does not guarantee any particular region order, so reindex
 # explicitly into the left-right sweep computed above.
 signals = signals.sel(region=region_order)

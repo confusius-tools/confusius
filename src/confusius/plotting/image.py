@@ -3809,7 +3809,7 @@ def plot_carpet(
     data : xarray.DataArray
         Input data array with a `time` dimension: a VoxelData array, or
         an already-extracted signals array (e.g.
-        [`extract_with_labels`][confusius.extract.extract_with_labels] output).
+        [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels] output).
     mask : xarray.DataArray, optional
         Boolean mask with the same non-`time` dimensions and coordinates as `data`.
         True values indicate elements to include. If not provided, all non-zero

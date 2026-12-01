@@ -84,7 +84,7 @@ Use ConfUSIus's NIfTI loader rather than manually interpreting NIfTI header affi
 Spatial selections preserve voxel labels, so the affine continues to map them correctly.
 Do not reset labels without updating the affine.
 
-Use `confusius.xarray.reindex_voxels(data)` to restore dense zero-based labels while
+Use `data.vd.reindex_voxels()` to restore dense zero-based labels while
 preserving world positions, particularly before exporting array-space affines to other
 packages.
 

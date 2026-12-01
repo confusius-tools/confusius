@@ -10,21 +10,10 @@ __all__ = [
     "FUSIPlotAccessor",
     "FUSIRegistrationAccessor",
     "FUSIScaleAccessor",
-    "TransformCenter",
-    "apply_affine",
-    "apply_flip",
-    "apply_rotation",
-    "apply_translation",
-    "apply_zoom",
     "create_voxeldata",
     "db_scale",
-    "get_bounding_box",
-    "get_geometry_center",
-    "get_relative_affine",
     "log_scale",
     "power_scale",
-    "reindex_voxels",
-    "reindex_voxels_like",
 ]
 
 from confusius.xarray.accessors import FUSIAccessor
@@ -39,17 +28,6 @@ _ATTR_TO_MODULE = {
     "db_scale": "confusius.xarray.scale",
     "log_scale": "confusius.xarray.scale",
     "power_scale": "confusius.xarray.scale",
-    "TransformCenter": "confusius.xarray.affine",
-    "apply_affine": "confusius.xarray.affine",
-    "apply_flip": "confusius.xarray.affine",
-    "apply_rotation": "confusius.xarray.affine",
-    "apply_translation": "confusius.xarray.affine",
-    "apply_zoom": "confusius.xarray.affine",
-    "get_bounding_box": "confusius.xarray.affine",
-    "get_geometry_center": "confusius.xarray.affine",
-    "get_relative_affine": "confusius.xarray.affine",
-    "reindex_voxels": "confusius.xarray.affine",
-    "reindex_voxels_like": "confusius.xarray.affine",
 }
 
 
@@ -67,19 +45,6 @@ def __dir__() -> list[str]:
 
 
 if TYPE_CHECKING:
-    from confusius.xarray.affine import (
-        TransformCenter,
-        apply_affine,
-        apply_flip,
-        apply_rotation,
-        apply_translation,
-        apply_zoom,
-        get_bounding_box,
-        get_geometry_center,
-        get_relative_affine,
-        reindex_voxels,
-        reindex_voxels_like,
-    )
     from confusius.xarray.connectivity import FUSIConnectivityAccessor
     from confusius.xarray.create import create_voxeldata
     from confusius.xarray.iq import FUSIIQAccessor

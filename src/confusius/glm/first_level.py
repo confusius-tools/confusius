@@ -15,10 +15,10 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 from sklearn.base import BaseEstimator
+from voxeldata.extract import extract_with_mask, unmask
 
 from confusius._utils.frames import use_named_affines_like
 from confusius._utils.progress import progress_bar
-from confusius.extract import extract_with_mask, unmask
 from confusius.glm._contrasts import Contrast
 from confusius.glm._design import (
     DriftModelSpec,

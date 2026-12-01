@@ -9,9 +9,9 @@ icon: lucide/brush-cleaning
 
     **Extraction:**
  
-    - [`extract_with_mask`][confusius.extract.extract_with_mask]: Flatten spatial dimensions into a voxel array using a boolean mask.
-    - [`extract_with_labels`][confusius.extract.extract_with_labels]: Extract region-averaged signals using an integer label map.
-    - [`unmask`][confusius.extract.unmask]: Reconstruct a full spatial volume from a flat voxel array.
+    - [`extract_with_mask`][voxeldata.extract.mask.extract_with_mask]: Flatten spatial dimensions into a voxel array using a boolean mask.
+    - [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels]: Extract region-averaged signals using an integer label map.
+    - [`unmask`][voxeldata.extract.reconstruction.unmask]: Reconstruct a full spatial volume from a flat voxel array.
 
     **Preprocessing:**
  
