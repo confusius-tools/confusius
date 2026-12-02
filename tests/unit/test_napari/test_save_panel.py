@@ -27,12 +27,9 @@ def save_panel(viewer):
 
 
 @pytest.fixture
-def notifications(monkeypatch) -> dict[str, list[str]]:
+def notifications(notification_spy) -> dict[str, list[str]]:
     """Messages the panel reports as napari info and error notifications."""
-    messages: dict[str, list[str]] = {"info": [], "error": []}
-    monkeypatch.setattr(save_module, "show_info", messages["info"].append)
-    monkeypatch.setattr(save_module, "show_error", messages["error"].append)
-    return messages
+    return notification_spy(save_module, "info", "error")
 
 
 def _save(panel: SavePanel, qtbot, path) -> None:

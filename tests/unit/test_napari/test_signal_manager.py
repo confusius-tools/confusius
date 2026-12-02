@@ -33,12 +33,9 @@ def dialog(qtbot, signals_store):
 
 
 @pytest.fixture
-def notifications(monkeypatch):
+def notifications(notification_spy) -> dict[str, list[str]]:
     """Record the error and info messages shown to the user."""
-    shown: dict[str, list[str]] = {"error": [], "info": []}
-    monkeypatch.setattr(f"{MANAGER}.show_error", shown["error"].append)
-    monkeypatch.setattr(f"{MANAGER}.show_info", shown["info"].append)
-    return shown
+    return notification_spy(MANAGER, "error", "info")
 
 
 def _get_table(dialog):

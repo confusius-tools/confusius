@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from types import ModuleType
+
 import pytest
 
 from confusius._napari._signals._store import SignalStore
@@ -49,3 +52,36 @@ class SignalSpy:
 def signal_spy():
     """Return a factory for signal spy objects."""
     return SignalSpy
+
+
+@pytest.fixture
+def notification_spy(monkeypatch) -> Callable[..., dict[str, list[str]]]:
+    """Return a function that records the napari notifications a module shows.
+
+    The returned function takes the module, or its dotted name, followed by the
+    notification kinds to record (for example `"error"` and `"info"`). It replaces the
+    module's `show_<kind>` functions and returns the messages shown, by kind.
+    """
+
+    def spy(module: ModuleType | str, *kinds: str) -> dict[str, list[str]]:
+        """Record the notifications of `kinds` that `module` shows.
+
+        Parameters
+        ----------
+        module : types.ModuleType or str
+            Module, or its dotted name, whose notification functions to replace.
+        *kinds : str
+            Notification kinds to record, such as `"error"` or `"info"`.
+
+        Returns
+        -------
+        dict[str, list[str]]
+            Messages shown, by kind, in the order they were shown.
+        """
+        module_name = module if isinstance(module, str) else module.__name__
+        shown: dict[str, list[str]] = {kind: [] for kind in kinds}
+        for kind in kinds:
+            monkeypatch.setattr(f"{module_name}.show_{kind}", shown[kind].append)
+        return shown
+
+    return spy

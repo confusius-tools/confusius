@@ -24,11 +24,9 @@ def data_panel(viewer):
 
 
 @pytest.fixture
-def errors(monkeypatch) -> list[str]:
+def errors(notification_spy) -> list[str]:
     """Messages the panel reports as napari error notifications."""
-    messages: list[str] = []
-    monkeypatch.setattr(load_module, "show_error", messages.append)
-    return messages
+    return notification_spy(load_module, "error")["error"]
 
 
 def test_load_button_requires_nonempty_path(data_panel):
