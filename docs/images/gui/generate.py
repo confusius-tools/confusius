@@ -790,8 +790,8 @@ try:
     win7.resize(1500, 950)
     get_qapp().processEvents()
     viewer7.reset_view()
-    if fixed_da.sizes.get("z", 1) > 1:
-        viewer7.dims.set_point(0, fixed_da.sizes["z"] // 2)
+    if fixed_da.sizes["k"] > 1:
+        viewer7.dims.set_current_step(0, fixed_da.sizes["k"] // 2)
     _qt_sleep(100)
 
     frames_pil: list = []
@@ -811,10 +811,10 @@ try:
         )
 
     def _capture_z_sweep(n_frames: int = 20) -> None:
-        if fixed_da.sizes.get("z", 1) <= 1:
+        if fixed_da.sizes["k"] <= 1:
             return
-        z_mid = fixed_da.sizes["z"] // 2
-        z_max = fixed_da.sizes["z"] - 1
+        z_mid = fixed_da.sizes["k"] // 2
+        z_max = fixed_da.sizes["k"] - 1
         segments = [
             np.linspace(z_mid, z_max, n_frames),
             np.linspace(z_max, z_mid, n_frames)[1:],
@@ -828,8 +828,8 @@ try:
             _capture_registration_frame()
 
     _capture_z_sweep()
-    if fixed_da.sizes.get("z", 1) > 1:
-        viewer7.dims.set_current_step(0, fixed_da.sizes["z"] // 2)
+    if fixed_da.sizes["k"] > 1:
+        viewer7.dims.set_current_step(0, fixed_da.sizes["k"] // 2)
     for _ in range(6):
         get_qapp().processEvents()
         _qt_sleep(120)
@@ -840,8 +840,8 @@ try:
         raise RuntimeError("Registration worker did not start")
 
     while registration_panel._worker is not None and len(frames_pil) < 96:
-        if fixed_da.sizes.get("z", 1) > 1:
-            viewer7.dims.set_current_step(0, fixed_da.sizes["z"] // 2)
+        if fixed_da.sizes["k"] > 1:
+            viewer7.dims.set_current_step(0, fixed_da.sizes["k"] // 2)
         get_qapp().processEvents()
         _qt_sleep(90)
         _capture_registration_frame()
@@ -854,16 +854,16 @@ try:
     moving_layer7.visible = False
     get_qapp().processEvents()
 
-    if fixed_da.sizes.get("z", 1) > 1:
-        viewer7.dims.set_current_step(0, fixed_da.sizes["z"] // 2)
+    if fixed_da.sizes["k"] > 1:
+        viewer7.dims.set_current_step(0, fixed_da.sizes["k"] // 2)
     for _ in range(8):
         get_qapp().processEvents()
         _qt_sleep(120)
         _capture_registration_frame()
 
     _capture_z_sweep()
-    if fixed_da.sizes.get("z", 1) > 1:
-        viewer7.dims.set_current_step(0, fixed_da.sizes["z"] // 2)
+    if fixed_da.sizes["k"] > 1:
+        viewer7.dims.set_current_step(0, fixed_da.sizes["k"] // 2)
     for _ in range(6):
         get_qapp().processEvents()
         _qt_sleep(120)
