@@ -103,7 +103,7 @@ directional = cf.create_voxeldata(
 )
 ```
 
-`directional` is lazy VoxelData with dimensions `(direction, time, k, j, i)`; select
+`directional` is lazy VoxelData with dimensions `(time, direction, k, j, i)`; select
 either map with `.sel(direction="positive")` or `.sel(direction="negative")`. Power has
 squared IQ units, conventionally labeled arbitrary units here.
 

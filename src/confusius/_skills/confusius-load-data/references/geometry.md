@@ -103,7 +103,9 @@ labels already track the reversal; do not modify the affine again.
 
 Read geometry through `data.vd.voxel_to_world` and `data.vd.world_units`;
 modify it using `set_voxel_to_world` and `set_world_units`. Do not edit `z/y/x` coordinate
-attributes directly. Changing units metadata does not rescale coordinates.
+attributes directly. `set_world_units` only relabels the unit; use
+`data.vd.convert_world_units("mm")` to convert, which rescales the affine and named
+frames. `set_voxel_to_world` drops named frames unless `named_affines` is passed.
 
 `data.vd.origin`, `.spacing`, and `.direction` describe the sampled **array-space
 grid**, accounting for voxel-label offsets, strides, and reversals. They may differ from
@@ -111,13 +113,16 @@ the original affine parameters.
 
 ## Multiple probe poses
 
-The `pose` dimension identifies probe poses. Use one `(4, 4)` voxel-to-world
-affine when all poses share a grid, including a recording with a single pose.
-When the grid varies by pose, supply an `(npose, 4, 4)` stack. Origins, orientations,
-and spatial scales may differ; `.vd.spacing` is then defined only after selecting a
-pose. Do not
-silently resample mismatched grids. Leading dimensions may have any order;
-optional canonicalization places extra axes first and keeps `time` and `pose` in their input order.
+The `pose` dimension identifies probe poses. It always needs one affine per pose:
+pass an `(npose, 4, 4)` voxel-to-world stack, repeating the affine when poses share
+a grid, including for a single pose. Use another dimension name for anything that is
+not a probe position. Origins, orientations, and spatial scales may differ;
+`.vd.origin` then needs a selected pose, and so does `.vd.spacing` when scales
+differ. Pose labels only need to be unique; relabel them with
+`data.vd.assign_geometry_coords(pose=[...])`, not `assign_coords`. Do not silently
+resample mismatched grids. Leading dimensions may have any order; optional
+canonicalization places extra axes first and keeps `time` and `pose` in their input
+order.
 
 Sequential probe poses need their own timestamps, represented by a `time`
 coordinate with dimensions `(time, pose)` or `(pose, time)`. Simultaneous poses
@@ -132,7 +137,8 @@ may share a 1D time coordinate:
 sweep. Determine it from the acquisition protocol rather than relying on the fallback
 inferred from inter-pose timing.
 
-With per-pose geometry, select one pose before world-coordinate selection.
+With per-pose geometry, select one pose, in a separate call, before world-coordinate
+selection.
 With per-pose timestamps, select one pose before time-label selection:
 
 ```python
