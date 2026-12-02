@@ -134,6 +134,9 @@ Current development version for the next ConfUSIus release.
   `cm` or `nm`. The file was written without a unit and reloaded as millimeters
   with unchanged numbers; convert with `.vd.convert_world_units("mm")` first
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- `consolidate_poses` keeps the name of its input instead of renaming the result
+  `scan_data`
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Volumewise registration accepts a slice selected with a scalar index, such as
   `data.isel(k=0)`, and returns it with the voxel dimension restored. It raised
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).

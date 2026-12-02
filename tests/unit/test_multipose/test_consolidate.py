@@ -91,6 +91,19 @@ class TestConsolidatePoses:
         assert get_voxel_to_world_affine(result).shape == (4, 4)
         _assert_world_positions_preserved(da, result)
 
+    def test_result_keeps_input_name(self) -> None:
+        """The consolidated array is named after its input."""
+        affines = np.stack([np.diag([0.4, 0.1, 0.1, 1.0])] * 3)
+        affines[:, 0, 3] = [0.0, 0.4, 0.8]
+        data = create_voxeldata(
+            np.zeros((3, 1, 2, 2)),
+            dims=("pose", "k", "j", "i"),
+            voxel_to_world=affines,
+            name="power_doppler",
+        )
+
+        assert consolidate_poses(data).name == "power_doppler"
+
     def test_rotated_geometry_preserves_world_positions(self) -> None:
         """Rotated per-pose geometry survives consolidation in the output affine.
 

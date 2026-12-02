@@ -293,7 +293,7 @@ For the SCAN v1 example above:
 >>> pwd = cf.load("sub-01_task-awake_pwd.scan")
 >>> volume = cf.multipose.consolidate_poses(pwd)
 >>> volume
-<xarray.DataArray 'scan_data' (time: 409, k: 16, j: 92, i: 118)>
+<xarray.DataArray 'sub-01_task-awake_pwd' (time: 409, k: 16, j: 92, i: 118)>
 Coordinates:
   * time        (time) ...
   * k           (k) 0 1 2 ... 15
