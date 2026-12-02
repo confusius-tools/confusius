@@ -19,6 +19,24 @@ def _design_matrix(
     names: list[str] | None = None,
     volume_times: np.ndarray | None = None,
 ) -> pd.DataFrame:
+    """Return a seeded random design matrix.
+
+    Parameters
+    ----------
+    n_columns : int, default: 4
+        Number of regressors, used when `names` is not provided.
+    n_volumes : int, default: 20
+        Number of rows (volumes).
+    names : list[str], optional
+        Regressor names. If not provided, columns are named `reg_0`, `reg_1`, ...
+    volume_times : numpy.ndarray, optional
+        Row index, e.g. acquisition times. If not provided, a `RangeIndex` is used.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Standard normal regressors, one column per regressor.
+    """
     columns = names if names is not None else [f"reg_{i}" for i in range(n_columns)]
     rng = np.random.default_rng(0)
     return pd.DataFrame(
@@ -29,6 +47,18 @@ def _design_matrix(
 
 
 def _correlation_matrix(size: int = 6) -> np.ndarray:
+    """Return a seeded `(size, size)` correlation matrix with both signs.
+
+    Parameters
+    ----------
+    size : int, default: 6
+        Number of rows and columns.
+
+    Returns
+    -------
+    numpy.ndarray
+        Correlation matrix of `size` random signals.
+    """
     rng = np.random.default_rng(0)
     return np.corrcoef(rng.standard_normal((size, size * 3)))
 
@@ -102,17 +132,24 @@ class TestPlotMatrixBehaviour:
         _, ax = plot_matrix(_correlation_matrix(3), labels=[])
         assert ax.get_xticks().size == 0
 
-    def test_blank_labels_with_groups_do_not_crash(self, matplotlib_pyplot):
-        """groups + all-blank labels: the y tick labels have no rendered extent.
+    def test_blank_labels_with_groups_still_draw_group_strips(self, matplotlib_pyplot):
+        """groups + all-blank labels: both group strips are drawn and annotated.
 
-        Regression case for _y_tick_label_width_inches, which must fall back to a
-        default pad when get_tightbbox returns None (blank labels have no bbox).
+        Blank y tick labels have no rendered extent, so reserving room for the row
+        strip must fall back to a default pad instead of failing.
         """
         groups = ["cortex"] * 2 + ["thalamus"] * 2
-        fig, ax = plot_matrix(
+        fig, _ = plot_matrix(
             _correlation_matrix(4), labels=["", "", "", ""], groups=groups
         )
-        assert len(fig.axes) > 1
+        strip_texts = [[t.get_text() for t in axis.texts] for axis in fig.axes]
+        # The main axes and the colorbar carry no text; each group strip names both.
+        assert sorted(strip_texts) == [
+            [],
+            [],
+            ["cortex", "thalamus"],
+            ["cortex", "thalamus"],
+        ]
 
     def test_diverging_matrix_gets_symmetric_range(self, matplotlib_pyplot):
         """A matrix with both signs gets a symmetric [-m, m] range and coolwarm."""
@@ -187,17 +224,21 @@ class TestPlotMatrixBehaviour:
         assert len(cbar_axes) == 1
         assert cbar_axes[0].get_yticklabels()[0].get_fontsize() == pytest.approx(15.3)
 
-    def test_groups_adds_side_axes(self, matplotlib_pyplot):
-        """Passing groups appends the row/column group-color strip axes."""
-        matrix = _correlation_matrix(6)
-        groups = ["cortex"] * 3 + ["thalamus"] * 3
-        fig, ax = plot_matrix(matrix, groups=groups, show_colorbar=False)
-        assert len(fig.axes) == 3
-
-    def test_no_groups_no_side_axes(self, matplotlib_pyplot):
-        """Without groups, no extra axes are added beyond the colorbar."""
-        fig, ax = plot_matrix(_correlation_matrix(6), show_colorbar=False)
-        assert len(fig.axes) == 1
+    @pytest.mark.parametrize(
+        ("groups", "n_strips"), [(["cortex"] * 3 + ["thalamus"] * 3, 2), (None, 0)]
+    )
+    def test_groups_add_one_annotated_strip_per_side(
+        self, matplotlib_pyplot, groups, n_strips
+    ):
+        """groups add a row and a column color strip naming each group, else none."""
+        fig, ax = plot_matrix(
+            _correlation_matrix(6), groups=groups, show_colorbar=False
+        )
+        strips = [axis for axis in fig.axes if axis is not ax]
+        assert len(strips) == n_strips
+        for strip in strips:
+            assert [t.get_text() for t in strip.texts] == ["cortex", "thalamus"]
+            assert len(strip.patches) == 2
 
     def test_labels_survive_alongside_groups(self, matplotlib_pyplot):
         """Row/column labels stay visible when groups are also passed.
@@ -267,9 +308,17 @@ class TestPlotMatrixBehaviour:
         "tri", ["full", "lower", "diag_lower", "diag_upper", "upper"]
     )
     def test_grid_draws_lines_for_every_tri_mode(self, matplotlib_pyplot, tri):
-        """grid draws separator lines regardless of the triangle mode."""
+        """grid draws gray separators on cell boundaries whatever the triangle mode."""
         _, ax = plot_matrix(_correlation_matrix(4), triangle=tri, grid="gray")
-        assert len(ax.lines) > 0
+        assert len(ax.lines) == 8
+        cell_boundaries = np.arange(-0.5, 4.0)
+        for line in ax.lines:
+            assert line.get_color() == "gray"
+            x, y = np.asarray(line.get_xdata()), np.asarray(line.get_ydata())
+            # Each separator is vertical or horizontal, along a cell boundary.
+            constant = x if x[0] == x[1] else y
+            assert constant[0] == constant[1]
+            assert np.isin(constant[0], cell_boundaries)
 
     def test_grid_true_uses_foreground_color(self, matplotlib_pyplot):
         """grid=True draws the grid in the resolved foreground color."""
@@ -294,38 +343,28 @@ class TestPlotMatrixBehaviour:
                 labels=["a", "b", "c", "d"],
                 groups=["x", "x", "y", "y"],
             )
-            assert len(fig.axes) > 1
+            # The main axes, two group strips and the colorbar.
+            assert len(fig.axes) == 4
         finally:
             matplotlib_pyplot.switch_backend(original_backend)
 
     @pytest.mark.parametrize(
-        ("tri", "masked_upper"),
+        ("tri", "expected_mask"),
         [
-            ("lower", True),
-            ("diag_lower", True),
-            ("diag_upper", False),
-            ("upper", False),
+            ("full", np.zeros((4, 4), dtype=bool)),
+            ("lower", ~np.tri(4, k=-1, dtype=bool)),
+            ("diag_lower", ~np.tri(4, dtype=bool)),
+            ("diag_upper", np.tri(4, k=-1, dtype=bool)),
+            ("upper", np.tri(4, dtype=bool)),
         ],
     )
-    def test_tri_masks_expected_side(self, matplotlib_pyplot, tri, masked_upper):
-        """lower/diag_lower mask the strict upper triangle and vice versa."""
-        _, ax = plot_matrix(_correlation_matrix(4), triangle=tri)
-        image_mask = np.asarray(
-            np.ma.masked_array(ax.collections[0].get_array()).mask,
-            dtype=bool,
-        )
-        assert bool(image_mask[0, 1]) == masked_upper
-        assert bool(image_mask[1, 0]) == (not masked_upper)
-
-    @pytest.mark.parametrize("tri", ["lower", "upper"])
-    def test_tri_strict_excludes_diagonal(self, matplotlib_pyplot, tri):
-        """lower/upper mask the diagonal; diag_lower/diag_upper keep it."""
-        _, ax = plot_matrix(_correlation_matrix(4), triangle=tri)
-        image_mask = np.asarray(
-            np.ma.masked_array(ax.collections[0].get_array()).mask,
-            dtype=bool,
-        )
-        assert bool(image_mask[0, 0])
+    def test_tri_masks_expected_cells(self, matplotlib_pyplot, tri, expected_mask):
+        """Each triangle mode hides the other side; the strict modes hide the diagonal."""
+        matrix = _correlation_matrix(4)
+        _, ax = plot_matrix(matrix, triangle=tri)
+        image = np.ma.masked_array(ax.collections[0].get_array())
+        np.testing.assert_array_equal(np.ma.getmaskarray(image), expected_mask)
+        np.testing.assert_allclose(image.data[~expected_mask], matrix[~expected_mask])
 
 
 class TestPlotMatrixVisualRegression:
@@ -418,7 +457,7 @@ class TestPlotDesignMatrix:
     def test_ndarray_input_gets_one_tick_per_column(self, matplotlib_pyplot):
         """A bare array (no column names) still gets one x-tick per regressor."""
         _, ax = plot_design_matrix(np.zeros((20, 5)))
-        assert ax.get_xticks().size == 5
+        assert [t.get_text() for t in ax.get_xticklabels()] == ["0", "1", "2", "3", "4"]
 
     def test_width_scales_with_column_count(self, matplotlib_pyplot):
         """The auto-sized figure width grows with the number of regressors."""
@@ -509,9 +548,7 @@ class TestPlotContrastMatrix:
         """A 2D F-contrast draws one heatmap row per contrast, with a row axis."""
         f_contrast = np.array([[1.0, -1.0, 0.0, 0.0], [0.0, 0.0, 1.0, -1.0]])
         _, ax = plot_contrast_matrix(f_contrast, _design_matrix())
-        array = ax.images[0].get_array()
-        assert array is not None
-        assert array.shape == (2, 4)
+        np.testing.assert_array_equal(ax.images[0].get_array(), f_contrast)
         assert ax.get_yticks().size == 2
 
     def test_short_vector_is_zero_padded_to_design_width(self, matplotlib_pyplot):

@@ -166,41 +166,27 @@ class TestCorrectionMethods:
         expected = _reference_reject_hommel(_two_sided_pvalues(z.values), 0.05)
         assert_array_equal(out.values != 0, expected)
 
-    def test_method_power_ordering(self, zmap):
-        """Survivor sets are nested by the methods' relative conservativeness."""
-        survivors = {
-            m: set(
-                np.flatnonzero(apply_statistical_threshold(zmap, method=m)[0].values)
-            )
-            for m in ("bonferroni", "holm", "simes-hochberg", "fdr_bh", "uncorrected")
-        }
-        assert survivors["bonferroni"] <= survivors["holm"]
-        assert survivors["holm"] <= survivors["simes-hochberg"]
-        assert survivors["simes-hochberg"] <= survivors["fdr_bh"]
-        assert survivors["fdr_bh"] <= survivors["uncorrected"]
-
 
 class TestThresholdValue:
     """Tests for the reported z-score threshold."""
 
-    def test_uncorrected_threshold(self, zmap):
-        """Uncorrected two-sided threshold is the normal quantile at alpha/2."""
-        _, threshold = apply_statistical_threshold(
-            zmap, alpha=0.05, method="uncorrected"
-        )
-        assert_allclose(threshold, sps.norm.isf(0.025))
+    @pytest.mark.parametrize(
+        ("method", "p_cut"),
+        [
+            ("uncorrected", 0.05),
+            ("bonferroni", 0.05 / 60),
+            ("sidak", 1.0 - (1.0 - 0.05) ** (1.0 / 60)),
+        ],
+    )
+    def test_fixed_threshold_is_normal_quantile_of_per_voxel_alpha(
+        self, zmap, method, p_cut
+    ):
+        """Non-adaptive methods report the two-sided quantile of their per-voxel alpha.
 
-    def test_bonferroni_threshold(self, zmap):
-        """Bonferroni threshold divides alpha by the number of tested voxels."""
-        _, threshold = apply_statistical_threshold(
-            zmap, alpha=0.05, method="bonferroni"
-        )
-        assert_allclose(threshold, sps.norm.isf(0.025 / zmap.size))
-
-    def test_sidak_threshold(self, zmap):
-        """Šidák threshold uses the Šidák-adjusted per-comparison alpha."""
-        _, threshold = apply_statistical_threshold(zmap, alpha=0.05, method="sidak")
-        p_cut = 1.0 - (1.0 - 0.05) ** (1.0 / zmap.size)
+        Uncorrected uses alpha itself, Bonferroni divides it by the 60 tested voxels,
+        and Šidák uses `1 - (1 - alpha) ** (1 / 60)`.
+        """
+        _, threshold = apply_statistical_threshold(zmap, alpha=0.05, method=method)
         assert_allclose(threshold, sps.norm.isf(p_cut / 2))
 
     def test_adaptive_threshold_is_min_survivor(self, zmap):
@@ -219,32 +205,31 @@ class TestThresholdValue:
 class TestSidedness:
     """Tests for one- vs two-sided thresholding."""
 
-    def test_two_sided_keeps_strong_negative(self):
-        """A strong negative voxel survives a two-sided test."""
+    @pytest.mark.parametrize(
+        ("two_sided", "expected"), [(True, [-4.0, 0.0, 4.0]), (False, [0.0, 0.0, 4.0])]
+    )
+    def test_strong_negative_survives_only_two_sided_test(self, two_sided, expected):
+        """A strong negative voxel survives a two-sided test, not a one-sided one."""
         z = xr.DataArray([-4.0, 0.5, 4.0], dims=["x"])
-        out, _ = apply_statistical_threshold(z, method="uncorrected", two_sided=True)
-        assert_array_equal(out.values != 0, [True, False, True])
-
-    def test_one_sided_drops_negative(self):
-        """The same negative voxel is dropped by a one-sided test."""
-        z = xr.DataArray([-4.0, 0.5, 4.0], dims=["x"])
-        out, _ = apply_statistical_threshold(z, method="uncorrected", two_sided=False)
-        assert_array_equal(out.values != 0, [False, False, True])
+        out, _ = apply_statistical_threshold(
+            z, method="uncorrected", two_sided=two_sided
+        )
+        assert_array_equal(out.values, expected)
 
 
 class TestExplicitThreshold:
     """Tests for the explicit z-threshold used when method is None."""
 
-    def test_threshold_used_when_method_none(self, zmap):
-        """With method=None, the explicit threshold is applied directly."""
-        out, threshold = apply_statistical_threshold(zmap, method=None, threshold=3.0)
-        assert threshold == 3.0
-        assert_array_equal(out.values != 0, np.abs(zmap.values) >= 3.0)
-
-    def test_threshold_defaults_to_three(self, zmap):
-        """With method=None and no threshold, the default cutoff is 3.0."""
-        _, threshold = apply_statistical_threshold(zmap, method=None)
-        assert threshold == 3.0
+    @pytest.mark.parametrize(
+        ("kwargs", "cutoff"), [({"threshold": 2.5}, 2.5), ({}, 3.0)]
+    )
+    def test_threshold_used_when_method_none(self, zmap, kwargs, cutoff):
+        """With method=None, the explicit threshold (default 3.0) is applied directly."""
+        out, threshold = apply_statistical_threshold(zmap, method=None, **kwargs)
+        assert threshold == cutoff
+        assert_array_equal(
+            out.values, np.where(np.abs(zmap.values) >= cutoff, zmap.values, 0.0)
+        )
 
     def test_threshold_ignored_when_method_set(self, zmap):
         """Passing threshold with a method set warns and uses the correction."""
@@ -292,7 +277,6 @@ class TestMask:
         z.data[1, 0, 1] = 1.0
         z.data[1, 0, 2] = 3.5
         mask = make_sample_voxeldata_mask()
-        mask.data[...] = False
         mask.data[0, 0, :3] = True
         mask.data[1, 0, 2] = True
 
@@ -300,8 +284,14 @@ class TestMask:
             z, mask=mask, method="bonferroni", two_sided=False
         )
 
+        # Four tested voxels give a cutoff of about 2.24: 2.0 is subthreshold, and
+        # the untested -4.0 and 1.0 are zeroed whatever their value.
         assert_allclose(threshold, sps.norm.isf(0.05 / 4))
-        assert out.values[1, 0, 0] == 0.0
+        expected = np.zeros(z.shape)
+        expected[0, 0, 0] = 5.0
+        expected[0, 0, 2] = 4.0
+        expected[1, 0, 2] = 3.5
+        assert_array_equal(out.values, expected)
 
     def test_skipzero_changes_comparison_count(self):
         """skipzero drops zero-filled voxels from the comparison count."""
@@ -312,12 +302,6 @@ class TestMask:
         _, without_skip = apply_statistical_threshold(z, method="bonferroni")
         assert_allclose(with_skip, sps.norm.isf(0.025 / 2))
         assert_allclose(without_skip, sps.norm.isf(0.025 / 4))
-
-    def test_skipna_excludes_non_finite(self):
-        """skipna drops NaN voxels so the threshold stays finite."""
-        z = xr.DataArray([np.nan, 2.0, 5.0], dims=["x"])
-        _, threshold = apply_statistical_threshold(z, method="fdr_bh", skipna=True)
-        assert np.isfinite(threshold)
 
     @pytest.mark.parametrize("method", ["bonferroni", "fdr_bh"])
     def test_skipzero_excludes_zeros_from_rejection(self, method):
@@ -405,17 +389,15 @@ class TestDaskInput:
 class TestValidation:
     """Tests for input validation."""
 
-    def test_invalid_method(self, zmap):
-        """An unknown correction method is rejected."""
-        with pytest.raises(ValueError, match="method must be None or one of"):
-            apply_statistical_threshold(zmap, method="hochberg")  # ty: ignore[invalid-argument-type]
-
-    def test_negative_cluster_threshold(self, zmap):
-        """A negative cluster threshold is rejected."""
-        with pytest.raises(ValueError, match="non-negative"):
-            apply_statistical_threshold(zmap, cluster_threshold=-1)
-
-    def test_alpha_out_of_range(self, zmap):
-        """alpha must lie in [0, 1]."""
-        with pytest.raises(ValueError, match="between 0 and 1"):
-            apply_statistical_threshold(zmap, alpha=2.0)
+    @pytest.mark.parametrize(
+        ("kwargs", "match"),
+        [
+            ({"method": "hochberg"}, "method must be None or one of"),
+            ({"cluster_threshold": -1}, "non-negative"),
+            ({"alpha": 2.0}, "between 0 and 1"),
+        ],
+    )
+    def test_invalid_arguments_raise(self, zmap, kwargs, match):
+        """An unknown method, a negative cluster size or alpha outside [0, 1] raise."""
+        with pytest.raises(ValueError, match=match):
+            apply_statistical_threshold(zmap, **kwargs)

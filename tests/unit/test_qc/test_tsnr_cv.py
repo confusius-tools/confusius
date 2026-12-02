@@ -9,25 +9,28 @@ from confusius.qc import compute_cv, compute_tsnr
 
 
 class TestReferenceImplementation:
-    """Tests comparing against naive reference implementations."""
+    """Tests comparing against hand-computed values."""
 
-    def test_tsnr_matches_naive(self, make_sample_timeseries):
-        """tSNR must equal voxel-wise mean divided by standard deviation."""
-        signals = make_sample_timeseries()
+    @pytest.mark.parametrize(
+        ("func", "expected"), [(compute_tsnr, [2.0, 1.0]), (compute_cv, [0.5, 1.0])]
+    )
+    def test_matches_hand_computed_values(self, func, expected):
+        """tSNR is mean / std and CV is std / mean, per voxel, with `ddof=0`.
 
-        expected = signals.mean("time") / signals.std("time")
-        result = compute_tsnr(signals)
+        The voxels have means 2 and 5 and population standard deviations 1 and 5;
+        a sample standard deviation (`ddof=1`) would give 2 / sqrt(4 / 3) instead.
+        """
+        signals = xr.DataArray(
+            [[1.0, 0.0], [3.0, 10.0], [1.0, 0.0], [3.0, 10.0]],
+            dims=["time", "space"],
+            coords={"time": np.arange(4) * 0.1, "space": [7, 9]},
+        )
 
-        assert_allclose(result.values, expected.values, rtol=1e-10)
+        result = func(signals)
 
-    def test_cv_matches_naive(self, make_sample_timeseries):
-        """CV must equal voxel-wise standard deviation divided by mean."""
-        signals = make_sample_timeseries()
-
-        expected = signals.std("time") / signals.mean("time")
-        result = compute_cv(signals)
-
-        assert_allclose(result.values, expected.values, rtol=1e-10)
+        assert result.dims == ("space",)
+        assert_allclose(result.values, expected)
+        np.testing.assert_array_equal(result.coords["space"], [7, 9])
 
 
 class TestEdgeCases:
@@ -80,10 +83,7 @@ class TestInputValidation:
     @pytest.mark.parametrize("func", [compute_tsnr, compute_cv])
     def test_no_time_dimension_raises(self, func):
         """Input without time dimension must raise ValueError."""
-        signals = xr.DataArray(
-            np.random.standard_normal((50, 10)),
-            dims=["sample", "space"],
-        )
+        signals = xr.DataArray(np.ones((50, 10)), dims=["sample", "space"])
 
         with pytest.raises(ValueError, match="must have a 'time' dimension"):
             func(signals)
@@ -92,7 +92,7 @@ class TestInputValidation:
     def test_single_timepoint_raises(self, func):
         """Input with a single timepoint must raise ValueError."""
         signals = xr.DataArray(
-            np.random.standard_normal((1, 10)),
+            np.ones((1, 10)),
             dims=["time", "space"],
             coords={"time": [0.0]},
         )

@@ -1,5 +1,7 @@
 """Tests for VolumePlotter.add_composite."""
 
+from typing import Any
+
 import numpy as np
 import numpy.testing as npt
 import pytest
@@ -12,18 +14,6 @@ from voxeldata.geometry import (
 from confusius.plotting import VolumePlotter, plot_composite
 from confusius.registration import resample_like
 from confusius.xarray import create_voxeldata
-
-_VOXEL_DIM_BY_WORLD_NAME = {"z": "k", "y": "j", "x": "i"}
-
-
-def _world_coord_1d(da: xr.DataArray, name: str) -> np.ndarray:
-    """Return a world coordinate's 1D values, reducing other axis-aligned dims."""
-    coord = da.coords[name]
-    dim = name if name in coord.dims else _VOXEL_DIM_BY_WORLD_NAME[name]
-    if coord.dims == (dim,):
-        return coord.values
-    others = {d: 0 for d in coord.dims if d != dim}
-    return coord.isel(others).values
 
 
 def _axes(plotter):
@@ -51,6 +41,7 @@ class TestAddCompositeChannels:
     def test_red_channel_tracks_data1_cyan_tracks_data2(
         self, sample_voxeldata_3d: xr.DataArray, matplotlib_pyplot
     ):
+        """Red is the normalized first volume; green and blue are the second."""
         data1 = sample_voxeldata_3d
         data2 = _shifted_volume(data1)
 
@@ -78,6 +69,7 @@ class TestAddCompositeResample:
     def test_resamples_data2_onto_data1_grid(
         self, sample_voxeldata_3d, matplotlib_pyplot
     ):
+        """resample=True draws the second volume resampled onto the first's grid."""
         data1 = sample_voxeldata_3d
         data2 = create_voxeldata(
             np.linspace(0, 1, 3 * 4 * 5).reshape(3, 4, 5),
@@ -107,6 +99,7 @@ class TestAddCompositeResample:
     def test_resample_false_shape_mismatch_raises(
         self, sample_voxeldata_3d, matplotlib_pyplot
     ):
+        """Without resampling, volumes of different shapes are rejected."""
         data2 = sample_voxeldata_3d.isel(i=slice(0, 4))
         with pytest.raises(ValueError, match="share shape"):
             VolumePlotter(slice_mode="z").add_composite(
@@ -116,52 +109,32 @@ class TestAddCompositeResample:
     def test_resample_false_coord_mismatch_raises_by_default(
         self, sample_voxeldata_3d, matplotlib_pyplot
     ):
+        """Without resampling, a second volume on a shifted grid is rejected."""
         data1 = sample_voxeldata_3d
         data2 = _shift_voxeldata_origin(data1, x_shift=0.5)
         with pytest.raises(ValueError, match="does not match"):
             VolumePlotter(slice_mode="z").add_composite(data1, data2, resample=False)
 
-    def test_resample_false_tolerant_drift_replaces_with_data1_coords(
-        self, sample_voxeldata_3d, matplotlib_pyplot
+    @pytest.mark.parametrize(
+        ("x_shift", "kwargs"),
+        [(1e-11, {}), (0.5, {"atol": 1.0})],
+        ids=["drift_below_default_atol", "shift_below_widened_atol"],
+    )
+    def test_resample_false_draws_tolerated_shift_on_data1_grid(
+        self, sample_voxeldata_3d, matplotlib_pyplot, x_shift, kwargs
     ):
-        # Tiny floating-point drift in data2's coords (well below the default
-        # atol) should pass validation, and data2's coords should be replaced
-        # with data1's so downstream slicing sees a single coordinate frame.
-        data1 = sample_voxeldata_3d
-        x_coords = _world_coord_1d(data1, "x").astype(float)
-        drift = 1e-11
-        data2 = _shift_voxeldata_origin(data1, x_shift=drift)
+        """A grid shift within `atol` is accepted and drawn on the first volume's grid.
+
+        The first volume's 8 voxels of 0.05 mm start at x = 3, so its cell edges
+        span 2.975 to 3.375 whatever the second volume's shift.
+        """
+        data2 = _shift_voxeldata_origin(sample_voxeldata_3d, x_shift=x_shift)
 
         plotter = VolumePlotter(slice_mode="z").add_composite(
-            data1, data2, resample=False
+            sample_voxeldata_3d, data2, resample=False, **kwargs
         )
 
-        # The rendered xlim should sit on data1's coordinate centre.
-        x_min, x_max = _axes(plotter).ravel()[0].get_xlim()
-        xlim_mid = 0.5 * (x_min + x_max)
-        data1_mid = 0.5 * (float(x_coords.min()) + float(x_coords.max()))
-        assert abs(xlim_mid - data1_mid) < 1e-6
-
-    def test_resample_false_widened_tol_accepts_large_drift(
-        self, sample_voxeldata_3d, matplotlib_pyplot
-    ):
-        # A larger coord shift fails by default but passes when atol is widened
-        # past the offset. data2's coords are replaced with data1's, so the
-        # rendered axes sit on data1's grid.
-        data1 = sample_voxeldata_3d
-        x_coords = _world_coord_1d(data1, "x").astype(float)
-        x_shift = 0.5
-        data2 = _shift_voxeldata_origin(data1, x_shift=x_shift)
-
-        plotter = VolumePlotter(slice_mode="z").add_composite(
-            data1, data2, resample=False, atol=1.0
-        )
-
-        x_min, x_max = _axes(plotter).ravel()[0].get_xlim()
-        xlim_mid = 0.5 * (x_min + x_max)
-        data1_mid = 0.5 * (float(x_coords.min()) + float(x_coords.max()))
-        data2_mid = data1_mid + x_shift
-        assert abs(xlim_mid - data1_mid) < abs(xlim_mid - data2_mid)
+        assert _axes(plotter).ravel()[0].get_xlim() == pytest.approx((2.975, 3.375))
 
 
 class TestAddCompositeResampleKwargs:
@@ -170,21 +143,13 @@ class TestAddCompositeResampleKwargs:
     @pytest.fixture
     def narrow_data2(self, sample_voxeldata_3d):
         """data2 that covers only a sub-region of data1's grid."""
-        # Use data1's central x-slice only, forcing out-of-FOV voxels on resample.
-        x = _world_coord_1d(sample_voxeldata_3d, "x")
-        x_sub = x[len(x) // 4 : 3 * len(x) // 4]
+        # Cover only data1's four central `i` columns (x from 3.1 to 3.25), forcing
+        # out-of-FOV voxels on resample.
         data2 = create_voxeldata(
-            np.full(
-                (
-                    sample_voxeldata_3d.sizes["k"],
-                    sample_voxeldata_3d.sizes["j"],
-                    len(x_sub),
-                ),
-                fill_value=5.0,
-            ),
+            np.full((4, 6, 4), fill_value=5.0),
             dims=["k", "j", "i"],
             spacing=(0.2, 0.1, 0.05),
-            origin=(1.0, 2.0, float(x_sub[0])),
+            origin=(1.0, 2.0, 3.1),
         )
         return sample_voxeldata_3d, data2
 
@@ -218,9 +183,11 @@ class TestAddCompositeResampleKwargs:
             resample_kwargs={"fill_value": 0.0},
         )
         rgb0 = _axes(plotter)[0, 0].collections[0].get_array()
-        # range is [min(data1), 5.0]. fill=0.0 normalises to something < in-FOV.
-        # At least some out-of-FOV cyan voxels should be < 1.0 (since fill < max).
-        assert float(rgb0[..., 1].min()) < 1.0
+        # The shared range is [0.0, 5.0]: the fill value normalises to 0 outside
+        # data2's four central columns and data2's constant 5.0 to 1 inside them.
+        npt.assert_allclose(
+            rgb0[..., 1], np.tile([0, 0, 1, 1, 1, 1, 0, 0], (6, 1)), atol=1e-6
+        )
 
 
 class TestAddCompositeNormalize:
@@ -237,6 +204,7 @@ class TestAddCompositeNormalize:
         return data1, data1.copy()
 
     def test_per_volume_preserves_dim_slices(self, lopsided_pair, matplotlib_pyplot):
+        """Per-volume normalisation keeps dim slices dim relative to the brightest."""
         data1, data2 = lopsided_pair
         plotter = VolumePlotter(slice_mode="z").add_composite(
             data1, data2, resample=False, normalize_strategy="per_volume"
@@ -259,6 +227,7 @@ class TestAddCompositeNormalize:
         assert bright_max == pytest.approx(1.0, abs=1e-6)
 
     def test_per_slice_saturates_every_slice(self, lopsided_pair, matplotlib_pyplot):
+        """Per-slice normalisation stretches every slice to its own maximum."""
         data1, data2 = lopsided_pair
         plotter = VolumePlotter(slice_mode="z").add_composite(
             data1, data2, resample=False, normalize_strategy="per_slice"
@@ -268,6 +237,7 @@ class TestAddCompositeNormalize:
             assert float(rgb[..., 0].max()) == pytest.approx(1.0, abs=1e-6)
 
     def test_shared_uses_one_range(self, sample_voxeldata_3d, matplotlib_pyplot):
+        """Shared normalisation scales both volumes by their joint range."""
         # data1 covers [0, 1]; data2 covers [0, 4]. With shared normalisation
         # both volumes share the same [0, 4] denominator, so data1 should max
         # out near 0.25 in the red channel and data2 near 1.0 in green/blue.
@@ -300,6 +270,7 @@ class TestAddCompositeNormalize:
     def test_shared_raises_when_no_finite_values(
         self, sample_voxeldata_3d, matplotlib_pyplot
     ):
+        """Shared normalisation needs at least one finite value to define a range."""
         data1 = sample_voxeldata_3d.copy(
             data=np.full(sample_voxeldata_3d.shape, -np.inf)
         )
@@ -317,6 +288,7 @@ class TestAddCompositeNormalize:
     def test_neg_inf_background_does_not_propagate_nan(
         self, sample_voxeldata_3d, matplotlib_pyplot, normalize_strategy
     ):
+        """A -inf background voxel leaves every drawn channel finite and in [0, 1]."""
         # db_scale maps zero/negative voxels to -inf (background in power-Doppler
         # data). All three normalisation strategies must exclude -inf from the
         # min/max bounds instead of letting it turn every pixel into nan.
@@ -341,17 +313,20 @@ class TestAddCompositeValidation:
     """Validation guards on add_composite inputs."""
 
     def test_rejects_time_dim(self, sample_voxeldata_3dt, matplotlib_pyplot):
+        """add_composite rejects a volume with an unreduced time dimension."""
         spatial = sample_voxeldata_3dt.isel(time=0).drop_vars("time")
         with pytest.raises(ValueError, match="time"):
             VolumePlotter(slice_mode="z").add_composite(sample_voxeldata_3dt, spatial)
 
     def test_requires_slice_mode_dim(self, sample_voxeldata_3d, matplotlib_pyplot):
+        """add_composite rejects a slice_mode that is not a dimension of the data."""
         with pytest.raises(ValueError, match="slice_mode"):
             VolumePlotter(slice_mode="t").add_composite(
                 sample_voxeldata_3d, sample_voxeldata_3d
             )
 
     def test_invalid_normalize_raises(self, sample_voxeldata_3d, matplotlib_pyplot):
+        """add_composite rejects an unknown normalisation strategy."""
         with pytest.raises(ValueError, match="normalization strategy"):
             VolumePlotter(slice_mode="z").add_composite(
                 sample_voxeldata_3d,
@@ -399,48 +374,42 @@ def _create_deterministic_composite_pair():
 class TestPlotComposite:
     """Tests for the top-level plot_composite helper."""
 
-    def test_returns_volume_plotter_with_one_panel_per_slice(
-        self, sample_voxeldata_3d, matplotlib_pyplot
+    @pytest.mark.parametrize(("slice_mode", "voxel_dim"), [("z", "k"), ("y", "j")])
+    def test_draws_one_normalized_panel_per_slice(
+        self, sample_voxeldata_3d, matplotlib_pyplot, slice_mode, voxel_dim
     ):
+        """plot_composite draws each slice along slice_mode, normalized per volume."""
         plotter = plot_composite(
-            sample_voxeldata_3d, sample_voxeldata_3d, resample=False
+            sample_voxeldata_3d,
+            _shifted_volume(sample_voxeldata_3d),
+            resample=False,
+            slice_mode=slice_mode,
         )
-        assert isinstance(plotter, VolumePlotter)
-        rendered = [ax for ax in _axes(plotter).ravel() if ax.collections]
-        assert len(rendered) == sample_voxeldata_3d.sizes["k"]
 
-    def test_forwards_slice_mode_to_volume_plotter(
-        self, sample_voxeldata_3d, matplotlib_pyplot
-    ):
-        plotter = plot_composite(
-            sample_voxeldata_3d, sample_voxeldata_3d, resample=False, slice_mode="y"
+        assert plotter.slice_mode == slice_mode
+        values = sample_voxeldata_3d.values
+        normalized = sample_voxeldata_3d.copy(
+            data=(values - values.min()) / (values.max() - values.min())
         )
-        assert plotter.slice_mode == "y"
         rendered = [ax for ax in _axes(plotter).ravel() if ax.collections]
-        assert len(rendered) == sample_voxeldata_3d.sizes["j"]
+        assert len(rendered) == sample_voxeldata_3d.sizes[voxel_dim]
+        for index, ax in enumerate(rendered):
+            npt.assert_allclose(
+                ax.collections[0].get_array()[..., 0],
+                normalized.isel({voxel_dim: index}).values,
+                atol=1e-6,
+            )
 
     def test_rejects_time_dim(self, sample_voxeldata_3dt, matplotlib_pyplot):
+        """plot_composite rejects volumes with an unreduced time dimension."""
         with pytest.raises(ValueError, match="time"):
             plot_composite(sample_voxeldata_3dt, sample_voxeldata_3dt)
 
     def test_default_slice_mode_uses_singleton_world_dim_for_planar_data(
-        self, matplotlib_pyplot
+        self, planar_voxeldata, matplotlib_pyplot
     ):
         """plot_composite defaults to the plane-normal world axis for 2D scans."""
-        data = create_voxeldata(
-            np.arange(1 * 4 * 5, dtype=float).reshape(1, 4, 5),
-            dims=("k", "j", "i"),
-            voxel_to_world=np.array(
-                [
-                    [0.0, 0.0, -0.11, 6.785],
-                    [0.0, 0.1, 0.0, 65.0],
-                    [1.0, 0.0, 0.0, -2.7],
-                    [0.0, 0.0, 0.0, 1.0],
-                ]
-            ),
-        )
-
-        plotter = plot_composite(data, data, resample=False)
+        plotter = plot_composite(planar_voxeldata, planar_voxeldata, resample=False)
 
         assert plotter.slice_mode == "x"
         assert _axes(plotter).shape == (1, 1)
@@ -492,24 +461,26 @@ class TestAddCompositeVisualRegression:
 class TestCompositeAccessor:
     """Tests for the `data.fusi.plot.composite()` accessor wrapper."""
 
-    def test_accessor_forwards_to_plot_composite(
+    def test_accessor_forwards_arguments_to_plot_composite(
         self, sample_voxeldata_3d, matplotlib_pyplot
     ):
-        import confusius  # noqa: F401 - register accessor.
+        """The accessor draws the same panels as plot_composite with its arguments."""
+        data2 = _shifted_volume(sample_voxeldata_3d, shift=3.0)
+        kwargs: dict[str, Any] = {
+            "resample": False,
+            "normalize_strategy": "shared",
+            "slice_mode": "y",
+        }
 
-        plotter = sample_voxeldata_3d.fusi.plot.composite(
-            sample_voxeldata_3d, resample=False
-        )
-        assert isinstance(plotter, VolumePlotter)
-        rendered = [ax for ax in _axes(plotter).ravel() if ax.collections]
-        assert len(rendered) == sample_voxeldata_3d.sizes["k"]
+        via_accessor = sample_voxeldata_3d.fusi.plot.composite(data2, **kwargs)
+        via_function = plot_composite(sample_voxeldata_3d, data2, **kwargs)
 
-    def test_accessor_shared_normalize(self, sample_voxeldata_3d, matplotlib_pyplot):
-        import confusius  # noqa: F401 - register accessor.
-
-        plotter = sample_voxeldata_3d.fusi.plot.composite(
-            sample_voxeldata_3d, resample=False, normalize_strategy="shared"
-        )
-        # data1 == data2, so red and cyan channels must be pointwise equal.
-        rgb = _axes(plotter).ravel()[0].collections[0].get_array()
-        npt.assert_allclose(rgb[..., 0], rgb[..., 1])
+        assert via_accessor.slice_mode == "y"
+        for actual, expected in zip(
+            _axes(via_accessor).ravel(), _axes(via_function).ravel(), strict=True
+        ):
+            assert len(actual.collections) == len(expected.collections)
+            for drawn, reference in zip(
+                actual.collections, expected.collections, strict=True
+            ):
+                npt.assert_array_equal(drawn.get_array(), reference.get_array())
