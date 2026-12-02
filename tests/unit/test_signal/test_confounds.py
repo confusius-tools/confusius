@@ -108,22 +108,17 @@ def test_regress_confounds_standardizes_confounds_by_default():
     assert_allclose(cleaned.std("time"), 0.0, atol=1e-10)
 
 
-def test_regress_confounds_voxeldata_matches_nilearn(sample_voxeldata_3dt, rng):
+def test_regress_confounds_voxeldata_matches_nilearn(
+    sample_voxeldata_3dt, make_sample_confounds
+):
     """A `(time, k, j, i)` array is regressed voxel by voxel, coordinates untouched."""
-    confounds = rng.standard_normal((sample_voxeldata_3dt.sizes["time"], 3))
+    confounds = make_sample_confounds(sample_voxeldata_3dt, n_confounds=3)
 
-    cleaned = regress_confounds(
-        sample_voxeldata_3dt,
-        xr.DataArray(
-            confounds,
-            dims=["time", "confound"],
-            coords={"time": sample_voxeldata_3dt.coords["time"]},
-        ),
-    )
+    cleaned = regress_confounds(sample_voxeldata_3dt, confounds)
 
     assert_allclose(
         cleaned.values,
-        _regress_with_nilearn(sample_voxeldata_3dt.values, confounds),
+        _regress_with_nilearn(sample_voxeldata_3dt.values, confounds.values),
         atol=1e-12,
     )
     xr.testing.assert_identical(
@@ -131,14 +126,12 @@ def test_regress_confounds_voxeldata_matches_nilearn(sample_voxeldata_3dt, rng):
     )
 
 
-def test_regress_confounds_nonleading_time_axis(make_sample_timeseries, rng):
+def test_regress_confounds_nonleading_time_axis(
+    make_sample_timeseries, make_sample_confounds
+):
     """Test confound regression when time is not the leading axis."""
     signals = make_sample_timeseries(n_time=100, n_voxels=20)
-    confounds = xr.DataArray(
-        rng.standard_normal((100, 3)),
-        dims=["time", "confound"],
-        coords={"time": signals.coords["time"]},
-    )
+    confounds = make_sample_confounds(signals, n_confounds=3)
 
     expected = regress_confounds(signals, confounds)
     transposed = signals.transpose("space", "time")
@@ -148,15 +141,11 @@ def test_regress_confounds_nonleading_time_axis(make_sample_timeseries, rng):
 
 
 def test_regress_confounds_dask_stays_lazy_and_matches_eager(
-    make_sample_timeseries, rng
+    make_sample_timeseries, make_sample_confounds
 ):
     """Dask-backed signals stay lazy and give the eager result once computed."""
     signals = make_sample_timeseries(n_time=100, n_voxels=50)
-    confounds = xr.DataArray(
-        rng.standard_normal((100, 6)),
-        dims=["time", "confound"],
-        coords={"time": signals.coords["time"]},
-    )
+    confounds = make_sample_confounds(signals, n_confounds=6)
 
     cleaned = regress_confounds(signals.chunk({"time": -1, "space": 25}), confounds)
 
@@ -165,15 +154,11 @@ def test_regress_confounds_dask_stays_lazy_and_matches_eager(
 
 
 def test_regress_confounds_accepts_small_time_coordinate_drift(
-    make_sample_timeseries, rng
+    make_sample_timeseries, make_sample_confounds
 ):
     """Small numeric drift in time coordinates is tolerated."""
     signals = make_sample_timeseries(n_time=100, n_voxels=50)
-    confounds = xr.DataArray(
-        rng.standard_normal((100, 3)),
-        dims=["time", "confound"],
-        coords={"time": signals.coords["time"].values},
-    )
+    confounds = make_sample_confounds(signals, n_confounds=3)
 
     cleaned = regress_confounds(
         signals, confounds.assign_coords(time=confounds.coords["time"] + 1e-10)
@@ -182,13 +167,13 @@ def test_regress_confounds_accepts_small_time_coordinate_drift(
     xr.testing.assert_identical(cleaned, regress_confounds(signals, confounds))
 
 
-def test_regress_confounds_dataframe_matches_dataarray(make_sample_timeseries, rng):
+def test_regress_confounds_dataframe_matches_dataarray(
+    make_sample_timeseries, make_sample_confounds
+):
     """Test DataFrame confounds with a time column match the DataArray result."""
     signals = make_sample_timeseries(n_time=100, n_voxels=50)
-    values = rng.standard_normal((100, 2))
-    confounds = xr.DataArray(
-        values, dims=["time", "confound"], coords={"time": signals.coords["time"]}
-    )
+    confounds = make_sample_confounds(signals)
+    values = confounds.values
     frame = pd.DataFrame(
         {
             "time": signals.coords["time"].values,
@@ -303,15 +288,11 @@ def test_regress_confounds_multipose_aligns_with_whole_volume_time(
 
 
 def test_regress_confounds_dataarray_without_time_coordinates_warns(
-    make_sample_timeseries, rng
+    make_sample_timeseries, make_sample_confounds
 ):
     """Test coordinate-less DataArray confounds warn and match the aligned result."""
     signals = make_sample_timeseries(n_time=100, n_voxels=50)
-    confounds = xr.DataArray(
-        rng.standard_normal((100, 2)),
-        dims=["time", "confound"],
-        coords={"time": signals.coords["time"]},
-    )
+    confounds = make_sample_confounds(signals)
     expected = regress_confounds(signals, confounds)
 
     with pytest.warns(UserWarning, match="cannot be verified"):

@@ -37,13 +37,9 @@ def drifting_signals(make_sample_timeseries):
 
 
 @pytest.fixture
-def confounds(drifting_signals, rng):
+def confounds(drifting_signals, make_sample_confounds):
     """Two Gaussian `(time, confound)` regressors on the time grid of the signals."""
-    return xr.DataArray(
-        rng.standard_normal((drifting_signals.sizes["time"], 2)),
-        dims=["time", "confound"],
-        coords={"time": drifting_signals.coords["time"]},
-    )
+    return make_sample_confounds(drifting_signals)
 
 
 @pytest.fixture
@@ -364,14 +360,12 @@ def test_clean_ensure_finite_interpolates_non_finite_samples(
     assert_allclose(result.values, expected.values)
 
 
-def test_clean_boundary_fill_uses_nearest_kept_sample(make_sample_timeseries, rng):
+def test_clean_boundary_fill_uses_nearest_kept_sample(
+    make_sample_timeseries, make_sample_confounds
+):
     """Test censored boundary samples are filled from the nearest kept sample."""
     signals = make_sample_timeseries(n_time=100, n_voxels=3, sampling_rate=100.0)
-    confounds = xr.DataArray(
-        rng.standard_normal((100, 2)),
-        dims=["time", "confound"],
-        coords={"time": signals.coords["time"]},
-    )
+    confounds = make_sample_confounds(signals)
     mask_values = np.ones(signals.sizes["time"], dtype=bool)
     mask_values[[0, 1, -2, -1]] = False  # Censor two samples at each boundary.
     sample_mask = xr.DataArray(
@@ -566,14 +560,12 @@ def test_clean_numpy_inputs_match_dataarray_inputs(
 
 
 def test_clean_dataframe_confounds_match_dataarray_confounds(
-    make_sample_timeseries, rng
+    make_sample_timeseries, make_sample_confounds
 ):
     """Test DataFrame confounds with a time column match DataArray confounds."""
     signals = make_sample_timeseries(n_time=100, sampling_rate=100.0)
-    values = rng.standard_normal((100, 2))
-    confounds = xr.DataArray(
-        values, dims=["time", "confound"], coords={"time": signals.coords["time"]}
-    )
+    confounds = make_sample_confounds(signals)
+    values = confounds.values
     frame = pd.DataFrame(
         {"time": signals.coords["time"].values, "a": values[:, 0], "b": values[:, 1]}
     )
