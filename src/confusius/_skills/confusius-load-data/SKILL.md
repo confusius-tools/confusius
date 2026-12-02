@@ -24,9 +24,10 @@ default, or accepts an explicit `meta_path`. AUTC DAT files require conversion a
 spatial calibration. Do not infer the DAT format from its extension alone. Check
 `confusius.io` for additional loaders.
 
-Zarr stores written before ConfUSIus 0.11 with per-pose geometry fail to load, and
-those holding named frames load without them, with a warning. Do not patch their
-metadata by hand: run the metadata migration script linked from the 0.11.0 changelog.
+Zarr atlases and per-pose recordings written before ConfUSIus 0.11 fail to load, and
+other recordings holding named frames load without them, with a warning. Do not patch
+their metadata by hand: run the metadata migration script linked from the 0.11.0
+changelog.
 
 For **custom formats** (MATLAB, NPY, HDF5, foreign Zarr, etc.), read the array with an
 appropriate library, then use `confusius.create_voxeldata`. Use `scipy.io.loadmat` for

@@ -204,8 +204,8 @@ Attributes:
     python migrate_voxeldata_zarr.py store.zarr
     ```
 
-    Without it, multi-pose stores fail to load and other stores load without their
-    named frames.
+    Without it, atlases and multi-pose recordings fail to load, and other recordings
+    load without their named frames.
 
 ### Loading EchoFrame DAT Files
 

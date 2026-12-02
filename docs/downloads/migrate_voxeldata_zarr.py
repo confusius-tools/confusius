@@ -21,21 +21,28 @@ consolidated = zarr.open_group(path, mode="r").metadata.consolidated_metadata
 root = zarr.open_group(path, mode="r+", use_consolidated=False)
 arrays = [array for _, array in root.arrays()]
 
-for node in (root, *arrays):
-    attrs = node.attrs.asdict()
+# Atlases kept one affine on the store and named frames on each variable. Move both
+# onto every spatial variable, where recordings keep them.
+store = root.attrs.asdict()
+if "voxel_to_world" in store:
+    geometry = {key: store.pop(key) for key in list(store) if "voxel_to_world" in key}
+    geometry.pop("voxel_to_world_geometry_dims", None)
+    geometry["affines"] = geometry.pop("voxel_to_world_named_affines", {})
+    for array in arrays:
+        geometry["affines"] |= array.attrs.asdict().get("affines", {})
+    for array in arrays:
+        if array.ndim >= 3:
+            array.attrs.update(geometry)
+    root.attrs.put(store)
+
+for array in arrays:
+    attrs = array.attrs.asdict()
     if "voxel_to_world" not in attrs or "voxel_to_world_geometry_dims" in attrs:
         continue
-    # Recordings kept named frames beside the affine; atlases, on each variable.
-    frames = attrs.pop("affines", {})
-    if node is root:
-        for array in arrays:
-            variable_attrs = array.attrs.asdict()
-            frames |= variable_attrs.pop("affines", {})
-            array.attrs.put(variable_attrs)
     stacked = np.ndim(attrs["voxel_to_world"]) == 3
     attrs["voxel_to_world_geometry_dims"] = ["pose"] if stacked else []
-    attrs["voxel_to_world_named_affines"] = frames
-    node.attrs.put(attrs)
+    attrs["voxel_to_world_named_affines"] = attrs.pop("affines", {})
+    array.attrs.put(attrs)
 
 if consolidated is not None:
     zarr.consolidate_metadata(path)

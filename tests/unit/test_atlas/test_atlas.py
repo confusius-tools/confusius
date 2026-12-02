@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 import xarray as xr
 from brainglobe_atlasapi.structure_class import StructuresDict
+from voxeldata.io import load_dataset
 
 import confusius as cf
 from confusius._utils.coordinates import get_grid_info_from_dataarray
@@ -500,6 +501,20 @@ class TestIO:
         np.testing.assert_array_equal(
             loaded.atlas.hemispheres.values, atlas_ds.atlas.hemispheres.values
         )
+
+    def test_saved_store_is_a_voxeldata_dataset(
+        self, atlas_ds: xr.Dataset, tmp_path
+    ) -> None:
+        """VoxelData alone reads an atlas store, with geometry on every variable."""
+        path = tmp_path / "atlas.zarr"
+        save_atlas(atlas_ds, path)
+
+        loaded = load_dataset(path)
+
+        expected = atlas_ds["annotation"].vd.voxel_to_world
+        for name in ("template", "annotation", "hemispheres"):
+            np.testing.assert_array_equal(loaded[name].vd.voxel_to_world, expected)
+            np.testing.assert_array_equal(loaded[name].values, atlas_ds[name].values)
 
     def test_save_does_not_mutate_caller_attrs(
         self, atlas_ds: xr.Dataset, tmp_path

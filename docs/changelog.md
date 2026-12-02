@@ -77,12 +77,12 @@ Current development version for the next ConfUSIus release.
   extraction, and `.vd.get_relative_affine()` raise. Convert one array with
   [`.vd.convert_world_units()`][voxeldata.accessors.VoxelDataAccessor.convert_world_units]
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Zarr recordings with per-pose geometry, and recordings or atlases holding named
-  frames, must be upgraded in place when they were written by an earlier version:
+- Zarr atlases, recordings with per-pose geometry, and recordings holding named
+  frames must be upgraded in place when they were written by an earlier version:
   run the [metadata migration script](downloads/migrate_voxeldata_zarr.py) as
   `python migrate_voxeldata_zarr.py store.zarr` with the store closed. Only metadata
-  changes; signal chunks are untouched. Without it, per-pose stores fail to load and
-  the other stores load without their named frames, with a warning
+  changes; signal chunks are untouched. Without it, atlases and per-pose recordings
+  fail to load, and other recordings load without their named frames, with a warning
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Zarr loading requires `variable=` for stores with several data variables instead
   of returning the first one. Saving rejects incremental writes (`append_dim`,
@@ -109,6 +109,9 @@ Current development version for the next ConfUSIus release.
   identical, and may span it when they differ.
   `.vd.extract_with_mask(mask, join="inner")` keeps the labels that data and mask
   share ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- Atlas stores written by [`save_atlas`][confusius.io.save_atlas] are VoxelData
+  Dataset stores: `voxeldata.load_dataset` reads their arrays with their geometry
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - [`.vd.convert_world_units()`][voxeldata.accessors.VoxelDataAccessor.convert_world_units]
   rescales the affine and named frames to another length unit, while
   `.vd.set_world_units()` only relabels the unit

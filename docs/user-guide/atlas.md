@@ -281,7 +281,8 @@ resampled = atlas.atlas.resample_like(recording, transform)
 Resampling can be costly, so it is worth doing once and caching the result.
 [`save_atlas`][confusius.io.save_atlas] / [`load_atlas`][confusius.io.load_atlas] write
 the whole atlas (arrays, structure hierarchy, and region meshes) to a Zarr store and
-read it back ready to use. The
+read it back ready to use. The store is an ordinary VoxelData Dataset store, so
+`voxeldata.load_dataset` also reads its arrays with their geometry. The
 [Register a recording to an Allen fUSI template](../examples/_built/registration/register_to_allen_fusi_template.md)
 example walks through the full register → resample → save → reload workflow.
 

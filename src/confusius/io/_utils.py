@@ -13,11 +13,6 @@ import numpy.typing as npt
 
 from confusius._utils.stack import find_stack_level
 
-ZARR_V3_CONSOLIDATED_METADATA_WARNING = (
-    "Consolidated metadata is currently not part in the Zarr format 3 specification."
-)
-"""Zarr v3 warning text emitted when consolidated metadata is written."""
-
 
 def convert_to_json_serializable(value: Any) -> Any:
     """Recursively convert numpy containers and scalars to native Python objects.
