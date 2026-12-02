@@ -727,7 +727,7 @@ requires-dist = [
     { name = "scikit-learn", specifier = ">=1.5.0" },
     { name = "scipy", specifier = ">=1.16.3" },
     { name = "simpleitk", specifier = ">=2.5.3" },
-    { name = "voxeldata", extras = ["io"], specifier = ">=0.0.9" },
+    { name = "voxeldata", extras = ["io"], specifier = ">=0.0.10" },
     { name = "xarray", marker = "python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'", specifier = ">=2026.9.0" },
     { name = "xarray", extras = ["accel"], marker = "python_full_version < '3.14' or platform_machine != 'x86_64' or sys_platform != 'darwin'", specifier = ">=2026.9.0" },
     { name = "yarl", specifier = ">=1.18.0" },
@@ -4781,7 +4781,7 @@ wheels = [
 
 [[package]]
 name = "voxeldata"
-version = "0.0.9"
+version = "0.0.10"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
@@ -4789,9 +4789,9 @@ dependencies = [
     { name = "pandas" },
     { name = "xarray" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/da/83/112e979f139a7c027aa30de778c88ea7053b319739a9a153f3140bdce3f2/voxeldata-0.0.9.tar.gz", hash = "sha256:3451286a72524c8d27467031af15329a8c1c4ef92cd529d722c52c7fff2c55d9", size = 67314, upload-time = "2026-12-01T22:49:36.365Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f6/d0/ff7942b6a4ff3234b8bef85a1c987cd04cebbdfe5f27ef3e50c179c32c3f/voxeldata-0.0.10.tar.gz", hash = "sha256:ac4b8e29743196d8cde708e319c40eeef445e4804a04dd5e90dce8bd7c66695d", size = 68385, upload-time = "2026-12-02T05:56:52.13Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/81/d7/ab583f250d4df996eb296005d8ccec315af8394b28179f7154f56d983e22/voxeldata-0.0.9-py3-none-any.whl", hash = "sha256:fe13506c172703842ef7cb8e7ef5e1ce18069c6fa08008a4b1f6d786e6947b0c", size = 75056, upload-time = "2026-12-01T22:49:35.269Z" },
+    { url = "https://files.pythonhosted.org/packages/af/4b/c18b8382be27972be584d200cb76944c4d896854f4ccee22f666be4e678d/voxeldata-0.0.10-py3-none-any.whl", hash = "sha256:192edee320bda24a0e631e97840b10283b1bab102057969c14d85ee36c566bd7", size = 76120, upload-time = "2026-12-02T05:56:50.943Z" },
 ]
 
 [package.optional-dependencies]

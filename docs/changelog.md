@@ -15,7 +15,7 @@ Current development version for the next ConfUSIus release.
 - ConfUSIus now takes its spatial geometry, mask and label extraction, and Zarr
   persistence from the standalone
   [`voxeldata`](https://github.com/confusius-tools/voxeldata) package
-  (`voxeldata[io]>=0.0.9`). Geometry and extraction move from `.fusi` to the flat
+  (`voxeldata[io]>=0.0.10`). Geometry and extraction move from `.fusi` to the flat
   [`.vd`][voxeldata.accessors.VoxelDataAccessor] accessor, while `.fusi` keeps fUSI
   analysis, plotting, and I/O. Replace earlier calls as follows
   ([#569](https://github.com/confusius-tools/confusius/pull/569)):
@@ -130,6 +130,11 @@ Current development version for the next ConfUSIus release.
 - World-coordinate selection with `method="nearest"` honours `tolerance`. On oblique
   grids, scalar labels are accepted and points outside the grid raise instead of
   matching the nearest edge voxel
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- Arrays whose affine is axis-aligned up to single-precision noise, such as those
+  loaded from a NIfTI qform, are treated as axis-aligned: they support single-axis
+  and range selection by world coordinate. Selecting a range on a genuinely oblique
+  grid raises an error that says so
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - `plot_volume(..., slice_mode="pose")` accepts data whose `i` dimension was
   selected with a scalar index. It raised
