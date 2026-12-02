@@ -85,7 +85,7 @@ def test_manifest_registers_samples():
 
 
 def test_awake_mouse_sample_opens_recording_with_scale_bar_and_world_axes(
-    make_napari_viewer, monkeypatch, qtbot, tmp_path
+    make_napari_viewer, monkeypatch, tmp_path
 ):
     """The awake mouse sample opens its recording with a softer gamma."""
     viewer = make_napari_viewer()
@@ -127,9 +127,8 @@ def test_awake_mouse_sample_opens_recording_with_scale_bar_and_world_axes(
     assert kwargs["gamma"] == 0.4
     assert viewer.canvas.overlays.scale_bar.visible
 
-    # napari does not copy layer axis labels onto the sliders for samples.
     _add_layers(viewer, layers)
-    qtbot.waitUntil(lambda: viewer.dims.axis_labels == ("z", "y", "x"), timeout=5000)
+    assert viewer.dims.axis_labels == ("z", "y", "x")
 
 
 def test_rat_registration_sample_opens_both_sessions_in_qform_space(
