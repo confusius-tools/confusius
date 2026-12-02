@@ -66,11 +66,10 @@ def stack_poses(
     ValueError
         If `poses` is empty, if `pose` does not have one unique, finite label per
         entry of `poses`, if any pose already has a `pose` dimension, if poses
-        have mismatched `time` lengths, or if they do not carry the same named
-        frames.
+        have mismatched `time` lengths, if they use different world units, or if
+        they do not carry the same named frames.
     xarray.AlignmentError
-        If voxel coordinates, non-core dimensions, or world units differ across
-        poses.
+        If voxel coordinates or non-core dimensions differ across poses.
     """
     if not poses:
         raise ValueError("poses must contain at least one DataArray.")
@@ -89,6 +88,14 @@ def stack_poses(
         label_values.dtype.kind == "f" and not np.all(np.isfinite(label_values))
     ):
         raise ValueError(f"pose labels must be unique and finite, got {pose_labels!r}.")
+    # Checked before stacking: mixed units otherwise surface as an alignment error
+    # on the world coordinates that does not mention units.
+    world_units = [get_voxel_to_world_units(da) for da in poses]
+    if len(set(world_units)) != 1:
+        raise ValueError(
+            f"All poses must use the same world units, got {world_units!r}. Convert "
+            "them with .vd.convert_world_units() first."
+        )
     has_time = TIME_DIM in poses[0].dims
 
     per_pose_time: np.ndarray | None = None

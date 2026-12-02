@@ -138,6 +138,15 @@ class TestStackPoses:
         with pytest.raises(ValueError, match="at least one"):
             stack_poses([])
 
+    def test_mixed_world_units_raise(self):
+        """Poses in different world units are rejected with the conversion to use."""
+        poses = [
+            _make_pose(np.eye(4)),
+            _make_pose(np.eye(4)).vd.convert_world_units("um"),
+        ]
+        with pytest.raises(ValueError, match="convert_world_units"):
+            stack_poses(poses)
+
     def test_pose_label_length_mismatch_raises(self):
         """A mismatched pose label count raises ValueError."""
         poses = [_make_pose(np.eye(4)), _make_pose(np.eye(4))]
