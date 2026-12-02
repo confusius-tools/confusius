@@ -138,6 +138,10 @@ Current development version for the next ConfUSIus release.
   `cm` or `nm`. The file was written without a unit and reloaded as millimeters
   with unchanged numbers; convert with `.vd.convert_world_units("mm")` first
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- `consolidate_poses` keeps voxels at their world positions when a non-swept voxel
+  dimension was flipped, strided, or cropped. Its labels were renumbered from
+  zero, which shifted or mirrored the consolidated volume
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - `consolidate_poses` keeps the name of its input instead of renaming the result
   `scan_data`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).

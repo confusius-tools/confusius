@@ -189,9 +189,8 @@ def consolidate_poses(
         world position. The output voxel-to-world affine carries over the input's
         non-swept columns (including any rotation), uses one regular step along the
         detected sweep axis for the swept column, and is anchored at the first
-        sorted voxel, so voxels keep their world position when the non-swept voxel
-        axes are neither flipped nor strided. For inputs whose
-        `time` coordinate is itself
+        sorted voxel, so voxels keep their world position. The non-swept voxel
+        dimensions keep their labels. For inputs whose `time` coordinate is itself
         pose-dependent (`(time, pose)`-shaped -- see
         [stack_poses][confusius.multipose.stack_poses]), a consolidated `slice_time`
         with dims `("time", <sweep_dim>)` is included: each slice inherits the
@@ -301,19 +300,28 @@ def consolidate_poses(
     # sweep axis (the regularity check above ensures this is within rtol of the
     # actual positions, and a perfect grid avoids floating-point accumulation
     # errors); the other columns are constant across poses (checked above) and carry
-    # over from the input; the origin is the world position of the first sorted
-    # (pose, sweep) voxel. Every voxel thus keeps its world position through the
-    # merge, including any rotation of the input geometry.
+    # over from the input, with their native voxel labels. The translation places
+    # the first sorted (pose, sweep) voxel, read at the first label of the other
+    # voxel dimensions, at its world position. Every voxel thus keeps its world
+    # position through the merge, including any rotation of the input geometry.
     new_affine: npt.NDArray[np.float64] = np.eye(4, dtype=np.float64)
     new_affine[:3, :3] = rotations[0]
     new_affine[:3, sweep_col] = sweep_axis * mean_spacing
-    new_affine[:3, 3] = lab_pos_flat[sorted_flat[0]]
+    # The affine acts on voxel labels, not positions. Non-swept dimensions keep
+    # their labels, which need not start at zero or step by one after flipping,
+    # striding, or cropping, so their first label's contribution is removed from
+    # the anchor position. Resetting those labels to 0..n-1 misplaced the voxels.
+    other_labels = {dim: np.asarray(da.coords[dim].values) for dim in other_voxel_dims}
+    new_affine[:3, 3] = lab_pos_flat[sorted_flat[0]] - sum(
+        rotations[0][:, voxel_dims.index(dim)] * labels[0]
+        for dim, labels in other_labels.items()
+    )
 
     new_affines = _consolidate_named_affines(da.vd.affines)
     new_attrs = dict(da.attrs)
     base_coords: dict[Hashable, Any] = {
         sweep_dim: np.arange(len(sorted_flat)),
-        **{dim: np.arange(da.sizes[dim]) for dim in other_voxel_dims},
+        **other_labels,
     }
 
     # Use xarray's vectorized isel to select (pose, sweep_dim) pairs simultaneously.

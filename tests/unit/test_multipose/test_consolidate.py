@@ -91,6 +91,40 @@ class TestConsolidatePoses:
         assert get_voxel_to_world_affine(result).shape == (4, 4)
         _assert_world_positions_preserved(da, result)
 
+    @pytest.mark.parametrize(
+        "selection",
+        [
+            {"i": slice(None, None, -1)},
+            {"j": slice(None, None, 2)},
+            {"j": slice(1, 3)},
+        ],
+        ids=["flipped", "strided", "cropped"],
+    )
+    def test_non_swept_voxel_labels_keep_world_positions(
+        self, selection: dict[str, slice]
+    ) -> None:
+        """Flipped, strided, or cropped non-swept axes keep their world positions.
+
+        The affine acts on voxel labels, so the consolidated array must keep the
+        non-swept labels rather than renumber them from zero.
+        """
+        affines = np.stack([np.diag([0.4, 0.1, 0.2, 1.0])] * 3)
+        affines[:, 0, 3] = [0.0, 0.4, 0.8]
+        data = create_voxeldata(
+            np.arange(3 * 4 * 5, dtype=float).reshape(3, 1, 4, 5),
+            dims=("pose", "k", "j", "i"),
+            voxel_to_world=affines,
+        ).isel(selection)
+
+        result = consolidate_poses(data)
+
+        # Each pose holds one slice, so pose p becomes slice k=p.
+        for world in ("z", "y", "x"):
+            np.testing.assert_allclose(
+                result[world].values, data[world].isel(k=0).values, atol=1e-12
+            )
+        np.testing.assert_array_equal(result.values, data.isel(k=0).values)
+
     def test_result_keeps_input_name(self) -> None:
         """The consolidated array is named after its input."""
         affines = np.stack([np.diag([0.4, 0.1, 0.1, 1.0])] * 3)
