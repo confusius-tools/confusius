@@ -2192,7 +2192,7 @@ class TestPlotCarpet:
 
         _, ax = plot_carpet(sample_voxeldata_3dt, mask=labels, standardize=False)
 
-        assert ax.collections[0].get_array().shape[0] == expected
+        assert np.asarray(ax.collections[0].get_array()).shape[0] == expected
 
     def test_plot_carpet_accepts_reduced_space_dim(self, matplotlib_pyplot):
         """plot_carpet accepts already-reduced `(time, space)` signals."""
