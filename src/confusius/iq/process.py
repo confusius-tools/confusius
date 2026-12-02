@@ -147,7 +147,9 @@ def _normalize_spatial_kernel(
     spatial_kernel : int or tuple[int, int, int] or list[int]
         Median-filter kernel size as a scalar or explicit `(k, j, i)` sizes.
     spatial_shape : tuple[int, int, int], optional
-        Spatial data shape used to clip each kernel axis to the available size.
+        Spatial data shape used to clip each kernel axis to the available size. An
+        even size is then rounded down instead of up when rounding up would exceed
+        the axis.
 
     Returns
     -------
@@ -174,16 +176,18 @@ def _normalize_spatial_kernel(
     if any(size < 1 for size in kernel):
         raise ValueError("`spatial_kernel` values must be positive.")
 
-    if spatial_shape is not None:
-        kernel = tuple(
-            min(size, dim) for size, dim in zip(kernel, spatial_shape, strict=True)
-        )
-
-    return (
-        kernel[0] + 1 if kernel[0] % 2 == 0 else kernel[0],
-        kernel[1] + 1 if kernel[1] % 2 == 0 else kernel[1],
-        kernel[2] + 1 if kernel[2] % 2 == 0 else kernel[2],
-    )
+    odd_kernel: list[int] = []
+    for axis, size in enumerate(kernel):
+        dim = None if spatial_shape is None else spatial_shape[axis]
+        if dim is not None:
+            size = min(size, dim)
+        if size % 2 == 0:
+            # Round down when rounding up would exceed the axis: a kernel clipped to
+            # an even axis size was rounded up past it, so SciPy's `medfilt` warned
+            # that the kernel exceeded the volume extent.
+            size = size + 1 if dim is None or size < dim else size - 1
+        odd_kernel.append(size)
+    return (odd_kernel[0], odd_kernel[1], odd_kernel[2])
 
 
 def _get_filter_sampling_frequency(
@@ -944,8 +948,9 @@ def compute_axial_velocity_volume(
     spatial_kernel : int or tuple[int, int, int] or list[int], default: 1
         Size of the median filter kernel applied spatially to denoise. A scalar uses
         the same kernel size on all spatial axes; a length-3 sequence specifies
-        `(k, j, i)` sizes directly. Values must be positive. Any even sizes are
-        rounded up to the next odd size. If all sizes are `1`, no spatial filtering is
+        `(k, j, i)` sizes directly. Values must be positive. Sizes are clipped to the
+        volume, and even sizes are rounded up to the next odd size, or down when that
+        would exceed the volume. If all sizes are `1`, no spatial filtering is
         applied.
     transmit_frequency : float, default: 15.625e6
         Ultrasound transmit frequency in hertz.
@@ -1687,8 +1692,9 @@ def process_iq_to_axial_velocity(
     spatial_kernel : int or tuple[int, int, int] or list[int], default: 1
         Size of the median filter kernel applied spatially to denoise. A scalar uses
         the same kernel size on all spatial axes; a length-3 sequence specifies
-        `(k, j, i)` sizes directly. Values must be positive. Any even sizes are
-        rounded up to the next odd size. If all sizes are `1`, no spatial filtering is
+        `(k, j, i)` sizes directly. Values must be positive. Sizes are clipped to the
+        volume, and even sizes are rounded up to the next odd size, or down when that
+        would exceed the volume. If all sizes are `1`, no spatial filtering is
         applied.
 
     Returns

@@ -172,6 +172,10 @@ Current development version for the next ConfUSIus release.
   It raised for a moving time series, and gained the reference's scalar `time`
   otherwise
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- Axial velocity estimation with a `spatial_kernel` larger than the volume filters
+  with the largest odd kernel that fits each axis, without SciPy warning that the
+  kernel exceeds the volume extent. Even axis sizes got a kernel one voxel too large
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
 ### :frame_photo: Napari plugin
 

@@ -530,6 +530,28 @@ class TestComputeAxialVelocityVolume:
 
         assert kernel_sizes == [(1, 3, 5)]
 
+    def test_spatial_kernel_larger_than_volume_fits_each_axis(
+        self, sample_voxeldata_iq_block_4d
+    ):
+        """A kernel larger than the volume shrinks to the largest odd size that fits.
+
+        Regression test: a kernel clipped to an even axis size was rounded up past the
+        axis, so SciPy warned that the kernel exceeded the volume extent.
+        """
+        import scipy.signal as sp_signal
+
+        unfiltered = compute_axial_velocity_volume(
+            sample_voxeldata_iq_block_4d, fs=100.0
+        )
+        # The (4, 6, 8) spatial shape fits odd kernel sizes of at most (3, 5, 7).
+        expected = sp_signal.medfilt(unfiltered[0], (3, 5, 7))
+
+        result = compute_axial_velocity_volume(
+            sample_voxeldata_iq_block_4d, fs=100.0, spatial_kernel=9
+        )
+
+        assert_allclose(result[0], expected, rtol=1e-12)
+
     def test_spatial_kernel_rejects_invalid_sequences(
         self, sample_voxeldata_iq_block_4d
     ):
