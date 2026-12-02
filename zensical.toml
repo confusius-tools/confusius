@@ -67,6 +67,7 @@ nav = [
         { "General Linear Model" = "api/glm.md" },
         { "Statistical Inference" = "api/stats.md" },
         { "Xarray Integration" = "api/xarray.md" },
+        { "VoxelData Geometry" = "api/voxeldata.md" },
     ]},
     { "Examples" = [
         { "Overview" = "examples/index.md" },

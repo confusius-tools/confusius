@@ -129,6 +129,13 @@ guide](../user-guide/getting-started) for more detailed explanations and usage e
 
     Xarray integration providing DataArray accessors for fUSI data.
 
+- **[:lucide-move-3d: VoxelData Geometry](voxeldata.md)**
+
+    ---
+
+    The `.vd` accessor of the VoxelData package: voxel-to-world affines, named frames,
+    world transforms, and units.
+
 - **[:lucide-database: Datasets](datasets.md)**
 
     ---
