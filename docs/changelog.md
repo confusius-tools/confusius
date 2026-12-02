@@ -127,6 +127,12 @@ Current development version for the next ConfUSIus release.
   grids, scalar labels are accepted and points outside the grid raise instead of
   matching the nearest edge voxel
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- `plot_carpet` labels the time axis of a VoxelData array "Time (s)" rather than
+  "Time in-plane (mm)"
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- `plot_carpet` keeps every non-zero voxel of an integer label map. Even labels were
+  dropped, and a map holding only even labels raised
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
 ### :frame_photo: Napari plugin
 

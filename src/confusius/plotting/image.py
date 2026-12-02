@@ -605,7 +605,9 @@ def _build_axis_label(da: xr.DataArray, dim: str) -> str:
         da = canonicalize_voxeldata(da)
     except (TypeError, ValueError):
         pass
-    if dim != POSE_DIM and has_voxel_to_world_index(da):
+    # Only voxel and world axes are in-plane distances: `time` and other leading
+    # dimensions of an indexed array keep their own label and units.
+    if dim in (*VOXEL_DIMS, *WORLD_DIMS) and has_voxel_to_world_index(da):
         return f"{dim} in-plane (mm)"
 
     label = dim
@@ -3643,7 +3645,9 @@ def _prepare_carpet_data(
     if mask is None:
         mask = non_zero
     else:
-        mask = mask & non_zero
+        # Compare with zero first: a bitwise AND with an integer label map would only
+        # keep odd labels.
+        mask = (mask != 0) & non_zero
 
     signals = select_masked_features(data, mask)
 
@@ -3810,9 +3814,9 @@ def plot_carpet(
         an already-extracted signals array (e.g.
         [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels] output).
     mask : xarray.DataArray, optional
-        Boolean mask with the same non-`time` dimensions and coordinates as `data`.
-        True values indicate elements to include. If not provided, all non-zero
-        elements from the data are included.
+        Boolean mask or integer label map with the same non-`time` dimensions and
+        coordinates as `data`. True or non-zero values indicate elements to include.
+        If not provided, all non-zero elements from the data are included.
     detrend_order : int, optional
         Polynomial order for detrending:
 

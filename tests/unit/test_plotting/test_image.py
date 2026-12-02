@@ -2172,6 +2172,28 @@ class TestPlotCarpet:
         assert fig is not None
         assert ax.get_ylabel() == "Voxels"
 
+    def test_plot_carpet_labels_time_axis_of_voxeldata_in_time_units(
+        self, sample_voxeldata_3dt, matplotlib_pyplot
+    ):
+        """The time axis of a VoxelData carpet is not labelled as a spatial axis."""
+        _, ax = plot_carpet(sample_voxeldata_3dt, standardize=False)
+
+        assert ax.get_xlabel() == "Time (s)"
+
+    def test_plot_carpet_keeps_every_nonzero_label_of_integer_mask(
+        self, sample_voxeldata_3dt, matplotlib_pyplot
+    ):
+        """An integer label map selects all of its non-zero voxels, even labels too."""
+        labels = sample_voxeldata_3dt.isel(time=0, drop=True).astype(int)
+        labels[:] = 2
+        labels[{"k": 0}] = 1
+        labels[{"i": 0}] = 0
+        expected = int((labels != 0).sum())
+
+        _, ax = plot_carpet(sample_voxeldata_3dt, mask=labels, standardize=False)
+
+        assert ax.collections[0].get_array().shape[0] == expected
+
     def test_plot_carpet_accepts_reduced_space_dim(self, matplotlib_pyplot):
         """plot_carpet accepts already-reduced `(time, space)` signals."""
         data = _create_deterministic_time_series().rename(region="space")

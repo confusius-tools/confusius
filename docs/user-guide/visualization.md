@@ -738,7 +738,7 @@ metrics, see the [Quality Control](quality-control.md) guide.
     ```
 
 Without a `mask`, all non-zero voxels are included. With a mask, only voxels where the
-boolean mask is `True` are shown; pass `labels > 0` for an integer label map. See the
+mask is `True`, or non-zero for an integer label map, are shown. See the
 API reference of
 [`plot_carpet`][confusius.plotting.plot_carpet] for more options.
 
