@@ -5,7 +5,6 @@ from collections.abc import Mapping, Sequence
 from typing import TypedDict
 
 import numpy as np
-import numpy.typing as npt
 import xarray as xr
 from voxeldata.coordinates import get_coordinate_spacing_info
 from voxeldata.geometry import get_voxel_to_world_spatial_dims
@@ -212,30 +211,6 @@ def get_grid_info_from_dataarray(
         "origin": [float(origin[dim]) for dim in dims],
         "dims": dims,
     }
-
-
-def get_axis_aligned_affine(
-    translation: npt.NDArray[np.floating],
-    zoom: npt.NDArray[np.floating],
-) -> npt.NDArray[np.float64]:
-    """Build the axis-aligned homogeneous affine `[[diag(zoom), translation]]`.
-
-    Parameters
-    ----------
-    translation : (3,) numpy.ndarray
-        Translation vector placed in the last column.
-    zoom : (3,) numpy.ndarray
-        Per-axis scaling.
-
-    Returns
-    -------
-    (4, 4) numpy.ndarray
-        Homogeneous affine with `diag(zoom)` and `translation` as its last column.
-    """
-    affine = np.eye(4)
-    affine[:3, :3] = np.diag(np.asarray(zoom, dtype=np.float64))
-    affine[:3, 3] = np.asarray(translation, dtype=np.float64)
-    return affine
 
 
 def get_probe_surface_origin(
