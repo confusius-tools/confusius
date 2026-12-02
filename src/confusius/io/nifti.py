@@ -2627,8 +2627,10 @@ def convert_to_nifti(
     Raises
     ------
     ValueError
-        If the input is not valid VoxelData, has a `pose` dimension, exceeds NIfTI's
-        dimension limit, or requests an invalid affine or transform code.
+        If the input is not valid VoxelData, has a `pose` dimension, uses world units
+        that a NIfTI header cannot declare (anything but `"m"`, `"mm"`, or `"um"`),
+        exceeds NIfTI's dimension limit, or requests an invalid affine or transform
+        code.
 
     Examples
     --------
@@ -2643,6 +2645,15 @@ def convert_to_nifti(
     >>> img, metadata = cf.io.convert_to_nifti(da)
     """
     data_array = canonicalize_voxeldata(data_array, allow_pose=False)
+    world_units = get_voxel_to_world_units(data_array)
+    if world_units not in _CONFUSIUS_TO_NIFTI_SPACE_UNITS:
+        # Without a spatial unit in the header, the file would reload as millimeters
+        # with unchanged numbers, silently rescaling the geometry.
+        raise ValueError(
+            f"NIfTI cannot store world units {world_units!r}; supported units are "
+            f"{sorted(_CONFUSIUS_TO_NIFTI_SPACE_UNITS)}. Convert the array with "
+            '.vd.convert_world_units("mm") first.'
+        )
     data, has_time_axis, extra_dims = _prepare_data_for_nifti(data_array)
     if copy:
         # order="K" keeps the transposed view's Fortran layout, which is also NIfTI's

@@ -130,6 +130,10 @@ Current development version for the next ConfUSIus release.
 - `plot_carpet` labels the time axis of a VoxelData array "Time (s)" rather than
   "Time in-plane (mm)"
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- Saving to NIfTI raises for world units a NIfTI header cannot declare, such as
+  `cm` or `nm`. The file was written without a unit and reloaded as millimeters
+  with unchanged numbers; convert with `.vd.convert_world_units("mm")` first
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Volumewise registration accepts a slice selected with a scalar index, such as
   `data.isel(k=0)`, and returns it with the voxel dimension restored. It raised
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).

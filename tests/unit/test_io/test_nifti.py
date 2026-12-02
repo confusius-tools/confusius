@@ -2490,6 +2490,15 @@ class TestSaveNifti:
             [0.0, 0.0, 0.0, 1.0],
         ]
 
+    def test_save_rejects_world_units_nifti_cannot_declare(
+        self, tmp_path, sample_voxeldata_3d
+    ):
+        """Units without a NIfTI code raise instead of reloading as millimeters."""
+        da = sample_voxeldata_3d.vd.convert_world_units("cm")
+
+        with pytest.raises(ValueError, match="convert_world_units"):
+            save_nifti(da, tmp_path / "centimeters.nii.gz")
+
     def test_save_invalid_time_units_raises(self, tmp_path, sample_voxeldata_3dt):
         """Saving rejects unsupported time units."""
         da = sample_voxeldata_3dt.copy()
