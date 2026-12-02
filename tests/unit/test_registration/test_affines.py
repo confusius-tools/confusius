@@ -1,7 +1,6 @@
 """Unit tests for affine matrix decomposition utilities."""
 
 from itertools import permutations
-from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -89,31 +88,19 @@ class TestSitkLinearTransformToAffine:
         assert_array_almost_equal(sitk_linear_transform_to_affine(composite), expected)
 
     def test_identity_transform_returns_identity_affine(self):
-        """Identity-like transforms convert to identity matrices."""
+        """SimpleITK's identity transform converts to the identity matrix."""
+        import SimpleITK as sitk
 
-        class IdentityTransformStub:
-            def GetDimension(self):
-                return 3
-
-            def GetName(self):
-                return "IdentityTransform"
-
-        affine = sitk_linear_transform_to_affine(cast(Any, IdentityTransformStub()))
+        affine = sitk_linear_transform_to_affine(sitk.Transform(3, sitk.sitkIdentity))
 
         assert_array_equal(affine, np.eye(4))
 
     def test_unsupported_transform_type_raises(self):
         """Unexpected transform types raise a clear error."""
-
-        class UnsupportedTransformStub:
-            def GetDimension(self):
-                return 3
-
-            def GetName(self):
-                return "ScaleTransform"
+        import SimpleITK as sitk
 
         with pytest.raises(ValueError, match="unsupported transform type"):
-            sitk_linear_transform_to_affine(cast(Any, UnsupportedTransformStub()))
+            sitk_linear_transform_to_affine(sitk.ScaleTransform(3))
 
 
 class TestDecompose44:
