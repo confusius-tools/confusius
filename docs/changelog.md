@@ -176,6 +176,10 @@ Current development version for the next ConfUSIus release.
   with the largest odd kernel that fits each axis, without SciPy warning that the
   kernel exceeds the volume extent. Even axis sizes got a kernel one voxel too large
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- `create_voxeldata` with a single timestamp and neither `dt` nor
+  `volume_acquisition_duration` raises an error asking for one of them, instead of
+  reporting that the `time` coordinate lacks `volume_acquisition_duration`
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
 ### :frame_photo: Napari plugin
 

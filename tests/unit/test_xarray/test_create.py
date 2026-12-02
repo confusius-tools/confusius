@@ -302,6 +302,23 @@ def test_create_voxeldata_time_from_dt_t0():
     validate_voxeldata(result, require_time=True)
 
 
+def test_create_voxeldata_single_timestamp_requires_duration():
+    """A single timestamp asks for `dt` or `volume_acquisition_duration`.
+
+    Regression test: the error said the `time` coordinate was missing
+    `volume_acquisition_duration` without saying how to provide it.
+    """
+    with pytest.raises(
+        ValueError, match="single timestamp.*`dt` or `volume_acquisition_duration`"
+    ):
+        create_voxeldata(
+            np.zeros((1, 2, 3, 4)),
+            dims=("time", "k", "j", "i"),
+            time=[0.0],
+            spacing=(1, 1, 1),
+        )
+
+
 def test_create_voxeldata_time_explicit_plain_array():
     """A plain, regularly-spaced explicit `time` array gets inferred timing metadata."""
     result = create_voxeldata(

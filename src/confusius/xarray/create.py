@@ -319,6 +319,13 @@ def create_voxeldata(
                 duration = _regular_step(values) or dt
                 if duration is None:
                     duration = _representative_positive_step(values, TIME_DIM)
+        # A single timestamp has no step to infer the duration from; validation
+        # below only reported the missing attribute without saying how to set it.
+        if duration is None and coord.sizes[TIME_DIM] == 1:
+            raise ValueError(
+                "Cannot infer the volume acquisition duration from a single "
+                "timestamp. Pass `dt` or `volume_acquisition_duration`."
+            )
         if duration is not None:
             time_attrs["volume_acquisition_duration"] = require_positive_finite(
                 duration, "volume_acquisition_duration"
