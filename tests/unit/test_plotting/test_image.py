@@ -134,6 +134,32 @@ class TestPlotVolume:
         assert "mm" in axes[0].get_xlabel()
         assert "mm" in axes[0].get_ylabel()
 
+    @pytest.mark.parametrize(
+        ("selected", "expected_labels"),
+        [("k", {"x", "y"}), ("j", {"x", "z"}), ("i", {"y", "z"})],
+    )
+    def test_slice_mode_pose_accepts_any_scalar_selected_voxel_dim(
+        self, matplotlib_pyplot, selected, expected_labels
+    ):
+        """Pose panels plot whichever voxel dimension was selected with a scalar.
+
+        The remaining voxel dimensions must each map to their own world axis.
+        """
+        affines = np.stack([np.diag([0.2, 0.1, 0.05, 1.0])] * 3)
+        affines[:, 0, 3] = [0.0, 1.0, 2.0]
+        data = create_voxeldata(
+            np.random.default_rng(0).random((3, 2, 4, 5)),
+            dims=("pose", "k", "j", "i"),
+            voxel_to_world=affines,
+        )
+
+        plotter = plot_volume(
+            data.isel({selected: 0}), slice_mode="pose", show_colorbar=False
+        )
+
+        ax = _axes(plotter).ravel()[0]
+        assert {ax.get_xlabel()[0], ax.get_ylabel()[0]} == expected_labels
+
     def test_spatial_slice_mode_squeezes_singleton_pose_dependent_affine(
         self, matplotlib_pyplot
     ):

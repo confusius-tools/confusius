@@ -131,6 +131,9 @@ Current development version for the next ConfUSIus release.
   grids, scalar labels are accepted and points outside the grid raise instead of
   matching the nearest edge voxel
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- `plot_volume(..., slice_mode="pose")` accepts data whose `i` dimension was
+  selected with a scalar index. It raised
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - `plot_carpet` labels the time axis of a VoxelData array "Time (s)" rather than
   "Time in-plane (mm)"
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
