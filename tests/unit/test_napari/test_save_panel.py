@@ -1,43 +1,65 @@
-"""Unit tests for the SavePanel DataArray reconstruction."""
+"""Unit tests for the SavePanel widget.
+
+Saving tests drive the panel like a user (pick layers, type a path, click Save), wait
+for the background `thread_worker`, and load the file it wrote.
+"""
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
-
 import numpy as np
+import numpy.testing as npt
 import pytest
-from numpy.testing import assert_allclose
+import xarray as xr
+from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QComboBox, QFormLayout, QLineEdit
 
 import confusius._napari._data._save_panel as save_module
+from confusius._napari._data._save_panel import SavePanel
+from confusius._napari._signals._panel import SignalPanel
+from confusius.io import load
 from confusius.plotting.napari import plot_napari
-from confusius.validation import validate_voxeldata
-from confusius.xarray import create_voxeldata
 
 
 @pytest.fixture
 def viewer(make_napari_viewer):
+    """Return a fresh napari viewer."""
     return make_napari_viewer()
 
 
 @pytest.fixture
 def save_panel(viewer):
-    from confusius._napari._data._save_panel import SavePanel
-
+    """Return a SavePanel attached to `viewer`."""
     return SavePanel(viewer)
 
 
 @pytest.fixture
-def labels_layer(viewer, sample_voxeldata_3dt):
-    """A user-drawn 3D labels layer created from the signals panel button."""
-    from confusius._napari._signals._panel import SignalPanel
+def notifications(monkeypatch) -> dict[str, list[str]]:
+    """Messages the panel reports as napari info and error notifications."""
+    messages: dict[str, list[str]] = {"info": [], "error": []}
+    monkeypatch.setattr(save_module, "show_info", messages["info"].append)
+    monkeypatch.setattr(save_module, "show_error", messages["error"].append)
+    return messages
 
-    plot_napari(sample_voxeldata_3dt, viewer=viewer)
-    SignalPanel(viewer)._create_labels_layer()
-    return viewer.layers["Labels (3D)"]
+
+def _save(panel: SavePanel, qtbot, path) -> None:
+    """Type `path` into the panel, click Save, and wait for the save to finish.
+
+    Parameters
+    ----------
+    panel : SavePanel
+        Panel whose selected layer is saved.
+    qtbot : pytestqt.qtbot.QtBot
+        Qt test helper used to wait for the background worker.
+    path : pathlib.Path
+        Output path.
+    """
+    panel._path_edit.setText(str(path))
+    panel._save_btn.click()
+    qtbot.waitUntil(panel._path_edit.isEnabled, timeout=10_000)
 
 
 def test_layer_fields_align_with_output_row(save_panel, qtbot):
+    """Layer selectors line up with the output path field and grow with the panel."""
     qtbot.addWidget(save_panel)
     save_panel.resize(420, 300)
     save_panel.show()
@@ -59,6 +81,7 @@ def test_layer_fields_align_with_output_row(save_panel, qtbot):
 def test_save_button_requires_layer_and_output_path(
     viewer, save_panel, sample_voxeldata_3d
 ):
+    """Save is enabled only with both a layer and a non-blank output path."""
     assert not save_panel._save_btn.isEnabled()
     save_panel._path_edit.setText("output.nii.gz")
     assert not save_panel._save_btn.isEnabled()
@@ -72,79 +95,154 @@ def test_save_button_requires_layer_and_output_path(
     assert not save_panel._save_btn.isEnabled()
 
 
-def test_layer_changes_do_not_enable_save_while_busy(
-    viewer, save_panel, sample_voxeldata_3d, tmp_path, monkeypatch
+def test_save_writes_layer_and_ignores_layer_changes_while_busy(
+    viewer, save_panel, qtbot, tmp_path, sample_voxeldata_3d, notifications
 ):
-    worker = MagicMock()
-    save_data = MagicMock(return_value=worker)
-    monkeypatch.setattr(save_module, "_save_data", save_data)
-    monkeypatch.setattr(save_module, "show_info", MagicMock())
+    """Save writes the layer; renaming or removing layers meanwhile keeps it locked."""
     plot_napari(sample_voxeldata_3d, viewer=viewer)
-    path = tmp_path / "output.nii.gz"
+    path = tmp_path / "output.zarr"
     save_panel._path_edit.setText(str(path))
+
     save_panel._save_btn.click()
-    worker.start.assert_called_once()
+    # The worker reports back through the Qt event loop, which has not run yet.
     assert not save_panel._save_btn.isEnabled()
     viewer.layers[0].name = "Renamed while saving"
     assert not save_panel._save_btn.isEnabled()
     viewer.layers.clear()
     assert not save_panel._save_btn.isEnabled()
-    worker.returned.connect.call_args.args[0](path)
+    qtbot.waitUntil(save_panel._path_edit.isEnabled, timeout=10_000)
+
+    assert notifications["info"] == [f"Saved to {path}"]
+    assert notifications["error"] == []
+    loaded = load(path)
+    npt.assert_array_equal(loaded.values, sample_voxeldata_3d.values)
+    npt.assert_allclose(loaded.vd.voxel_to_world, sample_voxeldata_3d.vd.voxel_to_world)
+    # Unlocked, but there is no layer left to save.
     assert not save_panel._save_btn.isEnabled()
     plot_napari(sample_voxeldata_3d, viewer=viewer)
     assert save_panel._save_btn.isEnabled()
 
 
-class TestBuildDataArray:
-    def test_template_from_4d_image_yields_valid_voxeldata(
-        self, viewer, save_panel, labels_layer, sample_voxeldata_3dt
-    ):
-        save_panel._layer_combo.setCurrentText(labels_layer.name)
-        save_panel._template_combo.setCurrentText(viewer.layers[0].name)
-        da = save_panel._build_da()
-        validate_voxeldata(da)
-        assert da.dims == ("k", "j", "i")
-        assert da.vd.spacing == sample_voxeldata_3dt.isel(time=0).vd.spacing
-        assert da.vd.origin == sample_voxeldata_3dt.isel(time=0).vd.origin
+def test_drawn_labels_are_saved_on_the_image_grid(
+    viewer,
+    save_panel,
+    qtbot,
+    tmp_path,
+    sample_voxeldata_3d,
+    sample_voxeldata_3dt,
+    notifications,
+):
+    """Labels drawn over an image keep its grid, from a template or the layer state."""
+    _, [image_4d] = plot_napari(sample_voxeldata_3dt, viewer=viewer)
+    _, [image_3d] = plot_napari(sample_voxeldata_3d, viewer=viewer)
+    SignalPanel(viewer)._new_labels_btn.click()
+    labels = viewer.layers["Labels (3D)"]
+    painted = np.zeros(labels.data.shape, dtype=np.int32)
+    painted[1, 2, 3] = 7
+    labels.data = painted
+    save_panel._layer_combo.setCurrentText(labels.name)
 
-    def test_reconstruct_without_template_yields_valid_voxeldata(
-        self, save_panel, labels_layer, sample_voxeldata_3dt
-    ):
-        save_panel._layer_combo.setCurrentText(labels_layer.name)
-        save_panel._template_combo.setCurrentIndex(-1)
-        da = save_panel._build_da()
-        validate_voxeldata(da)
-        assert da.dims == ("k", "j", "i")
-        assert da.vd.spacing == sample_voxeldata_3dt.isel(time=0).vd.spacing
-        assert da.vd.origin == sample_voxeldata_3dt.isel(time=0).vd.origin
-        assert (
-            da.coords["x"].attrs["units"]
-            == sample_voxeldata_3dt.coords["x"].attrs["units"]
+    # A 4D template lends its spatial grid, a 3D one its whole grid, and without a
+    # template the grid is rebuilt from the layer scale and translate.
+    for template in (image_4d, image_3d, None):
+        if template is None:
+            save_panel._template_combo.setCurrentIndex(-1)
+        else:
+            save_panel._template_combo.setCurrentText(template.name)
+        path = tmp_path / f"labels_{template.name if template else 'none'}.zarr"
+        _save(save_panel, qtbot, path)
+
+        loaded = load(path)
+        assert loaded.dims == ("k", "j", "i")
+        npt.assert_array_equal(loaded.values, painted)
+        npt.assert_allclose(
+            loaded.vd.voxel_to_world, sample_voxeldata_3dt.vd.voxel_to_world
         )
+        assert loaded.vd.world_units == "mm"
+        # Only a template carries DataArray attributes.
+        assert ("long_name" in loaded.attrs) is (template is not None)
+    assert notifications["error"] == []
 
-    def test_oblique_layer_is_saved_on_its_own_grid(self, viewer, save_panel):
-        """Without a template, oblique data is saved as loaded, not as displayed."""
-        angle = np.deg2rad(20)
-        affine = np.eye(4)
-        affine[:3, :3] = np.array(
-            [
-                [np.cos(angle), -np.sin(angle), 0],
-                [np.sin(angle), np.cos(angle), 0],
-                [0, 0, 1],
-            ]
-        ) @ np.diag([0.4, 0.1, 0.1])
-        volume = create_voxeldata(
-            np.random.default_rng(0).random((4, 6, 8)),
-            dims=("k", "j", "i"),
-            voxel_to_world=affine,
-            name="oblique",
-        )
-        _, layers = plot_napari(volume, viewer=viewer)
-        assert layers[0].data.shape != volume.shape
 
-        save_panel._layer_combo.setCurrentText(layers[0].name)
-        save_panel._template_combo.setCurrentIndex(-1)
-        da = save_panel._build_da()
+def test_loaded_layers_are_saved_from_their_source_with_label_edits(
+    viewer,
+    save_panel,
+    qtbot,
+    tmp_path,
+    sample_voxeldata_3d_oblique,
+    sample_roi_labels,
+    notifications,
+):
+    """Loaded data is saved on its own grid, with the labels painted on its layer."""
+    _, [oblique] = plot_napari(sample_voxeldata_3d_oblique, viewer=viewer)
+    assert oblique.data.shape != sample_voxeldata_3d_oblique.shape
+    _, [labels] = plot_napari(sample_roi_labels, viewer=viewer, layer_type="labels")
+    painted = np.array(labels.data)
+    painted[3, 0, 0] = 5
+    # A new array, unlike in-place painting, leaves the layer metadata untouched, so
+    # the edit can only reach the file through the labels-aware save.
+    labels.data = painted  # ty: ignore[invalid-assignment]
+    save_panel._template_combo.setCurrentIndex(-1)
 
-        assert_allclose(da.vd.voxel_to_world, affine)
-        assert_allclose(da.values, volume.values)
+    save_panel._layer_combo.setCurrentText(oblique.name)
+    _save(save_panel, qtbot, tmp_path / "oblique.zarr")
+    save_panel._layer_combo.setCurrentText(labels.name)
+    _save(save_panel, qtbot, tmp_path / "labels.zarr")
+
+    xr.testing.assert_identical(
+        load(tmp_path / "oblique.zarr").compute(), sample_voxeldata_3d_oblique
+    )
+    expected = sample_roi_labels.values.copy()
+    expected[3, 0, 0] = 5
+    saved_labels = load(tmp_path / "labels.zarr")
+    assert saved_labels.dtype == sample_roi_labels.dtype
+    npt.assert_array_equal(saved_labels.values, expected)
+    npt.assert_allclose(
+        saved_labels.vd.voxel_to_world, sample_roi_labels.vd.voxel_to_world
+    )
+    assert notifications["error"] == []
+
+
+def test_invalid_saves_report_an_error_and_unlock_the_panel(
+    viewer, save_panel, qtbot, tmp_path, sample_voxeldata_3dt, notifications
+):
+    """Missing inputs, bad paths, and failed writes are reported, not raised."""
+    # Enter in the path field saves even when the Save button is disabled.
+    qtbot.keyClick(save_panel._path_edit, Qt.Key.Key_Return)
+    save_panel._path_edit.setText(str(tmp_path / "out.zarr"))
+    qtbot.keyClick(save_panel._path_edit, Qt.Key.Key_Return)
+
+    _, [image] = plot_napari(sample_voxeldata_3dt, viewer=viewer)
+    viewer.add_labels(np.zeros((2, 3), dtype=np.int32), name="mismatched")
+    save_panel._layer_combo.setCurrentText("mismatched")
+    save_panel._path_edit.setText(str(tmp_path / "out.tif"))
+    save_panel._save_btn.click()
+    save_panel._template_combo.setCurrentText(image.name)
+    _save(save_panel, qtbot, tmp_path / "out.zarr")
+
+    assert notifications["error"] == [
+        "Please specify an output path.",
+        "No layer selected.",
+        "Unsupported file extension. Use one of: .nii.gz, .nii, .zarr.",
+        (
+            "Shape mismatch: 'mismatched' has shape (2, 3) but template "
+            f"'{image.name}' has shape (10, 4, 6, 8)."
+        ),
+    ]
+
+    # Writing below a regular file fails in the worker.
+    blocker = tmp_path / "blocker"
+    blocker.touch()
+    save_panel._layer_combo.setCurrentText(image.name)
+    save_panel._template_combo.setCurrentIndex(-1)
+    save_panel._path_edit.setText(str(blocker / "out.zarr"))
+    # napari also re-raises worker errors in the event loop, for its own handler.
+    with qtbot.capture_exceptions() as reraised:
+        save_panel._save_btn.click()
+        qtbot.waitUntil(lambda: len(notifications["error"]) == 5, timeout=10_000)
+
+    assert len(reraised) == 1
+    assert str(reraised[0][1]) == notifications["error"][-1]
+    assert notifications["info"] == []
+    assert not (tmp_path / "out.zarr").exists()
+    assert save_panel._save_btn.isEnabled()

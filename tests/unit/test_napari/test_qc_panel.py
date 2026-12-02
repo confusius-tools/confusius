@@ -1,230 +1,160 @@
 """Unit tests for the QCPanel widget.
 
-Tests cover the time dimension helpers (`_time_dim_index`, `_current_time_world`)
-that power the QC cursor and click-to-navigate, as well as the layer combo
-refresh to verify that inserted/removed event connections are wired correctly.
+Tests drive the panel like a user (tick metrics, click Compute) and wait for the
+background `thread_worker` to hand its results back to the viewer. Navigating from
+the carpet plot is tested in `test_click_to_navigate.py`.
 """
 
 from __future__ import annotations
 
 import numpy as np
+import numpy.testing as npt
 import pytest
-import xarray as xr
 
+import confusius._napari._qc._panel as qc_module
+from confusius._napari._qc._panel import QCPanel
+from confusius._napari._signals._store import SignalStore
 from confusius.plotting import plot_napari
-from confusius.xarray import create_voxeldata
-
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
+from confusius.qc import compute_cv, compute_dvars, compute_tsnr
 
 
 @pytest.fixture
 def viewer(make_napari_viewer):
+    """Return a napari viewer for the panel under test."""
     return make_napari_viewer()
 
 
 @pytest.fixture
-def qc_panel(viewer):
-    from confusius._napari._qc._panel import QCPanel
-
-    return QCPanel(viewer)
-
-
-# ---------------------------------------------------------------------------
-# _time_dim_index / _current_time_world
-# ---------------------------------------------------------------------------
+def errors(monkeypatch) -> list[str]:
+    """Messages the panel reports as napari error notifications."""
+    messages: list[str] = []
+    monkeypatch.setattr(qc_module, "show_error", messages.append)
+    return messages
 
 
-class TestTimeDimIndex:
-    def test_defaults_to_zero_without_xarray_layers(self, viewer, qc_panel):
-        viewer.add_image(np.zeros((4, 6, 8)), metadata={"xarray": None})
-        assert qc_panel._time_dim_index() == 0
+def _compute(
+    panel: QCPanel,
+    qtbot,
+    *,
+    dvars: bool = False,
+    carpet: bool = False,
+    tsnr: bool = False,
+    cv: bool = False,
+) -> None:
+    """Tick the requested metrics, click Compute and wait for the results.
 
-    def test_finds_time_dim_from_xarray_layer(
-        self, viewer, qc_panel, sample_voxeldata_3dt
+    Parameters
+    ----------
+    panel : QCPanel
+        Panel to compute with.
+    qtbot : pytestqt.qtbot.QtBot
+        Qt test helper used to wait for the background worker.
+    dvars : bool, default: False
+        Whether to compute DVARS.
+    carpet : bool, default: False
+        Whether to draw the carpet plot.
+    tsnr : bool, default: False
+        Whether to compute the tSNR map.
+    cv : bool, default: False
+        Whether to compute the CV map.
+    """
+    panel._dvars_check.setChecked(dvars)
+    panel._carpet_check.setChecked(carpet)
+    panel._tsnr_check.setChecked(tsnr)
+    panel._cv_check.setChecked(cv)
+    panel._compute_btn.click()
+    # The button is disabled while the worker runs and re-enabled once its results
+    # have been handled.
+    qtbot.waitUntil(panel._compute_btn.isEnabled, timeout=10_000)
+
+
+def test_compute_stores_dvars_and_adds_spatial_maps(
+    viewer, qtbot, sample_voxeldata_3dt, errors
+):
+    """DVARS goes to the signal store; tSNR and CV maps are added as world layers."""
+    plot_napari(
+        sample_voxeldata_3dt,
+        viewer=viewer,
+        name="pwd",
+        show_colorbar=False,
+        show_scale_bar=False,
+    )
+    axis_labels = viewer.dims.axis_labels
+    store = SignalStore()
+    opened: list[bool] = []
+    panel = QCPanel(
+        viewer, signal_store=store, show_signal_plot=lambda: opened.append(True)
+    )
+
+    _compute(panel, qtbot, dvars=True, tsnr=True, cv=True)
+
+    assert errors == []
+    [dvars] = store.stored_signals()
+    assert dvars.name == "DVARS (pwd)"
+    npt.assert_array_equal(dvars.x, sample_voxeldata_3dt["time"].values)
+    npt.assert_allclose(dvars.y, compute_dvars(sample_voxeldata_3dt).values)
+    assert opened == [True]
+    assert not panel._show_btn.isHidden()
+    for name, expected in (
+        ("pwd — tSNR", compute_tsnr(sample_voxeldata_3dt)),
+        ("pwd — CV", compute_cv(sample_voxeldata_3dt)),
     ):
-        plot_napari(
-            sample_voxeldata_3dt,
-            viewer=viewer,
-            show_colorbar=False,
-            show_scale_bar=False,
+        layer = viewer.layers[name]
+        npt.assert_allclose(layer.data, expected.values)
+        npt.assert_allclose(layer.scale, [0.2, 0.1, 0.05])
+        npt.assert_allclose(layer.translate, [1.0, 2.0, 3.0])
+    # Adding the 3D maps must not relabel the viewer's time slider.
+    assert viewer.dims.axis_labels == axis_labels
+
+    # Recomputing after the layer's data changed (as registration does) updates the
+    # stored trace instead of adding a second one.
+    viewer.layers["pwd"].metadata["xarray"] = sample_voxeldata_3dt * 2
+    _compute(panel, qtbot, dvars=True)
+
+    [recomputed] = store.stored_signals()
+    npt.assert_allclose(recomputed.y, compute_dvars(sample_voxeldata_3dt * 2).values)
+    assert opened == [True, True]
+
+    # "Show QC plots" reopens the signal plot only while the trace is stored.
+    panel._show_btn.click()
+    assert opened == [True, True, True]
+    store.remove_signals([recomputed.id])
+    panel._show_btn.click()
+    assert opened == [True, True, True]
+
+    # A panel without a signal store computes DVARS without storing it anywhere.
+    _compute(QCPanel(viewer), qtbot, dvars=True)
+    assert errors == []
+    assert store.stored_signals() == []
+
+
+def test_compute_rejects_layer_without_dataarray(viewer, errors):
+    """A layer not loaded through ConfUSIus has nothing to compute QC metrics on."""
+    viewer.add_image(np.zeros((10, 4, 6, 8)), name="plain")
+    panel = QCPanel(viewer)
+
+    panel._compute_btn.click()
+
+    assert errors == [
+        (
+            "Selected layer has no DataArray metadata. "
+            "Load the file using the Data panel or the File menu."
         )
-        assert qc_panel._time_dim_index() == list(sample_voxeldata_3dt.dims).index(
-            "time"
-        )
+    ]
+    assert panel._compute_btn.isEnabled()
 
 
-class TestCurrentTimeWorld:
-    def test_returns_world_coordinate(self, viewer, qc_panel, sample_voxeldata_3dt):
-        plot_napari(
-            sample_voxeldata_3dt,
-            viewer=viewer,
-            show_colorbar=False,
-            show_scale_bar=False,
-        )
-        viewer.dims.set_current_step(0, 3)
-        result = qc_panel._current_time_world()
-        assert result == pytest.approx(float(viewer.dims.point[0]))
+def test_closing_the_dock_before_the_deferred_resize_is_harmless(viewer, qtbot):
+    """The deferred dock resize does nothing once its dock is gone.
 
-    def test_consistent_with_video_layer(self, rng, viewer, qc_panel):
-        """World coordinate is correct even when a video layer is also loaded."""
-        time_coords = np.array([0.0, 0.5, 1.0, 1.5, 2.0])
-        da = create_voxeldata(
-            rng.random((5, 4, 6, 8)).astype(np.float32),
-            dims=("time", "k", "j", "i"),
-            time=xr.DataArray(time_coords, dims=["time"], attrs={"units": "s"}),
-            spacing=(0.2, 0.1, 0.05),
-        )
-        plot_napari(da, viewer=viewer, show_colorbar=False, show_scale_bar=False)
-        # Add a plain image layer without xarray metadata (simulates a video).
-        viewer.add_image(rng.random((20, 4, 6, 8)).astype(np.float32), name="video")
-        # Select the video layer so it becomes active.
-        viewer.layers.selection.active = viewer.layers["video"]
+    Regression test: closing the QC Plots dock within 200 ms of opening it raised
+    "wrapped C/C++ object ... has been deleted" from the deferred resize.
+    """
+    panel = QCPanel(viewer)
+    qc_plots = panel._ensure_qc_plots()
 
-        for step in range(5):
-            viewer.dims.set_current_step(0, step)
-            result = qc_panel._current_time_world()
-            assert result == pytest.approx(float(viewer.dims.point[0]))
+    viewer.window.remove_dock_widget(qc_plots)
+    # pytest-qt fails the test on an exception raised in a Qt callback.
+    qtbot.wait(250)
 
-
-# ---------------------------------------------------------------------------
-# Layer combo refresh
-# ---------------------------------------------------------------------------
-
-
-class TestRefreshLayers:
-    def test_combo_populated_on_layer_add(self, viewer, qc_panel):
-        assert qc_panel._layer_combo.count() == 0
-        viewer.add_image(np.zeros((10, 4, 6, 8)), name="my_layer")
-        assert qc_panel._layer_combo.count() == 1
-        assert qc_panel._layer_combo.itemText(0) == "my_layer"
-
-    def test_combo_cleared_on_layer_remove(self, viewer, qc_panel):
-        layer = viewer.add_image(np.zeros((10, 4, 6, 8)), name="my_layer")
-        viewer.layers.remove(layer)
-        assert qc_panel._layer_combo.count() == 0
-
-
-# ---------------------------------------------------------------------------
-# _store_dvars_signal
-# ---------------------------------------------------------------------------
-
-
-class TestStoreDvarsSignal:
-    def test_noop_without_a_signal_store(self, viewer):
-        from confusius._napari._qc._panel import QCPanel
-
-        panel = QCPanel(viewer)
-        dvars = xr.DataArray([0.1, 0.2, 0.3], dims=["time"], coords={"time": [0, 1, 2]})
-        panel._store_dvars_signal(dvars, "my_layer")  # Must not raise.
-
-    def test_adds_dvars_to_the_signal_store(self, viewer):
-        from confusius._napari._qc._panel import QCPanel
-        from confusius._napari._signals._store import SignalStore
-
-        store = SignalStore()
-        panel = QCPanel(viewer, signal_store=store)
-        dvars = xr.DataArray([0.1, 0.2, 0.3], dims=["time"], coords={"time": [0, 1, 2]})
-
-        panel._store_dvars_signal(dvars, "my_layer")
-
-        stored = store.stored_signals()
-        assert len(stored) == 1
-        assert stored[0].name == "DVARS (my_layer)"
-        np.testing.assert_array_equal(stored[0].y, [0.1, 0.2, 0.3])
-        np.testing.assert_array_equal(stored[0].x, [0, 1, 2])
-
-    def test_recomputing_updates_in_place_instead_of_duplicating(self, viewer):
-        from confusius._napari._qc._panel import QCPanel
-        from confusius._napari._signals._store import SignalStore
-
-        store = SignalStore()
-        panel = QCPanel(viewer, signal_store=store)
-        first = xr.DataArray([0.1, 0.2], dims=["time"], coords={"time": [0, 1]})
-        second = xr.DataArray([0.9, 0.8], dims=["time"], coords={"time": [0, 1]})
-
-        panel._store_dvars_signal(first, "my_layer")
-        panel._store_dvars_signal(second, "my_layer")
-
-        stored = store.stored_signals()
-        assert len(stored) == 1
-        np.testing.assert_array_equal(stored[0].y, [0.9, 0.8])
-
-    def test_falls_back_to_frame_index_without_time_coordinate(self, viewer):
-        from confusius._napari._qc._panel import QCPanel
-        from confusius._napari._signals._store import SignalStore
-
-        store = SignalStore()
-        panel = QCPanel(viewer, signal_store=store)
-        dvars = xr.DataArray([1.0, 2.5, 3.0], dims=["time"])
-
-        panel._store_dvars_signal(dvars, "my_layer")
-
-        np.testing.assert_array_equal(store.stored_signals()[0].x, [0, 1, 2])
-
-    def test_opens_the_signal_plot_after_storing(self, viewer):
-        from confusius._napari._qc._panel import QCPanel
-        from confusius._napari._signals._store import SignalStore
-
-        calls = []
-        panel = QCPanel(
-            viewer, signal_store=SignalStore(), show_signal_plot=lambda: calls.append(1)
-        )
-        dvars = xr.DataArray([0.1, 0.2], dims=["time"], coords={"time": [0, 1]})
-
-        panel._store_dvars_signal(dvars, "my_layer")
-
-        assert calls == [1]
-
-
-class TestShowPlots:
-    def test_reopens_signal_plot_when_dvars_is_stored(self, viewer):
-        from confusius._napari._qc._panel import QCPanel
-        from confusius._napari._signals._store import SignalStore
-
-        calls = []
-        panel = QCPanel(
-            viewer, signal_store=SignalStore(), show_signal_plot=lambda: calls.append(1)
-        )
-        dvars = xr.DataArray([0.1, 0.2], dims=["time"], coords={"time": [0, 1]})
-        panel._store_dvars_signal(dvars, "my_layer")
-
-        panel._show_plots()
-
-        assert calls == [1, 1]
-        assert panel._qc_plots is None  # No carpet was computed.
-
-    def test_does_not_open_signal_plot_without_stored_dvars(self, viewer):
-        from confusius._napari._qc._panel import QCPanel
-        from confusius._napari._signals._store import SignalStore
-
-        calls = []
-        panel = QCPanel(
-            viewer, signal_store=SignalStore(), show_signal_plot=lambda: calls.append(1)
-        )
-
-        panel._show_plots()
-
-        assert calls == []
-
-
-class TestEnsureQcPlots:
-    def test_closing_the_dock_before_the_deferred_resize_is_harmless(
-        self, viewer, qtbot
-    ):
-        """The deferred dock resize does nothing once its dock is gone.
-
-        Regression test: closing the QC Plots dock within 200 ms of opening it raised
-        "wrapped C/C++ object ... has been deleted" from the deferred resize.
-        """
-        from confusius._napari._qc._panel import QCPanel
-
-        panel = QCPanel(viewer)
-        qc_plots = panel._ensure_qc_plots()
-
-        viewer.window.remove_dock_widget(qc_plots)
-        # pytest-qt fails the test on an exception raised in a Qt callback.
-        qtbot.wait(250)
-
-        assert qc_plots.parent() is None
+    assert qc_plots.parent() is None

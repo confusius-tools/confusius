@@ -1,16 +1,15 @@
 """Unit tests for confusius._napari._writers module.
 
-Writer functions are plain Python, no napari viewer required. Tests verify:
-- Successful write + round-trip when a ConfUSIus DataArray is in layer metadata
-  (layers loaded via the ConfUSIus reader — image layers).
-- Successful write + round-trip when no DataArray is in metadata and one is
-  reconstructed from napari layer properties (user-drawn labels layers).
-- Both write_nifti and write_zarr cover both code paths.
+Writer functions are plain Python, no napari viewer required. Tests verify that:
+- a layer created from a ConfUSIus DataArray (layers loaded via the ConfUSIus
+  reader) saves that DataArray,
+- a layer without one (user-drawn labels layers) is reconstructed from its napari
+  layer properties,
+- edits painted on a labels layer reach the saved file.
 """
 
 from __future__ import annotations
 
-from collections.abc import Hashable
 from pathlib import Path
 
 import numpy as np
@@ -19,466 +18,237 @@ import pytest
 import xarray as xr
 
 from confusius._napari._io._writers import (
+    get_layer_voxeldata,
     write_nifti,
+    write_nifti_labels,
     write_zarr,
     write_zarr_labels,
 )
 from confusius._utils.napari import convert_dataarray_to_layer_data
+from confusius.io import load
 from confusius.xarray import create_voxeldata
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
+each_format = pytest.mark.parametrize(
+    ("writer", "filename"), [(write_nifti, "out.nii.gz"), (write_zarr, "out.zarr")]
+)
+"""Runs a test once per image writer, with a matching output file name."""
 
 
-def _world_coord_1d(da: xr.DataArray, name: str, dim: str) -> np.ndarray:
-    """Return a world coordinate's 1D values, reducing other axis-aligned dims."""
-    coord = da.coords[name]
-    if coord.dims == (dim,):
-        return coord.values
-    others = {d: 0 for d in coord.dims if d != dim}
-    return coord.isel(others).values
+@pytest.fixture
+def rotated_labels() -> xr.DataArray:
+    """Random label map on a grid rotated by 20 degrees in the z-y plane.
 
+    Resampling it onto the axis-aligned display grid and back changes some of its
+    voxels, which the shared `sample_voxeldata_3d_oblique` grid is too coarse for.
 
-def _meta_with_da(da: xr.DataArray) -> dict:
-    """Build napari-style metadata carrying the original DataArray."""
-    return {"metadata": {"xarray": da}}
-
-
-def _meta_from_layer(
-    da: xr.DataArray,
-    *,
-    include_units: bool = True,
-) -> dict:
-    """Build napari-style metadata as if the layer was drawn by a user.
-
-    Mirrors what napari populates from a labels layer's `_get_state()`:
-    `scale`, `translate`, `axis_labels`, and optionally `units`.
-    No `"xarray"` key is present, so the writer must reconstruct.
+    Returns
+    -------
+    (4, 6, 8) xarray.DataArray
+        Integer labels in `[0, 4)` with an oblique voxel-to-world affine.
     """
-    import confusius  # noqa: F401 — registers .fusi accessor
-
-    world_dim = {"k": "z", "j": "y", "i": "x"}
-    spacing = da.vd.spacing
-    if "time" in da.dims:
-        spacing["time"] = da.vd.dt
-    scale = [spacing[d] or 1.0 for d in da.dims]
-
-    def _origin(dim: Hashable) -> float:
-        name = world_dim.get(str(dim), str(dim))
-        coord = da.coords[name]
-        others = {d: 0 for d in coord.dims if d != dim}
-        return float(coord.isel(others).values.reshape(-1)[0])
-
-    translate = [_origin(d) for d in da.dims]
-    units = (
-        [da.coords[world_dim.get(str(d), str(d))].attrs.get("units") for d in da.dims]
-        if include_units
-        else None
+    angle = np.deg2rad(20)
+    rotation = np.array(
+        [
+            [np.cos(angle), -np.sin(angle), 0],
+            [np.sin(angle), np.cos(angle), 0],
+            [0, 0, 1],
+        ]
     )
-    return {
-        "axis_labels": list(da.dims),
-        "scale": scale,
-        "translate": translate,
-        "units": units,
-        "metadata": {},
-    }
+    affine = np.eye(4)
+    affine[:3, :3] = rotation @ np.diag([0.4, 0.1, 0.1])
+    return create_voxeldata(
+        np.random.default_rng(0).integers(0, 4, size=(4, 6, 8), dtype=np.int32),
+        dims=("k", "j", "i"),
+        voxel_to_world=affine,
+    )
 
 
 # ---------------------------------------------------------------------------
-# write_nifti — DataArray path (image layers loaded via reader)
+# Layers created from a DataArray (loaded via the reader)
 # ---------------------------------------------------------------------------
 
 
-class TestWriteNiftiWithDataArray:
-    def test_returns_path_list(
-        self, tmp_path: Path, sample_voxeldata_3dt: xr.DataArray
-    ) -> None:
-        """write_nifti returns a list containing the output path."""
-        path = str(tmp_path / "out.nii.gz")
-        result = write_nifti(
-            path, sample_voxeldata_3dt.values, _meta_with_da(sample_voxeldata_3dt)
-        )
-        assert result == [path]
+class TestWriteLayerWithDataArray:
+    """The DataArray a layer was created from is what gets saved."""
 
-    def test_file_created(
-        self, tmp_path: Path, sample_voxeldata_3dt: xr.DataArray
+    @each_format
+    def test_saved_file_holds_values_geometry_and_timing(
+        self, tmp_path: Path, sample_voxeldata_3dt: xr.DataArray, writer, filename: str
     ) -> None:
-        """NIfTI file is created on disk."""
-        path = tmp_path / "out.nii.gz"
-        write_nifti(
-            str(path), sample_voxeldata_3dt.values, _meta_with_da(sample_voxeldata_3dt)
-        )
-        assert path.exists()
+        """Values, affine, time coordinate and attributes survive write then load."""
+        [(data, meta, _)] = convert_dataarray_to_layer_data(sample_voxeldata_3dt, "pwd")
+        path = str(tmp_path / filename)
 
-    def test_roundtrip_values(
-        self, tmp_path: Path, sample_voxeldata_3dt: xr.DataArray
-    ) -> None:
-        """Data values are preserved through a write → load round-trip."""
-        from confusius.io import load
+        assert writer(path, data, dict(meta)) == [path]
 
-        path = tmp_path / "out.nii.gz"
-        write_nifti(
-            str(path), sample_voxeldata_3dt.values, _meta_with_da(sample_voxeldata_3dt)
-        )
         loaded = load(path)
-        npt.assert_allclose(loaded.values, sample_voxeldata_3dt.values, rtol=1e-5)
-
-    def test_roundtrip_spatial_coordinates(
-        self, tmp_path: Path, sample_voxeldata_3dt: xr.DataArray
-    ) -> None:
-        """Spatial coordinates are preserved through a write → load round-trip."""
-        from confusius.io import load
-
-        path = tmp_path / "out.nii.gz"
-        write_nifti(
-            str(path), sample_voxeldata_3dt.values, _meta_with_da(sample_voxeldata_3dt)
+        assert loaded.dims == ("time", "k", "j", "i")
+        npt.assert_allclose(loaded.values, sample_voxeldata_3dt.values, rtol=1e-6)
+        # NIfTI headers store the geometry in single precision.
+        npt.assert_allclose(
+            loaded.vd.voxel_to_world, sample_voxeldata_3dt.vd.voxel_to_world, rtol=1e-6
         )
-        loaded = load(path)
-        for dim in ("z", "y", "x"):
-            npt.assert_allclose(
-                loaded[dim].values, sample_voxeldata_3dt[dim].values, rtol=1e-4
-            )
+        npt.assert_allclose(loaded["time"].values, sample_voxeldata_3dt["time"].values)
+        # Attributes are not part of the napari layer state: they can only come from
+        # the DataArray kept in the layer metadata.
+        assert loaded.attrs["long_name"] == "Intensity"
+
+    def test_oblique_data_is_saved_on_its_own_grid(
+        self, tmp_path: Path, sample_voxeldata_3d_oblique: xr.DataArray
+    ) -> None:
+        """Oblique data is saved as loaded, not as resampled for display."""
+        [(data, meta, _)] = convert_dataarray_to_layer_data(
+            sample_voxeldata_3d_oblique, "oblique"
+        )
+        assert data.shape != sample_voxeldata_3d_oblique.shape
+        path = tmp_path / "oblique.zarr"
+
+        write_zarr(str(path), data, dict(meta))
+
+        xr.testing.assert_identical(load(path).compute(), sample_voxeldata_3d_oblique)
+
+    def test_layer_without_source_saves_its_displayed_dataarray(
+        self, sample_voxeldata_3d: xr.DataArray
+    ) -> None:
+        """A layer whose metadata holds only `xarray` saves that DataArray."""
+        # Layers given metadata by user code may carry only the displayed array; it
+        # wins over the layer data and state.
+        da = get_layer_voxeldata(
+            np.zeros(sample_voxeldata_3d.shape),
+            {"scale": [9.0, 9.0, 9.0], "metadata": {"xarray": sample_voxeldata_3d}},
+        )
+
+        xr.testing.assert_identical(da, sample_voxeldata_3d)
 
 
 # ---------------------------------------------------------------------------
-# write_nifti — reconstruction path (user-drawn labels layers)
+# Layers without a DataArray (user-drawn labels layers)
 # ---------------------------------------------------------------------------
 
 
-class TestWriteNiftiFromReconstruction:
-    """Reconstructing from bare napari layer state builds canonical VoxelData."""
+class TestWriteLayerFromLayerState:
+    """A layer without a DataArray is rebuilt from its napari layer state."""
 
-    def test_returns_path_list(
-        self, tmp_path: Path, sample_voxeldata_3dt: xr.DataArray
+    @each_format
+    def test_saved_file_holds_values_geometry_and_timing(
+        self, tmp_path: Path, sample_voxeldata_3dt: xr.DataArray, writer, filename: str
     ) -> None:
-        """write_nifti returns path list when reconstructing from layer state."""
-        path = str(tmp_path / "out.nii.gz")
-        result = write_nifti(
-            path, sample_voxeldata_3dt.values, _meta_from_layer(sample_voxeldata_3dt)
-        )
-        assert result == [path]
+        """Scale, translate, axis labels and units give the saved geometry."""
+        # The layer state napari reports for a layer showing sample_voxeldata_3dt.
+        state = {
+            "axis_labels": ["time", "z", "y", "x"],
+            "scale": [0.5, 0.2, 0.1, 0.05],
+            "translate": [10.0, 1.0, 2.0, 3.0],
+            "units": ["s", "mm", "mm", "mm"],
+            "metadata": {},
+        }
+        path = str(tmp_path / filename)
 
-    def test_file_created(
-        self, tmp_path: Path, sample_voxeldata_3dt: xr.DataArray
-    ) -> None:
-        """NIfTI file is created when reconstructing from layer state."""
-        path = tmp_path / "out.nii.gz"
-        write_nifti(
-            str(path),
-            sample_voxeldata_3dt.values,
-            _meta_from_layer(sample_voxeldata_3dt),
-        )
-        assert path.exists()
+        assert writer(path, sample_voxeldata_3dt.values, state) == [path]
 
-    def test_roundtrip_values(
-        self, tmp_path: Path, sample_voxeldata_3dt: xr.DataArray
-    ) -> None:
-        """Data values are preserved when reconstructing from layer state."""
-        from confusius.io import load
-
-        path = tmp_path / "out.nii.gz"
-        write_nifti(
-            str(path),
-            sample_voxeldata_3dt.values,
-            _meta_from_layer(sample_voxeldata_3dt),
-        )
         loaded = load(path)
-        npt.assert_allclose(loaded.values, sample_voxeldata_3dt.values, rtol=1e-5)
-
-    def test_roundtrip_spatial_coordinates(
-        self, tmp_path: Path, sample_voxeldata_3dt: xr.DataArray
-    ) -> None:
-        """Spatial coordinates are reconstructed correctly from scale/translate."""
-        from confusius.io import load
-
-        path = tmp_path / "out.nii.gz"
-        write_nifti(
-            str(path),
-            sample_voxeldata_3dt.values,
-            _meta_from_layer(sample_voxeldata_3dt),
+        assert loaded.dims == ("time", "k", "j", "i")
+        npt.assert_allclose(loaded.values, sample_voxeldata_3dt.values, rtol=1e-6)
+        npt.assert_allclose(
+            loaded.vd.voxel_to_world, sample_voxeldata_3dt.vd.voxel_to_world, rtol=1e-6
         )
-        loaded = load(path)
-        for dim in ("z", "y", "x"):
-            npt.assert_allclose(
-                loaded[dim].values, sample_voxeldata_3dt[dim].values, rtol=1e-4
-            )
+        npt.assert_allclose(loaded["time"].values, sample_voxeldata_3dt["time"].values)
+        assert loaded["time"].attrs["units"] == "s"
+        assert loaded.vd.world_units == "mm"
 
-    def test_integer_labels_preserved(self, tmp_path: Path) -> None:
+    @each_format
+    def test_integer_labels_are_saved_as_integers(
+        self, tmp_path: Path, sample_roi_labels: xr.DataArray, writer, filename: str
+    ) -> None:
         """Integer label values survive a write → load round-trip."""
-        from confusius.io import load
-
-        rng = np.random.default_rng(42)
-        labels = rng.integers(0, 5, size=(4, 6, 8), dtype=np.int32)
-        meta = {
+        state = {
             "axis_labels": ["z", "y", "x"],
             "scale": [0.2, 0.1, 0.05],
             "translate": [1.0, 2.0, 3.0],
             "units": ["mm", "mm", "mm"],
             "metadata": {},
         }
-        path = tmp_path / "labels.nii.gz"
-        write_nifti(str(path), labels, meta)
+        path = tmp_path / filename
+
+        writer(str(path), sample_roi_labels.values, state)
+
         loaded = load(path)
-        npt.assert_array_equal(loaded.values, labels)
+        assert loaded.dtype == np.int32
+        npt.assert_array_equal(loaded.values, sample_roi_labels.values)
 
-
-# ---------------------------------------------------------------------------
-# write_zarr — DataArray path (image layers loaded via reader)
-# ---------------------------------------------------------------------------
-
-
-class TestWriteZarrWithDataArray:
-    def test_returns_path_list(
-        self, tmp_path: Path, sample_voxeldata_3dt: xr.DataArray
+    @pytest.mark.parametrize(
+        ("shape", "axis_labels", "expected_dims"),
+        [
+            ((4, 6, 8), None, ("k", "j", "i")),
+            # Napari's generic labels of a layer created without axis labels.
+            ((4, 6, 8), ["-3", "-2", "-1"], ("k", "j", "i")),
+            ((10, 4, 6, 8), None, ("time", "k", "j", "i")),
+        ],
+    )
+    def test_unnamed_axes_get_default_dims_on_a_unit_grid(
+        self, shape, axis_labels, expected_dims
     ) -> None:
-        """write_zarr returns a list containing the output path."""
-        path = str(tmp_path / "out.zarr")
-        result = write_zarr(
-            path, sample_voxeldata_3dt.values, _meta_with_da(sample_voxeldata_3dt)
-        )
-        assert result == [path]
+        """Without axis names, scale or translate, data sits on a unit voxel grid."""
+        data = np.arange(np.prod(shape)).reshape(shape)
 
-    def test_store_created(
-        self, tmp_path: Path, sample_voxeldata_3dt: xr.DataArray
-    ) -> None:
-        """Zarr store directory is created on disk."""
-        path = tmp_path / "out.zarr"
-        write_zarr(
-            str(path), sample_voxeldata_3dt.values, _meta_with_da(sample_voxeldata_3dt)
-        )
-        assert path.is_dir()
+        da = get_layer_voxeldata(data, {"axis_labels": axis_labels})
 
-    def test_roundtrip_values(
-        self, tmp_path: Path, sample_voxeldata_3dt: xr.DataArray
-    ) -> None:
-        """Data values are preserved through a write → load round-trip."""
-        from confusius.io import load
+        assert da.dims == expected_dims
+        npt.assert_array_equal(da.values, data)
+        npt.assert_array_equal(da.vd.voxel_to_world, np.eye(4))
 
-        path = tmp_path / "out.zarr"
-        write_zarr(
-            str(path), sample_voxeldata_3dt.values, _meta_with_da(sample_voxeldata_3dt)
-        )
-        loaded = load(path)
-        npt.assert_allclose(loaded.values, sample_voxeldata_3dt.values, rtol=1e-6)
-
-    def test_roundtrip_all_coordinates(
-        self, tmp_path: Path, sample_voxeldata_3dt: xr.DataArray
-    ) -> None:
-        """All coordinates are preserved through a write → load round-trip."""
-        from confusius.io import load
-
-        path = tmp_path / "out.zarr"
-        write_zarr(
-            str(path), sample_voxeldata_3dt.values, _meta_with_da(sample_voxeldata_3dt)
-        )
-        loaded = load(path)
-        for dim in ("time", "z", "y", "x"):
-            npt.assert_allclose(
-                loaded[dim].values, sample_voxeldata_3dt[dim].values, rtol=1e-6
-            )
-
-
-# ---------------------------------------------------------------------------
-# write_zarr — reconstruction path (user-drawn labels layers)
-# ---------------------------------------------------------------------------
-
-
-class TestWriteZarrFromReconstruction:
-    """Reconstructing from bare napari layer state builds canonical VoxelData."""
-
-    def test_returns_path_list(
-        self, tmp_path: Path, sample_voxeldata_3dt: xr.DataArray
-    ) -> None:
-        """write_zarr returns path list when reconstructing from layer state."""
-        path = str(tmp_path / "out.zarr")
-        result = write_zarr(
-            path, sample_voxeldata_3dt.values, _meta_from_layer(sample_voxeldata_3dt)
-        )
-        assert result == [path]
-
-    def test_store_created(
-        self, tmp_path: Path, sample_voxeldata_3dt: xr.DataArray
-    ) -> None:
-        """Zarr store directory is created when reconstructing from layer state."""
-        path = tmp_path / "out.zarr"
-        write_zarr(
-            str(path),
-            sample_voxeldata_3dt.values,
-            _meta_from_layer(sample_voxeldata_3dt),
-        )
-        assert path.is_dir()
-
-    def test_roundtrip_values(
-        self, tmp_path: Path, sample_voxeldata_3dt: xr.DataArray
-    ) -> None:
-        """Data values are preserved when reconstructing from layer state."""
-        from confusius.io import load
-
-        path = tmp_path / "out.zarr"
-        write_zarr(
-            str(path),
-            sample_voxeldata_3dt.values,
-            _meta_from_layer(sample_voxeldata_3dt),
-        )
-        loaded = load(path)
-        npt.assert_allclose(loaded.values, sample_voxeldata_3dt.values, rtol=1e-6)
-
-    def test_roundtrip_spatial_coordinates(
-        self, tmp_path: Path, sample_voxeldata_3dt: xr.DataArray
-    ) -> None:
-        """Spatial coordinates are reconstructed correctly from scale/translate."""
-        from confusius.io import load
-
-        path = tmp_path / "out.zarr"
-        write_zarr(
-            str(path),
-            sample_voxeldata_3dt.values,
-            _meta_from_layer(sample_voxeldata_3dt),
-        )
-        loaded = load(path)
-        coord_pairs = (("time", "time"), ("z", "z"), ("y", "y"), ("x", "x"))
-        for loaded_dim, sample_dim in coord_pairs:
-            npt.assert_allclose(
-                loaded[loaded_dim].values,
-                sample_voxeldata_3dt[sample_dim].values,
-                rtol=1e-6,
-            )
-
-    def test_integer_labels_preserved(self, tmp_path: Path) -> None:
-        """Integer label values survive a write → load round-trip."""
-        from confusius.io import load
-
-        rng = np.random.default_rng(42)
-        labels = rng.integers(0, 5, size=(4, 6, 8), dtype=np.int32)
-        meta = {
-            "axis_labels": ["z", "y", "x"],
-            "scale": [0.2, 0.1, 0.05],
-            "translate": [1.0, 2.0, 3.0],
-            "units": ["mm", "mm", "mm"],
-            "metadata": {},
-        }
-        path = tmp_path / "labels.zarr"
-        write_zarr(str(path), labels, meta)
-        loaded = load(path)
-        npt.assert_array_equal(loaded.values, labels)
-
-
-# ---------------------------------------------------------------------------
-# _convert_layer_to_voxeldata — unit tests for the reconstruction helper
-# ---------------------------------------------------------------------------
-
-
-class TestDaFromNapariLayer:
-    def test_default_dims_3d(self) -> None:
-        """3D data without axis_labels gets default dims (k, j, i)."""
-        from confusius._napari._io._writers import _convert_layer_to_voxeldata
-
-        data = np.zeros((4, 6, 8))
-        da = _convert_layer_to_voxeldata(
-            data, {"scale": [0.2, 0.1, 0.05], "translate": [1.0, 2.0, 3.0]}
-        )
-        assert list(da.dims) == ["k", "j", "i"]
-
-    def test_default_dims_4d(self) -> None:
-        """4D data without axis_labels gets default dims (time, k, j, i)."""
-        from confusius._napari._io._writers import _convert_layer_to_voxeldata
-
-        data = np.zeros((10, 4, 6, 8))
-        da = _convert_layer_to_voxeldata(data, {})
-        assert list(da.dims) == ["time", "k", "j", "i"]
-
-    def test_scale_sets_coord_spacing(self) -> None:
-        """Scale values produce correct coordinate spacing."""
-        from confusius._napari._io._writers import _convert_layer_to_voxeldata
-
-        data = np.zeros((4, 6))
-        da = _convert_layer_to_voxeldata(
-            data,
-            {"axis_labels": ["z", "x"], "scale": [0.2, 0.05], "translate": [1.0, 3.0]},
-        )
-        npt.assert_allclose(np.diff(_world_coord_1d(da, "z", "k")), 0.2, rtol=1e-10)
-        npt.assert_allclose(np.diff(_world_coord_1d(da, "x", "i")), 0.05, rtol=1e-10)
-
-    def test_translate_sets_coord_origin(self) -> None:
-        """Translate values set the first coordinate value for each dimension."""
-        from confusius._napari._io._writers import _convert_layer_to_voxeldata
-
-        data = np.zeros((4, 6))
-        da = _convert_layer_to_voxeldata(
-            data,
-            {"axis_labels": ["z", "x"], "scale": [0.2, 0.05], "translate": [1.0, 3.0]},
-        )
-        assert float(_world_coord_1d(da, "z", "k")[0]) == pytest.approx(1.0)
-        assert float(_world_coord_1d(da, "x", "i")[0]) == pytest.approx(3.0)
-
-    def test_units_stored_in_coord_attrs(self) -> None:
-        """Unit strings from meta are stored in coordinate attrs."""
-        from confusius._napari._io._writers import _convert_layer_to_voxeldata
-
-        data = np.zeros((4, 6))
-        da = _convert_layer_to_voxeldata(
-            data,
+    def test_scale_translate_and_units_define_world_geometry(self) -> None:
+        """Scale gives the spacing, translate the origin, and units the world units."""
+        da = get_layer_voxeldata(
+            np.zeros((4, 6)),
             {
                 "axis_labels": ["z", "x"],
                 "scale": [0.2, 0.05],
-                "translate": [0.0, 0.0],
-                "units": ["mm", "mm"],
+                "translate": [1.0, 3.0],
+                "units": ["um", "um"],
             },
         )
-        assert da["z"].attrs["units"] == "mm"
-        assert da["x"].attrs["units"] == "mm"
 
-    def test_napari_generic_axis_labels_replaced_by_defaults(self) -> None:
-        """Napari's generic default labels are replaced with ConfUSIus dim names."""
-        from confusius._napari._io._writers import _convert_layer_to_voxeldata
-
-        data = np.zeros((4, 6, 8))
-        da = _convert_layer_to_voxeldata(data, {"axis_labels": ["-3", "-2", "-1"]})
-        assert list(da.dims) == ["k", "j", "i"]
-        assert da.shape == (4, 6, 8)
+        # The axis missing from the layer (y) gets unit spacing at the origin.
+        assert da.shape == (4, 1, 6)
+        npt.assert_allclose(
+            da.vd.voxel_to_world,
+            [
+                [0.2, 0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 0.05, 3.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+        )
+        assert da.vd.world_units == "um"
 
     def test_napari_pixel_units_treated_as_absent(self) -> None:
-        """Pint pixel/dimensionless units from napari default to VoxelData units."""
+        """Pint pixel units of a layer without physical units default to mm."""
         import pint
 
-        from confusius._napari._io._writers import _convert_layer_to_voxeldata
-
-        data = np.zeros((4,))
-        da = _convert_layer_to_voxeldata(
-            data,
-            {
-                "axis_labels": ["z"],
-                "scale": [0.2],
-                "translate": [0.0],
-                "units": [pint.Unit("pixel")],
-            },
+        da = get_layer_voxeldata(
+            np.zeros((4, 6, 8)),
+            {"axis_labels": ["z", "y", "x"], "units": [pint.Unit("pixel")] * 3},
         )
-        assert list(da.dims) == ["k", "j", "i"]
-        assert da["z"].attrs["units"] == "mm"
+
+        assert da.vd.world_units == "mm"
 
     def test_pint_units_use_short_symbol(self) -> None:
-        """Pint units from napari layers are written in short form (`mm`)."""
+        """Pint units from napari layers are written in short form (`µm`)."""
         import pint
 
-        from confusius._napari._io._writers import _convert_layer_to_voxeldata
-
-        da = _convert_layer_to_voxeldata(
+        da = get_layer_voxeldata(
             np.zeros((4, 6, 8)),
-            {
-                "axis_labels": ["z", "y", "x"],
-                "units": [pint.Unit("millimeter")] * 3,
-            },
+            {"axis_labels": ["z", "y", "x"], "units": [pint.Unit("micrometer")] * 3},
         )
-        assert da["x"].attrs["units"] == "mm"
-        assert da.vd.world_units == "mm"
+
+        assert da["x"].attrs["units"] == "µm"
+        assert da.vd.world_units == "µm"
 
     def test_mismatched_voxel_axis_units_raise(self) -> None:
         """Voxel axes cannot declare different physical units."""
-        from confusius._napari._io._writers import _convert_layer_to_voxeldata
-
         with pytest.raises(ValueError, match="Voxel axis units must match"):
-            _convert_layer_to_voxeldata(
+            get_layer_voxeldata(
                 np.zeros((4, 6)),
                 {
                     "axis_labels": ["z", "x"],
@@ -494,37 +264,41 @@ class TestDaFromNapariLayer:
 # ---------------------------------------------------------------------------
 
 
-def _oblique_affine() -> np.ndarray:
-    """Return a voxel-to-world affine rotated by 20 degrees in the z-y plane."""
-    angle = np.deg2rad(20)
-    rotation = np.array(
-        [
-            [np.cos(angle), -np.sin(angle), 0],
-            [np.sin(angle), np.cos(angle), 0],
-            [0, 0, 1],
-        ]
-    )
-    affine = np.eye(4)
-    affine[:3, :3] = rotation @ np.diag([0.4, 0.1, 0.1])
-    return affine
-
-
 class TestWriteEditedLabels:
     """Edits painted on a labels layer reach the saved file."""
 
-    def test_edit_to_boolean_mask_is_saved(self, tmp_path: Path) -> None:
-        """A boolean mask is displayed as an integer copy; its edits are saved."""
-        from confusius.io import load
+    @pytest.mark.parametrize(
+        ("writer", "filename"),
+        [(write_nifti_labels, "labels.nii.gz"), (write_zarr_labels, "labels.zarr")],
+    )
+    def test_edit_to_label_map_is_saved(
+        self, tmp_path: Path, sample_roi_labels: xr.DataArray, writer, filename: str
+    ) -> None:
+        """A label painted on the layer is saved with the labels already there."""
+        data, meta, _ = convert_dataarray_to_layer_data(sample_roi_labels, "labels")[0]
+        painted = np.array(data)
+        painted[3, 0, 0] = 5
+        expected = sample_roi_labels.values.copy()
+        expected[3, 0, 0] = 5
 
-        mask = create_voxeldata(
-            np.zeros((2, 4, 5), dtype=bool),
-            dims=("k", "j", "i"),
-            spacing=(0.4, 0.1, 0.1),
+        path = tmp_path / filename
+        writer(str(path), painted, dict(meta))
+
+        loaded = load(path)
+        npt.assert_array_equal(loaded.values, expected)
+        npt.assert_allclose(
+            loaded.vd.voxel_to_world, sample_roi_labels.vd.voxel_to_world, rtol=1e-6
         )
+
+    def test_edit_to_boolean_mask_is_saved(
+        self, tmp_path: Path, make_sample_voxeldata_mask
+    ) -> None:
+        """A boolean mask is displayed as an integer copy; its edits are saved."""
+        mask = make_sample_voxeldata_mask()
         data, meta, _ = convert_dataarray_to_layer_data(mask, "mask")[0]
         painted = np.array(data)
         painted[1, 2, 3] = 1
-        expected = np.zeros((2, 4, 5), dtype=bool)
+        expected = np.zeros(mask.shape, dtype=bool)
         expected[1, 2, 3] = True
 
         path = tmp_path / "mask.zarr"
@@ -535,39 +309,44 @@ class TestWriteEditedLabels:
         npt.assert_array_equal(loaded.values, expected)
 
     def test_edit_to_oblique_labels_is_saved_on_source_grid(
-        self, tmp_path: Path
+        self, tmp_path: Path, rotated_labels: xr.DataArray
     ) -> None:
-        """Labels painted on the resampled display grid come back on the source grid."""
-        from confusius.io import load
-
-        labels = create_voxeldata(
-            np.zeros((4, 6, 8), dtype=np.int32),
-            dims=("k", "j", "i"),
-            voxel_to_world=_oblique_affine(),
+        """Labels painted on the display grid map back to their nearest source voxels."""
+        data, meta, _ = convert_dataarray_to_layer_data(rotated_labels, "labels")[0]
+        display_grid = meta["metadata"]["xarray"].vd.voxel_to_world
+        painted = (
+            np.random.default_rng(1)
+            .integers(4, 9, size=np.shape(data))
+            .astype(np.asarray(data).dtype)
         )
-        data, meta, _ = convert_dataarray_to_layer_data(labels, "labels")[0]
-        painted = np.full(np.asarray(data).shape, 3, dtype=np.asarray(data).dtype)
 
         path = tmp_path / "labels.zarr"
         write_zarr_labels(str(path), painted, dict(meta))
 
-        loaded = load(path)
-        npt.assert_allclose(loaded.vd.voxel_to_world, labels.vd.voxel_to_world)
-        npt.assert_array_equal(loaded.values, np.full((4, 6, 8), 3, dtype=np.int32))
-
-    def test_unedited_oblique_labels_keep_source_values(self, tmp_path: Path) -> None:
-        """An untouched oblique label map is saved without a resampling round trip."""
-        from confusius.io import load
-
-        rng = np.random.default_rng(0)
-        labels = create_voxeldata(
-            rng.integers(0, 4, size=(4, 6, 8), dtype=np.int32),
-            dims=("k", "j", "i"),
-            voxel_to_world=_oblique_affine(),
+        # Naive nearest-neighbour oracle: each source voxel takes the label painted
+        # on the display voxel closest to its world position. No source voxel lies
+        # within 0.005 voxel of a tie between two display voxels.
+        source_grid = rotated_labels.vd.voxel_to_world
+        voxels = np.indices(rotated_labels.shape).reshape(3, -1)
+        world = source_grid[:3, :3] @ voxels + source_grid[:3, 3:]
+        display_voxels = np.linalg.solve(
+            display_grid[:3, :3], world - display_grid[:3, 3:]
         )
-        data, meta, _ = convert_dataarray_to_layer_data(labels, "labels")[0]
+        nearest = tuple(np.rint(display_voxels).astype(int))
+        expected = painted[nearest].reshape(rotated_labels.shape)
+
+        loaded = load(path)
+        npt.assert_allclose(loaded.vd.voxel_to_world, source_grid)
+        assert loaded.dtype == np.int32
+        npt.assert_array_equal(loaded.values, expected)
+
+    def test_unedited_oblique_labels_keep_source_values(
+        self, tmp_path: Path, rotated_labels: xr.DataArray
+    ) -> None:
+        """An untouched oblique label map is saved without a resampling round trip."""
+        data, meta, _ = convert_dataarray_to_layer_data(rotated_labels, "labels")[0]
 
         path = tmp_path / "labels.zarr"
         write_zarr_labels(str(path), np.asarray(data), dict(meta))
 
-        npt.assert_array_equal(load(path).values, labels.values)
+        npt.assert_array_equal(load(path).values, rotated_labels.values)
