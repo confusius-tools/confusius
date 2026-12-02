@@ -71,7 +71,7 @@ describes or you invent.
 
     ---
 
-    Motion correction and spatial alignment, including support for multi-pose imaging.
+    Motion correction and spatial alignment within and across recordings.
 
 -   [:lucide-brain:{ .lg .middle } **Brain Atlases**](user-guide/atlas.md)
 

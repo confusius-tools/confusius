@@ -6,51 +6,105 @@ icon: lucide/move-3d
 
 ## VoxelData Arrays
 
-**VoxelData** is the modality-independent
-[`voxeldata`](https://github.com/confusius-tools/voxeldata) package's
+A **VoxelData array** is an
 [xarray.DataArray](https://docs.xarray.dev/en/stable/getting-started-guide/why-xarray.html#core-data-structures)
-model. ConfUSIus uses it for beamformed IQ and fUSI recordings, atlas volumes,
-decomposition maps, and displacement fields. Importing ConfUSIus also registers
-VoxelData's flat **`.vd` accessor**. Use `.vd` for geometry and `.fusi` for
-fUSI analysis, plotting, scaling, and saving; there is no `.fusi.affine` accessor.
+whose voxels are located in physical space by a voxel-to-world index. The model comes
+from the modality-independent
+[`voxeldata`](https://github.com/confusius-tools/voxeldata) package. ConfUSIus uses it
+for beamformed IQ and fUSI recordings, atlas volumes, decomposition maps, and
+displacement fields. Importing ConfUSIus registers two accessors on every DataArray:
+VoxelData's **`.vd`** for geometry, extraction, and reconstruction, and **`.fusi`**
+for fUSI analysis, plotting, scaling, and saving.
 
-A **VoxelData array** satisfies these requirements:
+A VoxelData array satisfies these requirements:
 
-1. Dimensions `(*nonspatial_dims, k, j, i)`: spatial dimensions are mandatory and
+1. Dimensions `(*nonspatial_dims, k, j, i)`: the voxel dimensions are mandatory and
    last. Optional `time`, `pose`, and any other leading dimensions may appear in any
    order.
-2. A **`VoxelToWorldIndex`**, supplied by VoxelData, attached to the derived world
-   coordinates `(z, y, x)`. Geometry is a shared `(4, 4)` affine or a stack indexed
-   by ordered, nonspatial `geometry_dims`. Its batch shape matches those dimensions,
-   independently of the parent array order.
+2. A **`VoxelToWorldIndex`** that derives the world coordinates `(z, y, x)` from the
+   voxel labels, through one `(4, 4)` voxel-to-world affine or through a stack of
+   affines indexed by [geometry dimensions](#geometry-dimensions).
 3. For fUSI time series, attributes `units`, `volume_acquisition_reference`, and
    `volume_acquisition_duration` on `time`. These acquisition requirements belong
    to ConfUSIus, not to the generic VoxelData model.
 
-ConfUSIus probe-pose APIs use **`pose`**. The ConfUSIus constructor interprets probe affine stacks as
-`geometry_dims=("pose",)` and apply across time and other leading dimensions. A
-`pose` dimension must always be such a geometry dimension: ConfUSIus rejects `pose`
-data sharing a single affine, which generic VoxelData would accept.
-General VoxelData arrays may instead declare dependencies such as
-`geometry_dims=("time", "view")`, requiring `(ntime, nview, 4, 4)` affines. A shared
-matrix has `geometry_dims=()`, even with nonspatial dimensions. Identical matrices
-are allowed. Timestamp dependencies remain independent of geometry dependencies.
+A small array built with [`create_voxeldata`][confusius.xarray.create_voxeldata]
+shows the pieces:
 
-!!! warning "Geometry-axis reindexing is unsupported"
-    Use `.isel()` or `.sel()` to select/reorder dimensions listed in
-    `data.vd.geometry_dims`, not native Xarray `.reindex()` or alignment that
-    changes their labels. The world index is separate from their ordinary indexes;
-    raw Xarray world-coordinate access can retain stale transform metadata.
-    VoxelData access/validation detects mismatching indexed geometry labels.
-    To relabel a geometry dimension, use `.vd.assign_geometry_coords(pose=[...])`
-    rather than `.assign_coords()`, which cannot update the world index.
-    `.vd.reindex_voxels()` and `.vd.reindex_voxels_like()` explicitly rebuild geometry
-    and remain supported.
+```pycon
+>>> import numpy as np
+>>> import confusius as cf
+>>> data = cf.create_voxeldata(
+...     np.zeros((5, 2, 4, 6)),
+...     dims=("time", "k", "j", "i"),
+...     dt=0.6,
+...     spacing=(0.4, 0.05, 0.1),
+... )
+>>> data.dims
+('time', 'k', 'j', 'i')
+>>> data.coords
+Coordinates:
+  * time     (time) float64 40B 0.0 0.6 1.2 1.8 2.4
+  * k        (k) int64 16B 0 1
+  * j        (j) int64 32B 0 1 2 3
+  * i        (i) int64 48B 0 1 2 3 4 5
+  * z        (k, j, i) float64 384B -0.2 -0.2 -0.2 -0.2 -0.2 ... 0.2 0.2 0.2 0.2
+  * y        (k, j, i) float64 384B 0.025 0.025 0.025 ... 0.175 0.175 0.175
+  * x        (k, j, i) float64 384B -0.25 -0.15 -0.05 0.05 ... 0.05 0.15 0.25
+```
 
-Zarr saves preserve the ordered dependencies in `voxel_to_world_geometry_dims`,
-along with primary geometry and named frames, without storing dense world arrays.
-A shared mask may broadcast across geometry axes only when all corresponding
-affines describe the same physical grid; otherwise select a geometry first.
+`k`, `j`, and `i` hold integer voxel labels. `z`, `y`, and `x` are not stored: the
+index computes them from the labels and the affine whenever they are read, so they
+stay correct through slicing, cropping, and reordering.
+
+### Geometry Dimensions
+
+Most arrays describe one grid: a single `(4, 4)` affine places every volume, whatever
+the leading dimensions are. Some arrays hold several grids, such as a recording
+acquired at several probe positions. Their affines form a stack, and the **geometry
+dimensions** name the nonspatial dimensions that index it:
+
+```pycon
+>>> data.vd.geometry_dims  # One grid.
+()
+>>> pose_affines = np.stack([np.diag([0.4, 0.05, 0.1, 1.0])] * 3)
+>>> pose_affines[:, 0, 3] = [0.0, 0.4, 0.8]  # Each pose is shifted along z.
+>>> multipose = cf.create_voxeldata(
+...     np.zeros((5, 3, 1, 4, 6)),
+...     dims=("time", "pose", "k", "j", "i"),
+...     dt=0.6,
+...     voxel_to_world=pose_affines,
+... )
+>>> multipose.vd.geometry_dims
+('pose',)
+>>> multipose.vd.voxel_to_world.shape
+(3, 4, 4)
+>>> multipose.coords["z"].dims
+('pose', 'k', 'j', 'i')
+```
+
+The world coordinates of `multipose` depend on `pose`. Selecting one pose leaves a
+single grid: `multipose.sel(pose=1).vd.geometry_dims` is `()`.
+
+ConfUSIus reserves **`pose`** for probe positions. A `pose` dimension is always a
+geometry dimension: the array carries one affine per pose, shared by every time point
+and other leading dimension. Identical matrices are allowed, but a single shared
+affine is rejected. Generic VoxelData arrays may declare other dependencies, such as
+`geometry_dims=("time", "view")` with `(ntime, nview, 4, 4)` affines. Timestamps may
+depend on nonspatial dimensions too, independently of geometry (see [Temporal
+Conventions](#temporal-conventions)).
+
+!!! warning "Selecting and relabeling geometry dimensions"
+    For the dimensions listed in `data.vd.geometry_dims`:
+
+    - Select or reorder with `.isel()` or `.sel()`.
+    - Relabel with `.vd.assign_geometry_coords(pose=[...])`.
+    - Do not use `.reindex()`, alignment that changes their labels, or
+      `.assign_coords()`. Xarray cannot update the world index in these cases, and
+      the next `.vd` access raises.
+
+    `.vd.reindex_voxels()` and `.vd.reindex_voxels_like()` act on voxel labels and
+    are unaffected.
 
 ### Dimension Ordering
 
@@ -61,7 +115,7 @@ usual meanings, but their order is flexible:
 |---|---|---|---|---|
 | `...` | any | Yes | Components, regions, ... | Any  |
 | `time` | float | Yes | Acquisition time | Thousands |
-| `pose` | int | Yes | Probe poses | Tens |
+| `pose` | any unique labels | Yes | Probe poses | Tens |
 | `k` | int | No | Elevation (stacking direction) | One to tens |
 | `j` | int | No | Axial / depth | Tens to hundreds |
 | `i` | int | No | Lateral | Tens to hundreds |
@@ -74,21 +128,23 @@ Validation checks validity without changing the order.
 When a stable order is useful, ConfUSIus's
 [`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata] places
 extra axes first, keeps `time` and `pose` in their input order, and places
-`(k, j, i)` last. It also fills in and validates acquisition metadata. Generic `data.vd.canonicalize()` uses
-`(...extra_dims, time, k, j, i)`; `pose` has no special meaning in VoxelData.
-Both preserve the relative order of extra dimensions and restore scalar-selected
-spatial dimensions without inserting absent nonspatial dimensions. Affine stacks
-passed directly to VoxelData must always name their `geometry_dims`.
+`(k, j, i)` last. It also fills in and validates acquisition metadata. The generic
+`data.vd.canonicalize()` uses `(...extra_dims, time, k, j, i)`, where `pose` is an
+extra dimension like any other. Both preserve the relative order of extra dimensions
+and restore scalar-selected voxel dimensions without inserting absent nonspatial
+dimensions.
 
 Keeping spatial dimensions last has practical benefits:
 
 - **Spatial blocks:** the last axes describe one volume. Use named selection such
   as `data.isel(time=t, pose=g)` rather than assuming what the first array axis means.
-- **`(samples, features)` for free:** `data.stack(space=["k", "j", "i"])` reshapes to
-  `(time, space)` without copy, matching the
+- **`(samples, features)` for free:** flattening the trailing `(k, j, i)` axes gives
+  a `(time, space)` matrix without copy, matching the
   [scikit-learn](https://scikit-learn.org/stable/)/
   [statsmodels](https://www.statsmodels.org/stable/index.html) convention for
-  statistical analysis.
+  statistical analysis. [`.vd.extract_with_mask`][voxeldata.accessors.VoxelDataAccessor.extract_with_mask]
+  does this for the voxels of a mask, and
+  [`.vd.unmask`][voxeldata.accessors.VoxelDataAccessor.unmask] restores the volume.
 - **Atlas-aligned:** `(k, j, i)` follows the same orientation as
   [BrainGlobe](https://brainglobe.info) atlases (e.g. Allen CCFv3).
 - **Visualization-ready:** plotting `(time, k, j, i)` directly yields a correctly
@@ -106,24 +162,8 @@ attributes from requirement 3 above have the following meanings:
 | `volume_acquisition_reference` | Which point of the acquisition window each `time` value marks: `"start"`, `"center"`, or `"end"`. |
 | `volume_acquisition_duration` | Duration to acquire the whole `(k, j, i)` grid, in the same units as `time`. |
 
-Additionally, the `VoxelToWorldIndex` attached to `(z, y, x)` carries its own `units`
-attribute, which is the physical unit of the world coordinates (millimeters is typical).
-It is accessed through the
-[`.vd.world_units`][voxeldata.accessors.VoxelDataAccessor.world_units] property and set with
-[`.vd.set_world_units(...)`][voxeldata.accessors.VoxelDataAccessor.set_world_units].
-
-!!! warning "Don't set attributes on world coordinates directly"
-    World coordinates `(z, y, x)` are always derived fresh from the
-    `VoxelToWorldIndex`; any operation that touches the index (`.isel`,
-    `.assign_coords`, etc.) regenerates them, including their `.attrs`, from the index's
-    own state. Mutating `data.coords["z"].attrs[...]` directly is unsupported: the
-    mutation is silently discarded the next time the coordinate is rebuilt. The index
-    does write `units` onto each world coordinate's `.attrs` too, purely so external
-    packages that read it from there still see it — but some xarray operations that
-    combine several arrays (e.g. `xr.where`, which only keeps attrs from its `x`
-    argument) can drop that copy from the result without touching the index's own
-    `units`. Always trust `.vd.world_units`, never `.coords["z"].attrs["units"]`,
-    when correctness matters.
+The world coordinates have a unit of their own, which belongs to the index rather than
+to the `time` coordinate or the DataArray attributes; see [World units](#world-units).
 
 ### Creating and Validating VoxelData Arrays
 
@@ -163,7 +203,9 @@ plain 1D `time` coordinate.
 In this shape, `volume_acquisition_duration` and `volume_acquisition_reference` describe
 **one pose's own `(k, j, i)` acquisition window**, not the time it takes to sweep
 through every pose. Resolving a single real timestamp requires selecting a scalar `pose`
-first, which reduces `time` back to the plain 1D case.
+first, which reduces `time` back to the plain 1D case. Until then, select along `time`
+by position with `.isel`: label-based `.sel(time=...)` raises on a pose-dependent
+`time`.
 
 ### Consolidated Multi-Pose Data
 
@@ -189,9 +231,9 @@ slice's `slice_time` falls within its own volume's acquisition window, as define
 `time` and its `volume_acquisition_duration`/`volume_acquisition_reference`.
 
 This doesn't forbid overlap between consecutive volumes:
-`volume_acquisition_duration` may exceed the spacing between `time` values, e.g
-sliding-window beamformed IQ processing acquisition). It only constrains a slice against
-its own volume's window.
+`volume_acquisition_duration` may exceed the spacing between `time` values, for example
+with sliding-window beamformed IQ processing. It only constrains a slice against its
+own volume's window.
 
 ### Slice Timing Correction
 
@@ -207,19 +249,19 @@ To localize a VoxelData array in physical space, ConfUSIus works with four kinds
 coordinate systems:
 
 - **Array space**: the dense, zero-based array position along each spatial dimension.
-- **Voxel space**: the `(i, j, k)` coordinate labels attached to the underlying array
+- **Voxel space**: the `(k, j, i)` coordinate labels attached to the underlying array
   storage, coinciding with array space only when voxel labels themselves start at `0`
   and increase by `1`.
 - **World space**: derived from voxel space through the DataArray's voxel-to-world
-  affine transformation(s) and exposed as the coordinates `(x, y, z)`.
+  affine transformation(s) and exposed as the coordinates `(z, y, x)`.
 - **Reference spaces**: any coordinate system (atlas, scanner, etc.) linked to the world
   space through affine transforms stored in `.vd.affines`.
 
 For most recordings, one voxel-to-world affine defines one world grid for the whole
-DataArray. Poses on the same grid can share one affine. When the grid varies by
-pose, supply one affine per pose. The world coordinates then depend on `pose`:
-select a pose before selecting by world coordinate. Consolidating a spatial sweep
-requires distinct grid positions along the sweep axis.
+DataArray. A recording with a `pose` dimension always carries one affine per pose,
+even when the matrices are identical. Its world coordinates then depend on `pose`:
+select a pose before [selecting by world coordinate](#selecting-by-world-coordinate).
+Consolidating a spatial sweep requires distinct grid positions along the sweep axis.
 
 Each space feeds the next: array position gets a voxel label, a voxel label gets a world
 coordinate, and a world coordinate can reach any number of reference spaces:
@@ -257,7 +299,7 @@ is the first voxel in array space, `data[-1, -1, -1]` the last.
 
 ### Voxel Space
 
-The Voxel space is defined by the DataArray's `(i, j, k)` coordinate labels, indexed by
+The voxel space is defined by the DataArray's `(k, j, i)` coordinate labels, indexed by
 label with [`.sel`][xarray.DataArray.sel]. Labels coincide with array space for a
 freshly built DataArray, but the two diverge once a DataArray is cropped or strided from
 a larger one:
@@ -281,17 +323,10 @@ Xarray.
 
 The world space is defined by the DataArray's voxel-to-world affine transformation (or
 transformations, for multi-pose data) contained in the `VoxelToWorldIndex` and exposed
-as coordinates `(x, y, z)`. For ordinary single-pose data these coordinates are arrays
-with shape `(k, j, i)`. For multi-pose data with per-pose geometry they are
-pose-dependent with shape `(pose, k, j, i)`, so selecting in world space requires a
-scalar `pose` first. The unit shared
-by `x`/`y`/`z` is exposed as `data.vd.world_units` and set with
-`data.vd.set_world_units(...)`; millimeters are the usual default for fUSI
-recordings.
-
-!!! warning "Units are not enforced"
-    ConfUSIus does not check or convert between units across its APIs—`units` is
-    metadata only. We plan to make the data model more unit-aware in the future.
+as coordinates `(z, y, x)`. For single-pose data these coordinates are arrays with
+shape `(k, j, i)`. For multi-pose data they are pose-dependent with shape
+`(pose, k, j, i)`, so selecting in world space requires a scalar `pose` first. They
+are expressed in the array's [world units](#world-units), millimeters by default.
 
 World space is not tied to any one physical space—it's whatever space the DataArray's
 voxel-to-world affine currently encodes, and that changes over the course of a pipeline.
@@ -373,8 +408,8 @@ directly maps dense array positions instead of labels.
 
 [`.vd.origin`][voxeldata.accessors.VoxelDataAccessor.origin],
 [`.vd.spacing`][voxeldata.accessors.VoxelDataAccessor.spacing], and
-[`.vd.direction`][voxeldata.accessors.VoxelDataAccessor.direction] (see [Global
-Helpers](xarray.md#global-helpers) in Working with Xarray) describe the same
+[`.vd.direction`][voxeldata.accessors.VoxelDataAccessor.direction] (see [Reading
+Geometry](xarray.md#reading-geometry) in Working with Xarray) describe the same
 voxel-to-world affine, but anchored to array space rather than voxel labels. They are
 the typical parameters used to describe a world-space grid in neuroimaging tools like
 ITK:
@@ -398,18 +433,99 @@ world coordinates from array position rather than from labels:
 world = origin + direction @ (spacing * array_position)
 ```
 
+### World units
+
+World coordinates, voxel spacing, origins, and [reference spaces](#reference-spaces) of
+one array share a single length unit. It is stored on the `VoxelToWorldIndex` and read
+with [`.vd.world_units`][voxeldata.accessors.VoxelDataAccessor.world_units];
+millimeters are the default for fUSI recordings. Units of the signal values and of
+`time` are separate metadata and are not checked.
+
+Operations that combine arrays compare their world units and raise when they differ:
+arithmetic and alignment, mask and label extraction, registration, resampling, and
+`.vd.get_relative_affine`. Convert one array explicitly with
+[`.vd.convert_world_units`][voxeldata.accessors.VoxelDataAccessor.convert_world_units],
+which rescales the affine and the named frames so every voxel stays at the same
+physical place.
+[`.vd.set_world_units`][voxeldata.accessors.VoxelDataAccessor.set_world_units] only
+relabels the unit and leaves the numbers untouched: use it to correct a wrong label,
+not to convert.
+
+```pycon
+>>> volume = cf.create_voxeldata(
+...     np.zeros((6, 6, 10)),
+...     dims=("k", "j", "i"),
+...     spacing=(0.1, 0.2, 0.3),
+...     origin=(1.0, 2.0, 3.0),
+... )
+>>> volume.vd.world_units
+'mm'
+>>> micro = volume.vd.convert_world_units("um")
+>>> micro.vd.spacing
+{'k': 100.0, 'j': 200.0, 'i': 300.0}
+>>> volume.vd.set_world_units("um").vd.spacing  # Relabeled only.
+{'k': 0.1, 'j': 0.2, 'i': 0.3}
+>>> volume + micro
+Traceback (most recent call last):
+    ...
+ValueError: Cannot automatically align VoxelToWorldIndex-backed arrays with different world coordinates or units using join='inner'. Resample one array onto the other's grid, or convert its units with .vd.convert_world_units() first.
+```
+
+!!! warning "Don't set attributes on world coordinates directly"
+    World coordinates `(z, y, x)` are always derived fresh from the
+    `VoxelToWorldIndex`; any operation that touches the index (`.isel`,
+    `.assign_coords`, etc.) regenerates them, including their `.attrs`, from the index's
+    own state. Mutating `data.coords["z"].attrs[...]` directly is unsupported: the
+    mutation is silently discarded the next time the coordinate is rebuilt. The index
+    does write `units` onto each world coordinate's `.attrs` too, purely so external
+    packages that read it from there still see it — but some xarray operations that
+    combine several arrays (e.g. `xr.where`, which only keeps attrs from its `x`
+    argument) can drop that copy from the result without touching the index's own
+    `units`. Always trust `.vd.world_units`, never `.coords["z"].attrs["units"]`,
+    when correctness matters.
+
+### Selecting by world coordinate
+
+[`.sel`][xarray.DataArray.sel] accepts the world coordinates `z`, `y`, and `x`, in
+world units. The `volume` above has voxel centers at depths (`y`) 2.0, 2.2, ..., 3.0:
+
+```pycon
+>>> volume.sel(y=slice(2.1, 2.7)).sizes["j"]  # A range keeps the voxels inside it.
+3
+>>> volume.sel(y=2.2).dims  # An exact value must be a voxel center.
+('k', 'i')
+>>> volume.sel(y=2.25, method="nearest").coords["j"].item()
+1
+>>> volume.sel(y=2.25)
+Traceback (most recent call last):
+    ...
+KeyError: "World coordinate y=2.25 not found along dimension 'j'."
+```
+
+A few rules apply:
+
+- A value that is not a voxel center raises `KeyError` unless `method="nearest"` is
+  given. `tolerance` then bounds the accepted distance along each world axis.
+- Points outside the grid never match, even with `method="nearest"`.
+- Ranges, lists, and single-axis selections need an axis-aligned grid
+  (`data.vd.is_axis_aligned`). On an oblique grid a world axis does not follow one
+  voxel dimension, so a selection must give all three coordinates of a point, with
+  `method="nearest"`.
+- Geometry dimensions come first, in a separate call:
+  `multipose.sel(pose=1).sel(y=slice(0.0, 0.1))`. Selecting `pose` and a world
+  coordinate in the same `.sel` call raises.
+
 ### Reference Spaces
 
 ConfUSIus stores affine transformations relating the DataArray's current world space to
 any number of other named spaces on the VoxelData index. Read them through
 `data.vd.affines` (or `data.vd.affines[name]` for one frame); add or remove them with
 `data.vd.set_affine(name, matrix)` and `data.vd.remove_affine(name)`. Mutators return
-a new DataArray unless `inplace=True` is specified. Named frames never live in
-DataArray attributes. Reference spaces can be an atlas space, a scanner or lab space, another
-recording's world space, or a space the data has already moved away from (e.g. the raw
-probe-relative space a recording started in). Reference spaces are expressed in the
-array's world units (`.vd.world_units`): a frame has no unit of its own, so supply
-its translation in those units.
+a new DataArray unless `inplace=True` is specified. Reference spaces can be an atlas
+space, a scanner or lab space, another recording's world space, or a space the data has
+already moved away from (e.g. the raw probe-relative space a recording started in).
+Reference spaces are expressed in the array's [world units](#world-units): a frame
+has no unit of its own, so supply its translation in those units.
 
 A space counts as a "reference space" rather than *the* world space only because
 reaching it currently takes an affine.
@@ -439,7 +555,7 @@ Several loaders populate `.vd.affines` automatically:
 
 Registration transforms are handled separately from `.vd.affines`.
 [`register_volume`][confusius.registration.register_volume] returns the estimated
-transform explicitly but does not store automatically in `.vd.affines`.
+transform explicitly but does not store it in `.vd.affines`.
 
 !!! question "Why store affines as world → reference instead of voxel → reference?"
     A voxel → reference affine breaks the moment the voxel space is reindexed—via
@@ -499,6 +615,6 @@ array([-1., -1., -1., -1.,  0.,  0.,  0.,  0.,  1.,  1.,  1.,  1.])
        [0., 0., 0., 1.]])}
 ```
 
-See [Affine Transforms](xarray.md#affine-transforms) in Working with Xarray for
-the rest of the `.vd` API (`voxel_to_world`, `set_voxel_to_world`, `get_relative_affine`,
-`translate`, `rotate`, `zoom`, and `flip`).
+See [Geometry with `.vd`](xarray.md#geometry-with-vd) in Working with Xarray for the
+rest of the `.vd` geometry API (`set_voxel_to_world`, `get_relative_affine`,
+`translate`, `rotate`, `zoom`, `flip`, and voxel reindexing).
