@@ -208,7 +208,6 @@ Current development version for the next ConfUSIus release.
   x-axis dimension, such as `component`, instead of always `time`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
-||||||| 3edfb225
 ## 0.10.0
 
 Released 2026-11-27.
