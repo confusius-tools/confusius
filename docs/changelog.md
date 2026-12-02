@@ -15,7 +15,7 @@ Current development version for the next ConfUSIus release.
 - ConfUSIus now takes its spatial geometry, mask and label extraction, and Zarr
   persistence from the standalone
   [`voxeldata`](https://github.com/confusius-tools/voxeldata) package
-  (`voxeldata[io]>=0.0.10`). Geometry and extraction move from `.fusi` to the flat
+  (`voxeldata[io]>=0.0.11`). Geometry and extraction move from `.fusi` to the flat
   [`.vd`][voxeldata.accessors.VoxelDataAccessor] accessor, while `.fusi` keeps fUSI
   analysis, plotting, and I/O. Replace earlier calls as follows
   ([#569](https://github.com/confusius-tools/confusius/pull/569)):

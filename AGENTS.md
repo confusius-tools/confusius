@@ -33,7 +33,7 @@ Ownership:
   restore `confusius.extract`, the affine functions in `confusius.xarray`,
   `.fusi.affine`, `.fusi.extract`, `.fusi.translate`/`rotate`/`zoom`/`flip`, or
   copies in `confusius._utils`.
-- ConfUSIus requires the published `voxeldata[io]>=0.0.10`; never replace it with a
+- ConfUSIus requires the published `voxeldata[io]>=0.0.11`; never replace it with a
   permanent local or Git source. Test against the sibling checkout with
   `uv run --with-editable ../voxeldata pytest ...`.
 
