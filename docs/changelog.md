@@ -74,7 +74,8 @@ Current development version for the next ConfUSIus release.
   than taken from the first one
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Arrays in different world units no longer combine silently: arithmetic,
-  extraction, and `.vd.get_relative_affine()` raise. Convert one array with
+  extraction, `.vd.get_relative_affine()`, and overlays or contours added to a
+  volume plot raise. Convert one array with
   [`.vd.convert_world_units()`][voxeldata.accessors.VoxelDataAccessor.convert_world_units]
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Zarr atlases, recordings with per-pose geometry, and recordings holding named

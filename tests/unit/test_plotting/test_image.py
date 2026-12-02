@@ -1767,6 +1767,25 @@ class TestVolumePlotterAddContours:
         with pytest.warns(UserWarning, match="Could not find matching axes"):
             plotter.add_contours(mask, colors="red")
 
+    def test_add_contours_rejects_other_world_units(
+        self, sample_voxeldata_3d, matplotlib_pyplot
+    ):
+        """A mask in other world units is rejected instead of being misplaced."""
+        plotter = plot_volume(sample_voxeldata_3d, slice_mode="z", show_colorbar=False)
+        mask = (sample_voxeldata_3d > sample_voxeldata_3d.mean()).astype(int)
+
+        with pytest.raises(ValueError, match="convert_world_units"):
+            plotter.add_contours(mask.vd.convert_world_units("um"))
+
+    def test_add_volume_rejects_other_world_units(
+        self, sample_voxeldata_3d, matplotlib_pyplot
+    ):
+        """An overlay in other world units is rejected instead of being misplaced."""
+        plotter = plot_volume(sample_voxeldata_3d, slice_mode="z", show_colorbar=False)
+
+        with pytest.raises(ValueError, match="convert_world_units"):
+            plotter.add_volume(sample_voxeldata_3d.vd.convert_world_units("um"))
+
 
 class TestRoiHover:
     """Tests for the ROI hover feature wired into add_volume / add_contours."""

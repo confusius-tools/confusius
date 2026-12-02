@@ -12,6 +12,7 @@ import numpy.typing as npt
 import xarray as xr
 from voxeldata.geometry import (
     get_array_spacing,
+    get_voxel_to_world_units,
     has_axis_aligned_voxel_to_world_index,
     has_voxel_to_world_index,
     require_single_geometry_affine,
@@ -871,6 +872,7 @@ class VolumePlotter:
         self._resample_fill_value = resample_fill_value
         self._hover_manager = _HoverManager()
         self._slice_axis_grid: SliceAxisGrid | None = None
+        self._world_units: str | None = None
 
     def _resample_pose_slices_to_world_grid(
         self,
@@ -1256,12 +1258,25 @@ class VolumePlotter:
         ------
         ValueError
             If `self.slice_mode` is not a valid dimension/world coordinate of `data`, if
-            the result is not 3D after squeezing, or if `data`'s spatial geometry cannot
+            `data` uses other world units than an array already drawn by this plotter,
+            if the result is not 3D after squeezing, or if `data`'s spatial geometry cannot
             be resampled for display (e.g. pose-dependent geometry for a spatial
             `self.slice_mode`, or geometry that would not collapse to a 2D plane for a
             non-grid extra `self.slice_mode`).
         """
         data = canonicalize_voxeldata(data)
+        # Everything drawn by one plotter shares its axes' world coordinates: an
+        # overlay or contour in other units would be placed at the wrong scale, or
+        # silently fall outside the panels.
+        world_units = get_voxel_to_world_units(data)
+        if self._world_units is None:
+            self._world_units = world_units
+        elif world_units != self._world_units:
+            raise ValueError(
+                f"World units must match across the arrays drawn by one plotter; got "
+                f"{world_units!r} after {self._world_units!r}. Convert one array with "
+                "`.vd.convert_world_units()` first."
+            )
         data = coerce_complex_to_magnitude(data, caller="VolumePlotter")
         # Data is computed here to avoid repeated computations of the same Dask graph
         # downstream (per-panel .isel, etc.).
@@ -2395,6 +2410,8 @@ class VolumePlotter:
             If the plotter's `slice_mode` is not a dimension of `mask`.
         ValueError
             If `mask` is not 3D or 4D with a leading `mask` dimension.
+        ValueError
+            If `mask` uses other world units than the arrays already drawn.
         """
         import matplotlib.colors as mcolors
         from skimage.measure import find_contours
