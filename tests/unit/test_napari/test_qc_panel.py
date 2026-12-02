@@ -19,12 +19,6 @@ from confusius.qc import compute_cv, compute_dvars, compute_tsnr
 
 
 @pytest.fixture
-def viewer(make_napari_viewer):
-    """Return a napari viewer for the panel under test."""
-    return make_napari_viewer()
-
-
-@pytest.fixture
 def errors(monkeypatch) -> list[str]:
     """Messages the panel reports as napari error notifications."""
     messages: list[str] = []

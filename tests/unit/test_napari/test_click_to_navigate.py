@@ -36,12 +36,6 @@ def _click(canvas, ax, xdata: float, button: MouseButton = MouseButton.LEFT) -> 
 
 
 @pytest.fixture
-def viewer(make_napari_viewer):
-    """Return a napari viewer for the plot under test."""
-    return make_napari_viewer()
-
-
-@pytest.fixture
 def plotter(viewer) -> SignalPlotter:
     """Return a drawn signal plotter whose x-axis spans 10 to 12 s."""
     plotter = SignalPlotter(viewer)

@@ -8,6 +8,12 @@ from confusius._napari._signals._store import SignalStore
 
 
 @pytest.fixture
+def viewer(make_napari_viewer):
+    """Return a napari viewer with a window, for widgets that need one."""
+    return make_napari_viewer()
+
+
+@pytest.fixture
 def signals_store():
     """Return a fresh SignalStore instance."""
     return SignalStore()

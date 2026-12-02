@@ -21,12 +21,6 @@ from confusius.plotting.napari import plot_napari
 
 
 @pytest.fixture
-def viewer(make_napari_viewer):
-    """Return a fresh napari viewer."""
-    return make_napari_viewer()
-
-
-@pytest.fixture
 def save_panel(viewer):
     """Return a SavePanel attached to `viewer`."""
     return SavePanel(viewer)

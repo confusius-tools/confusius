@@ -19,11 +19,6 @@ from confusius._napari._data._load_panel import DataPanel
 
 
 @pytest.fixture
-def viewer(make_napari_viewer):
-    return make_napari_viewer()
-
-
-@pytest.fixture
 def data_panel(viewer):
     return DataPanel(viewer)
 
