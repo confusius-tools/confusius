@@ -393,16 +393,6 @@ class SignalStore(QObject):
         """
         return list(self._live_signals.values())
 
-    def visible_live_signals(self) -> list[LiveSignal]:
-        """Return only live signals marked as visible.
-
-        Returns
-        -------
-        list[LiveSignal]
-            Visible live signals.
-        """
-        return [s for s in self._live_signals.values() if s.visible]
-
     def get_live_signal(self, signal_id: str) -> LiveSignal | None:
         """Look up a single live signal by ID.
 
@@ -447,13 +437,6 @@ class SignalStore(QObject):
         if merged != self._live_signals:
             self._live_signals = merged
             self._emit_changed(plot_data=True)
-
-    def clear_live_signals(self) -> None:
-        """Remove all live signals."""
-        if not self._live_signals:
-            return
-        self._live_signals.clear()
-        self._emit_changed(plot_data=True)
 
     def rename_live_signal(self, signal_id: str, new_name: str) -> None:
         """Rename one live signal.
