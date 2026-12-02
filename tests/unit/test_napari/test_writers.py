@@ -18,7 +18,13 @@ import numpy.testing as npt
 import pytest
 import xarray as xr
 
-from confusius._napari._io._writers import write_nifti, write_zarr
+from confusius._napari._io._writers import (
+    write_nifti,
+    write_zarr,
+    write_zarr_labels,
+)
+from confusius._utils.napari import convert_dataarray_to_layer_data
+from confusius.xarray import create_voxeldata
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -481,3 +487,87 @@ class TestDaFromNapariLayer:
                     "units": ["mm", "um"],
                 },
             )
+
+
+# ---------------------------------------------------------------------------
+# Labels layers created from a DataArray — painted edits
+# ---------------------------------------------------------------------------
+
+
+def _oblique_affine() -> np.ndarray:
+    """Return a voxel-to-world affine rotated by 20 degrees in the z-y plane."""
+    angle = np.deg2rad(20)
+    rotation = np.array(
+        [
+            [np.cos(angle), -np.sin(angle), 0],
+            [np.sin(angle), np.cos(angle), 0],
+            [0, 0, 1],
+        ]
+    )
+    affine = np.eye(4)
+    affine[:3, :3] = rotation @ np.diag([0.4, 0.1, 0.1])
+    return affine
+
+
+class TestWriteEditedLabels:
+    """Edits painted on a labels layer reach the saved file."""
+
+    def test_edit_to_boolean_mask_is_saved(self, tmp_path: Path) -> None:
+        """A boolean mask is displayed as an integer copy; its edits are saved."""
+        from confusius.io import load
+
+        mask = create_voxeldata(
+            np.zeros((2, 4, 5), dtype=bool),
+            dims=("k", "j", "i"),
+            spacing=(0.4, 0.1, 0.1),
+        )
+        data, meta, _ = convert_dataarray_to_layer_data(mask, "mask")[0]
+        painted = np.array(data)
+        painted[1, 2, 3] = 1
+        expected = np.zeros((2, 4, 5), dtype=bool)
+        expected[1, 2, 3] = True
+
+        path = tmp_path / "mask.zarr"
+        write_zarr_labels(str(path), painted, dict(meta))
+
+        loaded = load(path)
+        assert loaded.dtype == bool
+        npt.assert_array_equal(loaded.values, expected)
+
+    def test_edit_to_oblique_labels_is_saved_on_source_grid(
+        self, tmp_path: Path
+    ) -> None:
+        """Labels painted on the resampled display grid come back on the source grid."""
+        from confusius.io import load
+
+        labels = create_voxeldata(
+            np.zeros((4, 6, 8), dtype=np.int32),
+            dims=("k", "j", "i"),
+            voxel_to_world=_oblique_affine(),
+        )
+        data, meta, _ = convert_dataarray_to_layer_data(labels, "labels")[0]
+        painted = np.full(np.asarray(data).shape, 3, dtype=np.asarray(data).dtype)
+
+        path = tmp_path / "labels.zarr"
+        write_zarr_labels(str(path), painted, dict(meta))
+
+        loaded = load(path)
+        npt.assert_allclose(loaded.vd.voxel_to_world, labels.vd.voxel_to_world)
+        npt.assert_array_equal(loaded.values, np.full((4, 6, 8), 3, dtype=np.int32))
+
+    def test_unedited_oblique_labels_keep_source_values(self, tmp_path: Path) -> None:
+        """An untouched oblique label map is saved without a resampling round trip."""
+        from confusius.io import load
+
+        rng = np.random.default_rng(0)
+        labels = create_voxeldata(
+            rng.integers(0, 4, size=(4, 6, 8), dtype=np.int32),
+            dims=("k", "j", "i"),
+            voxel_to_world=_oblique_affine(),
+        )
+        data, meta, _ = convert_dataarray_to_layer_data(labels, "labels")[0]
+
+        path = tmp_path / "labels.zarr"
+        write_zarr_labels(str(path), np.asarray(data), dict(meta))
+
+        npt.assert_array_equal(load(path).values, labels.values)

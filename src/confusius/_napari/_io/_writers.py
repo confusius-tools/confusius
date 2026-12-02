@@ -6,10 +6,10 @@ CLI.
 Each public function is a `write` command: it receives the output path, the layer data
 array, and the layer metadata dict, and writes the data to disk.
 
-When a layer was loaded via the ConfUSIus reader, the original DataArray is stored in
-`meta["metadata"]["xarray"]` and used directly. Otherwise—for example, labels layers
-drawn by the user—a DataArray is reconstructed from the napari layer properties
-(`scale`, `translate`, `axis_labels`, `units`).
+When a layer was created from a DataArray, that DataArray is stored in
+`meta["metadata"]` and saved, with the edits painted on labels layers. Otherwise—for
+example, labels layers drawn by the user—a DataArray is reconstructed from the napari
+layer properties (`scale`, `translate`, `axis_labels`, `units`).
 """
 
 from __future__ import annotations
@@ -142,13 +142,64 @@ def _convert_layer_to_voxeldata(data: Any, meta: dict[str, Any]) -> xr.DataArray
     )
 
 
-def _get_or_convert_layer_to_voxeldata(data: Any, meta: dict[str, Any]) -> xr.DataArray:
-    """Return a ConfUSIus DataArray for the given napari layer.
+def _restore_edited_labels(
+    data: Any, display: xr.DataArray, source: xr.DataArray
+) -> xr.DataArray:
+    """Return `source` with the labels currently painted on its napari layer.
 
-    Uses the original DataArray stored in `meta["metadata"]["xarray"]` when available
-    (layers loaded via the ConfUSIus reader). Falls back to
-    [`_convert_layer_to_voxeldata`][confusius._napari._io._writers._convert_layer_to_voxeldata]
-    otherwise (e.g. user-drawn labels layers).
+    Parameters
+    ----------
+    data : array-like
+        Current data of the labels layer, on the grid of `display`.
+    display : xarray.DataArray
+        DataArray the layer displays: `source` itself, or `source` resampled onto an
+        axis-aligned grid when its geometry is oblique.
+    source : xarray.DataArray
+        DataArray the layer was created from.
+
+    Returns
+    -------
+    xarray.DataArray
+        `source` when the layer was not edited. Otherwise a copy of `source` holding
+        the painted labels in the dtype of `source`, resampled onto its grid with
+        nearest-neighbor interpolation when the displayed grid differs.
+    """
+    from confusius.registration.resampling import resample_like
+
+    painted = np.asarray(data)
+    if painted.shape != display.shape:
+        return source
+    # Boolean masks are displayed as an integer copy, and oblique label maps as a
+    # resampled one, so edits never reach the stored DataArrays: compare the layer
+    # with what it was created from. Unedited layers keep their source untouched,
+    # which avoids a needless resampling round trip.
+    if np.array_equal(painted, np.asarray(display.values).astype(painted.dtype)):
+        return source
+    if display.xindexes["z"].equals(source.xindexes["z"]):
+        values = painted
+    else:
+        values = resample_like(
+            display.copy(data=painted),
+            source,
+            np.eye(4),
+            interpolation="nearest",
+            fill_value=0,
+        ).values
+    if source.dtype == bool:
+        return source.copy(data=values != 0)
+    return source.copy(data=values.astype(source.dtype))
+
+
+def get_layer_voxeldata(
+    data: Any, meta: dict[str, Any], *, labels: bool = False
+) -> xr.DataArray:
+    """Return the VoxelData array to save for a napari layer.
+
+    Layers created from a DataArray keep it in `meta["metadata"]`: the array they
+    were created from (`"source_xarray"`) and the array they display (`"xarray"`),
+    which differ when oblique data is resampled for display. The source is saved, so
+    oblique data keeps its own grid. Other layers, such as labels drawn by the user,
+    are reconstructed with `_convert_layer_to_voxeldata`.
 
     Parameters
     ----------
@@ -156,28 +207,36 @@ def _get_or_convert_layer_to_voxeldata(data: Any, meta: dict[str, Any]) -> xr.Da
         Layer data array as passed by napari to the writer.
     meta : dict
         Layer metadata dict as passed by napari to the writer.
+    labels : bool, default: False
+        Whether the layer is a labels layer, whose painted edits are saved.
 
     Returns
     -------
     xarray.DataArray
         DataArray ready for saving.
     """
-    da: xr.DataArray | None = meta.get("metadata", {}).get("source_xarray")
-    if da is None:
-        da = meta.get("metadata", {}).get("xarray")
-    if da is not None:
-        return da
-    return _convert_layer_to_voxeldata(data, meta)
+    metadata = meta.get("metadata", {})
+    display: xr.DataArray | None = metadata.get("xarray")
+    source: xr.DataArray | None = metadata.get("source_xarray")
+    if source is None:
+        source = display
+    if source is None:
+        return _convert_layer_to_voxeldata(data, meta)
+    if labels and display is not None:
+        return _restore_edited_labels(data, display, source)
+    return source
 
 
-def write_nifti(path: str, data: Any, meta: dict[str, Any]) -> list[str]:
+def write_nifti(
+    path: str, data: Any, meta: dict[str, Any], *, labels: bool = False
+) -> list[str]:
     """Write an image or labels layer to a NIfTI file (`.nii` / `.nii.gz`).
 
-    If the layer was loaded via the ConfUSIus reader, the original DataArray (stored in
-    `meta["metadata"]["xarray"]`) is used directly, preserving all coordinates and
-    attributes. Otherwise the DataArray is reconstructed from the napari layer state
-    (`scale`, `translate`, `axis_labels`, `units`), which is the typical case for
-    user-drawn labels layers.
+    If the layer was created from a DataArray, that DataArray (stored in
+    `meta["metadata"]`) is saved with its coordinates and attributes, on its own grid
+    even when oblique data is displayed resampled. Otherwise the DataArray is
+    reconstructed from the napari layer state (`scale`, `translate`, `axis_labels`,
+    `units`), which is the typical case for user-drawn labels layers.
 
     A BIDS-style JSON sidecar is written alongside the NIfTI file by
     [`confusius.io.save_nifti`][confusius.io.save_nifti].
@@ -190,6 +249,8 @@ def write_nifti(path: str, data: Any, meta: dict[str, Any]) -> list[str]:
         Layer data array as passed by napari.
     meta : dict
         Layer metadata dict as passed by napari.
+    labels : bool, default: False
+        Whether the layer is a labels layer, whose painted edits are saved.
 
     Returns
     -------
@@ -198,19 +259,67 @@ def write_nifti(path: str, data: Any, meta: dict[str, Any]) -> list[str]:
     """
     from confusius.io import save
 
-    da = _get_or_convert_layer_to_voxeldata(data, meta)
+    da = get_layer_voxeldata(data, meta, labels=labels)
     save(da, path)
     return [path]
 
 
-def write_zarr(path: str, data: Any, meta: dict[str, Any]) -> list[str]:
+def write_zarr(
+    path: str, data: Any, meta: dict[str, Any], *, labels: bool = False
+) -> list[str]:
     """Write an image or labels layer to a Zarr store (`.zarr`).
 
-    If the layer was loaded via the ConfUSIus reader, the original DataArray (stored in
-    `meta["metadata"]["xarray"]`) is used directly, preserving all coordinates and
-    attributes. Otherwise the DataArray is reconstructed from the napari layer state
-    (`scale`, `translate`, `axis_labels`, `units`), which is the typical case for
-    user-drawn labels layers.
+    If the layer was created from a DataArray, that DataArray (stored in
+    `meta["metadata"]`) is saved with its coordinates and attributes, on its own grid
+    even when oblique data is displayed resampled. Otherwise the DataArray is
+    reconstructed from the napari layer state (`scale`, `translate`, `axis_labels`,
+    `units`), which is the typical case for user-drawn labels layers.
+
+    Parameters
+    ----------
+    path : str
+        Output path for the Zarr store directory (e.g. `/data/labels.zarr`).
+    data : Any
+        Layer data array as passed by napari.
+    meta : dict
+        Layer metadata dict as passed by napari.
+    labels : bool, default: False
+        Whether the layer is a labels layer, whose painted edits are saved.
+
+    Returns
+    -------
+    list[str]
+        List of paths written (the Zarr store path).
+    """
+    from confusius.io import save
+
+    da = get_layer_voxeldata(data, meta, labels=labels)
+    save(da, path)
+    return [path]
+
+
+def write_nifti_labels(path: str, data: Any, meta: dict[str, Any]) -> list[str]:
+    """Write a labels layer, including painted edits, to a NIfTI file.
+
+    Parameters
+    ----------
+    path : str
+        Output file path (e.g. `/data/labels.nii.gz`).
+    data : Any
+        Layer data array as passed by napari.
+    meta : dict
+        Layer metadata dict as passed by napari.
+
+    Returns
+    -------
+    list[str]
+        List of paths written (the NIfTI file path).
+    """
+    return write_nifti(path, data, meta, labels=True)
+
+
+def write_zarr_labels(path: str, data: Any, meta: dict[str, Any]) -> list[str]:
+    """Write a labels layer, including painted edits, to a Zarr store.
 
     Parameters
     ----------
@@ -226,8 +335,4 @@ def write_zarr(path: str, data: Any, meta: dict[str, Any]) -> list[str]:
     list[str]
         List of paths written (the Zarr store path).
     """
-    from confusius.io import save
-
-    da = _get_or_convert_layer_to_voxeldata(data, meta)
-    save(da, path)
-    return [path]
+    return write_zarr(path, data, meta, labels=True)

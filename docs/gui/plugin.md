@@ -111,7 +111,7 @@ Three save modes are applied automatically depending on what is available:
 
 | Mode | When applied |
 |------|-------------|
-| **Direct** | The layer was loaded via ConfUSIus (DataArray in metadata). The layer's DataArray is saved, with its coordinates and attributes. Oblique data is saved as displayed, resampled onto an axis-aligned grid. |
+| **Direct** | The layer was loaded via ConfUSIus (DataArray in metadata). The DataArray the layer was created from is saved, with its coordinates and attributes: oblique data keeps its own grid, although it is displayed resampled. Edits painted on a Labels layer are saved. |
 | **Template** | A template layer is selected. Coordinates and attributes are borrowed from the template DataArray. |
 | **Reconstruct** | No template and no DataArray in metadata (e.g. a freshly drawn labels layer). Coordinates are reconstructed from the napari layer state (`scale`, `translate`, `axis_labels`, `units`). |
 

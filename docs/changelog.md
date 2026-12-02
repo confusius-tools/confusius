@@ -146,6 +146,13 @@ Current development version for the next ConfUSIus release.
 
 ### :frame_photo: Napari plugin
 
+- Saving a layer of oblique data from the Data I/O panel keeps the data on its own
+  grid, as **File > Save Selected Layer** does. The panel saved the resampled copy
+  shown in the viewer
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- Edits painted on a Labels layer opened from a boolean mask, or from a label map
+  with an oblique affine, are saved. They were silently dropped
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - B-spline transform files saved by earlier versions load without their affine
   initialization, with a warning. Run the registration again to save a current file
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).

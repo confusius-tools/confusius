@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
+from numpy.testing import assert_allclose
 from qtpy.QtWidgets import QComboBox, QFormLayout, QLineEdit
 
 import confusius._napari._data._save_panel as save_module
 from confusius.plotting.napari import plot_napari
 from confusius.validation import validate_voxeldata
+from confusius.xarray import create_voxeldata
 
 
 @pytest.fixture
@@ -118,3 +121,30 @@ class TestBuildDataArray:
             da.coords["x"].attrs["units"]
             == sample_voxeldata_3dt.coords["x"].attrs["units"]
         )
+
+    def test_oblique_layer_is_saved_on_its_own_grid(self, viewer, save_panel):
+        """Without a template, oblique data is saved as loaded, not as displayed."""
+        angle = np.deg2rad(20)
+        affine = np.eye(4)
+        affine[:3, :3] = np.array(
+            [
+                [np.cos(angle), -np.sin(angle), 0],
+                [np.sin(angle), np.cos(angle), 0],
+                [0, 0, 1],
+            ]
+        ) @ np.diag([0.4, 0.1, 0.1])
+        volume = create_voxeldata(
+            np.random.default_rng(0).random((4, 6, 8)),
+            dims=("k", "j", "i"),
+            voxel_to_world=affine,
+            name="oblique",
+        )
+        _, layers = plot_napari(volume, viewer=viewer)
+        assert layers[0].data.shape != volume.shape
+
+        save_panel._layer_combo.setCurrentText(layers[0].name)
+        save_panel._template_combo.setCurrentIndex(-1)
+        da = save_panel._build_da()
+
+        assert_allclose(da.vd.voxel_to_world, affine)
+        assert_allclose(da.values, volume.values)
