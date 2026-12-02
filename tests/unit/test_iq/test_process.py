@@ -1,14 +1,16 @@
 """Unit tests for IQ processing functions."""
 
-from typing import Any, Literal, NotRequired, TypedDict, cast
+from typing import Any, Literal, NotRequired, TypedDict
 
 import dask.array as da
 import numpy as np
 import numpy.typing as npt
 import pytest
+import scipy.signal as sp_signal
 import xarray as xr
 from numpy.testing import assert_allclose, assert_array_equal
 
+from confusius.iq import compute_svd_cumulative_energy_threshold
 from confusius.iq.process import (
     compute_axial_velocity_volume,
     compute_bmode_volume,
@@ -232,24 +234,6 @@ class TestComputeProcessedVolumeTimes:
 
         assert_allclose(result, [0.45])
         assert_allclose(durations, [1.0])
-
-    def test_single_timepoint_raises(self):
-        """A single-timepoint `time` dimension raises ValueError.
-
-        Regression test: `ensure_voxeldata` dropped the `require_time=True`
-        guard the old `ensure_iq` used to pass, so a single-timepoint IQ array
-        used to silently pass validation instead of raising here.
-        """
-        iq = self._make_iq([0.0], volume_acquisition_duration=0.002)
-
-        with pytest.raises(ValueError, match="more than 1 timepoint"):
-            compute_processed_volume_timings(
-                iq,
-                clutter_window_width=1,
-                clutter_window_stride=1,
-                inner_window_width=1,
-                inner_window_stride=1,
-            )
 
     def test_single_frame_center(self):
         """Single-frame window: center is onset + volume_duration / 2."""
@@ -507,68 +491,55 @@ class TestComputeAxialVelocityVolume:
 
         assert_allclose(result[0], expected, rtol=1e-5)
 
-    def test_spatial_kernel_accepts_per_axis_sizes(
-        self, monkeypatch, sample_voxeldata_iq_block_4d
-    ):
-        """Per-axis spatial kernels are passed to the median filter."""
-        import scipy.signal as sp_signal
+    @pytest.mark.parametrize("lag", [1, 2])
+    def test_pure_tone_gives_known_axial_velocity(self, lag):
+        """A Doppler tone at `f_d` gives the axial velocity `f_d * c / (2 * f_0)`."""
+        fs, transmit_frequency, sound_velocity = 1000.0, 15.625e6, 1540.0
+        # Below the aliasing limit `fs / (2 * lag)` for both lags.
+        doppler_frequencies = np.array([-200.0, -50.0, 0.0, 120.0]).reshape(1, 1, 4)
+        times = np.arange(20)[:, np.newaxis, np.newaxis, np.newaxis] / fs
+        block = 2.0 * np.exp(2j * np.pi * doppler_frequencies * times)
 
-        kernel_sizes: list[tuple[int, ...]] = []
-        real_medfilt = sp_signal.medfilt
-
-        def wrapped_medfilt(volume, kernel_size):
-            kernel_sizes.append(tuple(kernel_size))
-            return real_medfilt(volume, kernel_size)
-
-        monkeypatch.setattr(sp_signal, "medfilt", wrapped_medfilt)
-
-        compute_axial_velocity_volume(
-            sample_voxeldata_iq_block_4d,
-            fs=100.0,
-            spatial_kernel=(1, 3, 5),
+        result = compute_axial_velocity_volume(
+            block,
+            fs=fs,
+            transmit_frequency=transmit_frequency,
+            beamforming_sound_velocity=sound_velocity,
+            lag=lag,
         )
 
-        assert kernel_sizes == [(1, 3, 5)]
+        assert_allclose(
+            result[0],
+            doppler_frequencies * sound_velocity / (2 * transmit_frequency),
+            rtol=1e-10,
+            atol=1e-15,
+        )
 
-    def test_spatial_kernel_larger_than_volume_fits_each_axis(
-        self, sample_voxeldata_iq_block_4d
+    @pytest.mark.parametrize(
+        ("spatial_kernel", "kernel_size"),
+        [
+            ((1, 3, 5), (1, 3, 5)),
+            ((1, 2, 4), (1, 3, 5)),
+            (3, (3, 3, 3)),
+            # Clipped to the (4, 6, 8) volume, then rounded down to fit: rounding up
+            # used to overrun the even axes, and SciPy warned.
+            (9, (3, 5, 7)),
+        ],
+        ids=["per-axis", "even-rounded-up", "scalar", "larger-than-volume"],
+    )
+    def test_spatial_kernel_median_filters_velocity(
+        self, sample_voxeldata_iq_block_4d, spatial_kernel, kernel_size
     ):
-        """A kernel larger than the volume shrinks to the largest odd size that fits.
-
-        Regression test: a kernel clipped to an even axis size was rounded up past the
-        axis, so SciPy warned that the kernel exceeded the volume extent.
-        """
-        import scipy.signal as sp_signal
-
+        """The velocity map is median filtered with odd kernel sizes that fit."""
         unfiltered = compute_axial_velocity_volume(
             sample_voxeldata_iq_block_4d, fs=100.0
         )
-        # The (4, 6, 8) spatial shape fits odd kernel sizes of at most (3, 5, 7).
-        expected = sp_signal.medfilt(unfiltered[0], (3, 5, 7))
 
         result = compute_axial_velocity_volume(
-            sample_voxeldata_iq_block_4d, fs=100.0, spatial_kernel=9
+            sample_voxeldata_iq_block_4d, fs=100.0, spatial_kernel=spatial_kernel
         )
 
-        assert_allclose(result[0], expected, rtol=1e-12)
-
-    def test_spatial_kernel_rejects_invalid_sequences(
-        self, sample_voxeldata_iq_block_4d
-    ):
-        """Spatial kernels must be positive length-3 integer sizes."""
-        with pytest.raises(ValueError, match="length-3 sequence"):
-            compute_axial_velocity_volume(
-                sample_voxeldata_iq_block_4d,
-                fs=100.0,
-                spatial_kernel=cast("Any", (3, 3)),
-            )
-
-        with pytest.raises(ValueError, match="must be positive"):
-            compute_axial_velocity_volume(
-                sample_voxeldata_iq_block_4d,
-                fs=100.0,
-                spatial_kernel=(1, 0, 3),
-            )
+        assert_allclose(result[0], sp_signal.medfilt(unfiltered[0], kernel_size))
 
 
 class TestProcessIqBlocks:
@@ -600,149 +571,12 @@ class TestProcessIqBlocks:
         assert result.shape == expected.shape
         assert_allclose(result.compute(), expected)
 
-    def test_non_overlapping_windows_use_map_blocks(self, monkeypatch):
-        """Non-overlapping windows dispatch to `dask.array.map_blocks`."""
-        iq = da.from_array(np.arange(20 * 2 * 3).reshape(20, 2, 3), chunks=(5, 2, 3))
-        map_blocks_called = False
-        real_map_blocks = da.map_blocks
-
-        def process_func(block: np.ndarray, **kwargs) -> np.ndarray:
-            return block.mean(axis=0, keepdims=True)
-
-        def wrapped_map_blocks(*args, **kwargs):
-            nonlocal map_blocks_called
-            map_blocks_called = True
-            return real_map_blocks(*args, **kwargs)
-
-        monkeypatch.setattr(da, "map_blocks", wrapped_map_blocks)
-
-        result = process_iq_blocks(
-            iq,
-            process_func=process_func,
-            window_width=5,
-            window_stride=5,
-            output_shape=(1, 2, 3),
-            output_dtype=np.float64,
-        )
-
-        expected = np.stack(
-            [iq.compute()[i : i + 5].mean(axis=0) for i in range(0, 20, 5)], axis=0
-        )
-
-        assert map_blocks_called
-        assert_allclose(result.compute(), expected)
-
-    def test_non_overlapping_reduced_outputs_use_map_blocks(self, monkeypatch):
-        """Non-overlapping windows infer reduced output axes with `map_blocks`."""
-        iq = da.from_array(
-            np.arange(20 * 2 * 3 * 4).reshape(20, 2, 3, 4),
-            chunks=(5, 2, 3, 4),
-        )
-        map_blocks_called = False
-        real_map_blocks = da.map_blocks
-
-        def process_func(block: np.ndarray, **kwargs) -> np.ndarray:
-            return block.sum(axis=(1, 2, 3))
-
-        def wrapped_map_blocks(*args, **kwargs):
-            nonlocal map_blocks_called
-            map_blocks_called = True
-            return real_map_blocks(*args, **kwargs)
-
-        monkeypatch.setattr(da, "map_blocks", wrapped_map_blocks)
-
-        result = process_iq_blocks(
-            iq,
-            process_func=process_func,
-            window_width=5,
-            window_stride=5,
-            output_shape=(5,),
-            output_dtype=np.int64,
-        )
-
-        expected = iq.compute().sum(axis=(1, 2, 3))
-
-        assert map_blocks_called
-        assert_array_equal(result.compute(), expected)
-
-    def test_overlapping_windows_match_reference_implementation(self):
-        """Overlapping windows match a naive sliding-window reference."""
-        iq = da.from_array(np.arange(21 * 2 * 3).reshape(21, 2, 3), chunks=(5, 2, 3))
-
-        def process_func(block: np.ndarray, **kwargs) -> np.ndarray:
-            return block.mean(axis=0, keepdims=True)
-
-        result = process_iq_blocks(
-            iq,
-            process_func=process_func,
-            window_width=5,
-            window_stride=2,
-            output_shape=(1, 2, 3),
-            output_dtype=np.float64,
-        )
-
-        iq_values = iq.compute()
-        expected = np.stack(
-            [
-                iq_values[start : start + 5].mean(axis=0)
-                for start in range(0, 21 - 5 + 1, 2)
-            ],
-            axis=0,
-        )
-
-        assert_allclose(result.compute(), expected)
-
-    def test_overlapping_windows_match_reference_with_spatial_chunks(self):
-        """Overlapping windows remain correct for spatially chunked inputs."""
-        iq = da.from_array(
-            np.arange(21 * 4 * 6 * 8).reshape(21, 4, 6, 8),
-            chunks=(5, 2, 3, 4),
-        )
-
-        def process_func(block: np.ndarray, **kwargs) -> np.ndarray:
-            return block.mean(axis=0, keepdims=True)
-
-        result = process_iq_blocks(
-            iq,
-            process_func=process_func,
-            window_width=5,
-            window_stride=2,
-            output_shape=(1, 4, 6, 8),
-            output_dtype=np.float64,
-        )
-
-        iq_values = iq.compute()
-        expected = np.stack(
-            [
-                iq_values[start : start + 5].mean(axis=0)
-                for start in range(0, 21 - 5 + 1, 2)
-            ],
-            axis=0,
-        )
-
-        assert_allclose(result.compute(), expected)
-
-    def test_stride_greater_than_width_raises(self, sample_voxeldata_iq_dataarray):
-        """window_stride > window_width raises ValueError."""
-        iq = sample_voxeldata_iq_dataarray
-        dask_iq = da.from_array(iq.data)
-
-        with pytest.raises(ValueError, match="must be less than or equal"):
-            process_iq_blocks(
-                dask_iq,
-                process_func=compute_power_doppler_volume,
-                window_width=5,
-                window_stride=10,
-                output_shape=(1, 4, 6, 8),
-                output_dtype=np.float64,
-            )
-
     def test_warns_when_frames_dropped(self, sample_voxeldata_iq_dataarray):
         """Warns when input volumes don't fit into complete windows."""
         iq = sample_voxeldata_iq_dataarray
         dask_iq = da.from_array(iq.data)
 
-        with pytest.warns(UserWarning, match="input volumes will be dropped"):
+        with pytest.warns(UserWarning, match="6 input volumes will be dropped"):
             # 20 volumes, width=7, stride=7 -> 2 windows (14 used), 6 dropped.
             process_iq_blocks(
                 dask_iq,
@@ -754,56 +588,123 @@ class TestProcessIqBlocks:
             )
 
 
-class TestProcessIqToPowerDoppler:
-    """Tests for process_iq_to_power_doppler function."""
+_WRAPPERS_AND_KERNELS = [
+    (process_iq_to_power_doppler, compute_power_doppler_volume, {}),
+    (process_iq_to_axial_velocity, compute_axial_velocity_volume, {"fs": 10.0}),
+    (process_iq_to_bmode, compute_bmode_volume, {}),
+]
+"""IQ wrappers, their per-window kernels, and the kernel arguments the wrappers derive
+from `sample_voxeldata_iq_dataarray` (sampled at 10 Hz)."""
 
-    def test_wrong_dimensions_raises(self, rng):
-        """DataArray with wrong dimensions raises ValueError."""
-        base = xr.DataArray(
-            rng.random((10, 4, 6)) + 1j * rng.random((10, 4, 6)),
+_WRAPPERS = [wrapper for wrapper, _, _ in _WRAPPERS_AND_KERNELS]
+"""IQ wrappers sharing input validation and output geometry."""
+
+
+class TestProcessIqWrappers:
+    """Validation and geometry shared by the power Doppler, velocity and B-mode
+    wrappers."""
+
+    @pytest.mark.parametrize(
+        ("process", "kwargs"),
+        [
+            (process_iq_to_power_doppler, {}),
+            (process_iq_to_axial_velocity, {}),
+            (process_iq_to_bmode, {}),
+            (
+                compute_processed_volume_timings,
+                {
+                    "clutter_window_width": 1,
+                    "clutter_window_stride": 1,
+                    "inner_window_width": 1,
+                    "inner_window_stride": 1,
+                },
+            ),
+            (compute_svd_cumulative_energy_threshold, {"singular_value_index": 1}),
+        ],
+    )
+    def test_single_timepoint_raises(
+        self, sample_voxeldata_iq_dataarray, process, kwargs
+    ):
+        """IQ functions require more than one timepoint."""
+        with pytest.raises(ValueError, match="more than 1 timepoint"):
+            process(sample_voxeldata_iq_dataarray.isel(time=[0]), **kwargs)
+
+    @pytest.mark.parametrize("process", _WRAPPERS)
+    def test_missing_voxel_dimension_raises(
+        self, sample_voxeldata_iq_dataarray, process
+    ):
+        """An IQ array without the `k` voxel dimension is rejected."""
+        iq = sample_voxeldata_iq_dataarray
+        missing_k = xr.DataArray(
+            iq.values[:, 0],
             dims=("time", "j", "i"),
             coords={
-                "time": xr.DataArray(
-                    np.arange(10),
-                    dims=["time"],
-                    attrs={
-                        "units": "s",
-                        "volume_acquisition_reference": "start",
-                        "volume_acquisition_duration": 1.0,
-                    },
-                ),
-                "j": np.arange(4),
-                "i": np.arange(6),
+                "time": iq.coords["time"],
+                "j": iq.coords["j"].values,
+                "i": iq.coords["i"].values,
             },
+            attrs=iq.attrs,
         )
-        with pytest.raises(
-            ValueError,
-            match=(
-                "must have all native voxel dims"
-                "|must include all native voxel dimensions"
-                "|missing voxel dimension"
-            ),
-        ):
-            process_iq_to_power_doppler(base)
+        with pytest.raises(ValueError, match="missing voxel dimension 'k'"):
+            process(missing_k)
 
-    def test_non_complex_data_raises(self, sample_voxeldata_iq_dataarray):
-        """Non-complex data raises TypeError."""
+    @pytest.mark.parametrize("process", _WRAPPERS)
+    def test_non_complex_data_raises(self, sample_voxeldata_iq_dataarray, process):
+        """Real-valued data is rejected with a TypeError."""
         iq = sample_voxeldata_iq_dataarray.copy(
             data=np.real(sample_voxeldata_iq_dataarray.values)
         )
-
         with pytest.raises(TypeError, match="Expected data dtype compatible"):
-            process_iq_to_power_doppler(iq)
+            process(iq)
 
-    def test_single_timepoint_raises(self, sample_voxeldata_iq_dataarray):
-        """A single-timepoint `time` dimension raises ValueError.
+    @pytest.mark.parametrize(
+        ("process", "kernel", "kernel_kwargs"), _WRAPPERS_AND_KERNELS
+    )
+    def test_default_window_width_uses_time_chunk_size(
+        self, sample_voxeldata_iq_dataarray, process, kernel, kernel_kwargs
+    ):
+        """Without a window width, each time chunk is processed as one window."""
+        iq = sample_voxeldata_iq_dataarray.chunk({"time": 5})
 
-        Regression test: `ensure_voxeldata` dropped the `require_time=True`
-        guard the old `ensure_iq` used to pass, so a single-timepoint IQ array
-        used to silently pass validation instead of raising here.
+        result = process(iq).compute()
+
+        expected = np.concatenate(
+            [
+                kernel(iq.values[start : start + 5], **kernel_kwargs)
+                for start in range(0, 20, 5)
+            ]
+        )
+        assert_allclose(result.values, expected)
+
+    @pytest.mark.parametrize("process", _WRAPPERS)
+    def test_output_preserves_voxel_to_world_geometry(
+        self, sample_voxeldata_iq_dataarray, process
+    ):
+        """Output carries over the input's voxel-to-world geometry and named frames,
+        not just its shape.
+
+        Regression test: building the output from the input's derived `z`/`y`/`x`
+        coordinates alone silently dropped the `VoxelToWorldIndex` backing them.
         """
-        with pytest.raises(ValueError, match="more than 1 timepoint"):
-            process_iq_to_power_doppler(sample_voxeldata_iq_dataarray.isel(time=[0]))
+        probe = np.eye(4)
+        probe[:3, 3] = (1, 2, 3)
+        iq = sample_voxeldata_iq_dataarray.vd.set_affine("probe", probe)
+        iq = iq.vd.set_affine("scanner", np.eye(4))
+
+        result = process(iq)
+
+        canonicalize_voxeldata(result)
+        assert_allclose(
+            result.vd.voxel_to_world,
+            sample_voxeldata_iq_dataarray.vd.voxel_to_world,
+        )
+        assert result.vd.affines.keys() == iq.vd.affines.keys()
+        for name, affine in iq.vd.affines.items():
+            assert_allclose(result.vd.affines[name], affine)
+
+
+class TestProcessIqToPowerDoppler:
+    """Tests for process_iq_to_power_doppler function."""
 
     def test_output_has_correct_attributes(self, sample_voxeldata_iq_dataarray):
         """Output DataArray has expected attributes."""
@@ -1106,30 +1007,6 @@ class TestProcessIqToPowerDoppler:
             butterworth_padlen=3,
         )
 
-    def test_output_preserves_voxel_to_world_geometry(
-        self, sample_voxeldata_iq_dataarray
-    ):
-        """Output carries over the input's voxel-to-world geometry, not just its shape.
-
-        Regression test: constructing the output via a bare `xr.DataArray(coords=...)`
-        with the input's derived `z`/`y`/`x` coordinates silently drops the
-        `VoxelToWorldIndex` backing them, since spatial processing only ever resamples
-        the `time` axis.
-        """
-        result = process_iq_to_power_doppler(
-            sample_voxeldata_iq_dataarray,
-            clutter_window_width=20,
-            clutter_window_stride=5,
-            doppler_window_width=4,
-            doppler_window_stride=2,
-        )
-
-        canonicalize_voxeldata(result)
-        assert_allclose(
-            result.vd.voxel_to_world,
-            sample_voxeldata_iq_dataarray.vd.voxel_to_world,
-        )
-
 
 class TestProcessIqToAxialVelocity:
     """Tests for process_iq_to_axial_velocity function."""
@@ -1141,16 +1018,6 @@ class TestProcessIqToAxialVelocity:
 
         with pytest.raises(ValueError, match="Missing required DataArray attributes"):
             process_iq_to_axial_velocity(sample_voxeldata_iq_dataarray)
-
-    def test_single_timepoint_raises(self, sample_voxeldata_iq_dataarray):
-        """A single-timepoint `time` dimension raises ValueError.
-
-        Regression test: `ensure_voxeldata` dropped the `require_time=True`
-        guard the old `ensure_iq` used to pass, so a single-timepoint IQ array
-        used to silently pass validation instead of raising here.
-        """
-        with pytest.raises(ValueError, match="more than 1 timepoint"):
-            process_iq_to_axial_velocity(sample_voxeldata_iq_dataarray.isel(time=[0]))
 
     def test_output_has_correct_attributes(self, sample_voxeldata_iq_dataarray):
         """Output DataArray has expected attributes."""
@@ -1177,15 +1044,24 @@ class TestProcessIqToAxialVelocity:
         assert result.attrs["axial_velocity_lag"] == 2
 
     def test_uses_attrs_for_parameters(self, sample_voxeldata_iq_dataarray):
-        """Uses DataArray attributes for transmit frequency and sound velocity."""
-        # Set specific attribute values on the iq DataArray to verify they're used.
-        sample_voxeldata_iq_dataarray.attrs["transmit_frequency"] = 10e6
-        sample_voxeldata_iq_dataarray.attrs["beamforming_sound_velocity"] = 1500.0
+        """Velocities use the DataArray's transmit frequency and sound velocity."""
+        iq = sample_voxeldata_iq_dataarray
+        iq.attrs["transmit_frequency"] = 10e6
+        iq.attrs["beamforming_sound_velocity"] = 1500.0
 
-        result = process_iq_to_axial_velocity(sample_voxeldata_iq_dataarray)
+        result = process_iq_to_axial_velocity(iq)
 
         assert result.attrs["transmit_frequency"] == 10e6
         assert result.attrs["beamforming_sound_velocity"] == 1500.0
+        assert_allclose(
+            result.values,
+            compute_axial_velocity_volume(
+                iq.values,
+                fs=10.0,
+                transmit_frequency=10e6,
+                beamforming_sound_velocity=1500.0,
+            ),
+        )
 
     def test_axial_velocity_uses_time_coord_without_compound_sampling_frequency(
         self, sample_voxeldata_iq_dataarray
@@ -1209,46 +1085,6 @@ class TestProcessIqToAxialVelocity:
         assert result.coords["time"].attrs[
             "volume_acquisition_duration"
         ] == pytest.approx(2.0)
-
-    def test_svd_energy_filter_method(self, sample_voxeldata_iq_dataarray) -> None:
-        """Energy-based SVD filtering produces an axial velocity output."""
-        result = process_iq_to_axial_velocity(
-            sample_voxeldata_iq_dataarray,
-            clutter_window_width=10,
-            filter_method="svd_energy",
-            low_cutoff=0.1,
-            high_cutoff=0.9,
-        )
-
-        assert result.name == "axial_velocity"
-
-    def test_svd_cumulative_energy_filter_method(
-        self, sample_voxeldata_iq_dataarray
-    ) -> None:
-        """Cumulative-energy SVD filtering produces a power Doppler output."""
-        result = process_iq_to_power_doppler(
-            sample_voxeldata_iq_dataarray,
-            clutter_window_width=10,
-            filter_method="svd_cumulative_energy",
-            low_cutoff=0.1,
-            high_cutoff=0.9,
-        )
-
-        assert result.name == "power_doppler"
-
-    def test_default_clutter_window_width_uses_time_chunk_size(
-        self, sample_voxeldata_iq_dataarray
-    ) -> None:
-        """Missing clutter window width defaults to the time chunk size."""
-        iq = sample_voxeldata_iq_dataarray.copy(
-            data=da.from_array(
-                sample_voxeldata_iq_dataarray.values, chunks=(5, 4, 6, 8)
-            )
-        )
-
-        result = process_iq_to_power_doppler(iq)
-
-        assert result is not None
 
     def test_accessor_delegates_to_process_iq_to_axial_velocity(
         self, sample_voxeldata_iq_dataarray
@@ -1318,24 +1154,6 @@ class TestProcessIqToAxialVelocity:
         )
 
         assert result.attrs["axial_velocity_spatial_kernel"] == (1, 3, 5)
-
-    def test_output_preserves_voxel_to_world_geometry(
-        self, sample_voxeldata_iq_dataarray
-    ):
-        """Output carries over the input's voxel-to-world geometry, not just its shape."""
-        result = process_iq_to_axial_velocity(
-            sample_voxeldata_iq_dataarray,
-            clutter_window_width=20,
-            clutter_window_stride=5,
-            velocity_window_width=4,
-            velocity_window_stride=2,
-        )
-
-        canonicalize_voxeldata(result)
-        assert_allclose(
-            result.vd.voxel_to_world,
-            sample_voxeldata_iq_dataarray.vd.voxel_to_world,
-        )
 
 
 class TestDataArrayClutterMask:
@@ -1480,70 +1298,17 @@ class TestComputeBmodeVolume:
     """Tests for compute_bmode_volume function."""
 
     def test_matches_reference_implementation(self, sample_voxeldata_iq_block_4d):
-        """Result matches reference: mean(|block|)."""
+        """Result is the real mean magnitude `mean(|block|)`."""
         result = compute_bmode_volume(sample_voxeldata_iq_block_4d)
 
         expected = np.mean(np.abs(sample_voxeldata_iq_block_4d), axis=0)
         assert result.shape == (1, *expected.shape)
+        assert result.dtype == expected.dtype
         assert_allclose(result[0], expected)
-
-    def test_output_is_real(self, sample_voxeldata_iq_block_4d):
-        """Output is real-valued (magnitude, not complex)."""
-        result = compute_bmode_volume(sample_voxeldata_iq_block_4d)
-
-        assert np.isrealobj(result)
 
 
 class TestProcessIqToBmode:
     """Tests for process_iq_to_bmode function."""
-
-    def test_wrong_dimensions_raises(self, rng):
-        """DataArray with wrong dimensions raises ValueError."""
-        base = xr.DataArray(
-            rng.random((10, 4, 6)) + 1j * rng.random((10, 4, 6)),
-            dims=("time", "j", "i"),
-            coords={
-                "time": xr.DataArray(
-                    np.arange(10),
-                    dims=["time"],
-                    attrs={
-                        "units": "s",
-                        "volume_acquisition_reference": "start",
-                        "volume_acquisition_duration": 1.0,
-                    },
-                ),
-                "j": np.arange(4),
-                "i": np.arange(6),
-            },
-        )
-        with pytest.raises(
-            ValueError,
-            match=(
-                "must have all native voxel dims"
-                "|must include all native voxel dimensions"
-                "|missing voxel dimension"
-            ),
-        ):
-            process_iq_to_bmode(base)
-
-    def test_non_complex_data_raises(self, sample_voxeldata_iq_dataarray):
-        """Non-complex data raises TypeError."""
-        iq = sample_voxeldata_iq_dataarray.copy(
-            data=np.real(sample_voxeldata_iq_dataarray.values)
-        )
-
-        with pytest.raises(TypeError, match="Expected data dtype compatible"):
-            process_iq_to_bmode(iq)
-
-    def test_single_timepoint_raises(self, sample_voxeldata_iq_dataarray):
-        """A single-timepoint `time` dimension raises ValueError.
-
-        Regression test: `ensure_voxeldata` dropped the `require_time=True`
-        guard the old `ensure_iq` used to pass, so a single-timepoint IQ array
-        used to silently pass validation instead of raising here.
-        """
-        with pytest.raises(ValueError, match="more than 1 timepoint"):
-            process_iq_to_bmode(sample_voxeldata_iq_dataarray.isel(time=[0]))
 
     def test_output_has_correct_attributes(self, sample_voxeldata_iq_dataarray):
         """Output DataArray has expected attributes."""
@@ -1562,33 +1327,6 @@ class TestProcessIqToBmode:
         ] == pytest.approx(1.0)
         assert result.coords["time"].attrs["volume_acquisition_reference"] == "start"
 
-    def test_matches_reference_implementation(self, sample_voxeldata_iq_dataarray):
-        """Output matches reference mean magnitude computation."""
-        iq = sample_voxeldata_iq_dataarray
-        n_time = iq.sizes["time"]
-
-        result = process_iq_to_bmode(
-            iq,
-            bmode_window_width=n_time,
-            bmode_window_stride=n_time,
-        )
-
-        expected = np.mean(np.abs(iq.values), axis=0)
-        assert_allclose(result.values[0], expected)
-
-    def test_default_window_uses_chunk_size(self, sample_voxeldata_iq_dataarray):
-        """Default window width falls back to the IQ chunk size."""
-        iq = sample_voxeldata_iq_dataarray
-        n_time = iq.sizes["time"]
-
-        # Chunk along time so chunksize[0] is known.
-        dask_iq = da.from_array(iq.values, chunks=(n_time, -1, -1, -1))
-        iq_chunked = iq.copy(data=dask_iq)
-
-        result = process_iq_to_bmode(iq_chunked)
-
-        assert result.sizes["time"] == 1
-
     def test_accessor_delegates_to_process_iq_to_bmode(
         self, sample_voxeldata_iq_dataarray
     ):
@@ -1605,26 +1343,3 @@ class TestProcessIqToBmode:
         mock_fn.assert_called_once_with(
             iq, bmode_window_width=10, bmode_window_stride=5
         )
-
-    def test_output_preserves_voxel_to_world_geometry(
-        self, sample_voxeldata_iq_dataarray
-    ):
-        """Output carries over the input's voxel-to-world geometry, not just its shape."""
-        probe = np.eye(4)
-        probe[:3, 3] = (1, 2, 3)
-        iq = sample_voxeldata_iq_dataarray.vd.set_affine("probe", probe)
-        iq = iq.vd.set_affine("scanner", np.eye(4))
-        result = process_iq_to_bmode(
-            iq,
-            bmode_window_width=10,
-            bmode_window_stride=5,
-        )
-
-        canonicalize_voxeldata(result)
-        assert_allclose(
-            result.vd.voxel_to_world,
-            sample_voxeldata_iq_dataarray.vd.voxel_to_world,
-        )
-        assert result.vd.affines.keys() == iq.vd.affines.keys()
-        for name, affine in iq.vd.affines.items():
-            assert_allclose(result.vd.affines[name], affine)

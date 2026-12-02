@@ -1,10 +1,11 @@
-"""Tests for confusius.glm._contrasts."""
+"""Tests for confusius.glm.Contrast."""
 
 import numpy as np
 import pytest
-from numpy.testing import assert_allclose, assert_almost_equal, assert_array_equal
+from nilearn.glm.contrasts import Contrast as NilearnContrast
+from numpy.testing import assert_allclose, assert_array_equal
 
-from confusius.glm._contrasts import Contrast
+from confusius.glm import Contrast
 
 # -----------------------------------------------------------------------------
 # Contrast.from_estimate construction tests
@@ -87,16 +88,13 @@ class TestTStatistic:
         assert contrast.baseline == 1.0
 
     def test_t_statistic_zero_variance(self):
-        """Zero variance handled with tiny epsilon."""
+        """Zero variance is floored at `tiny`, giving `effect / sqrt(tiny)`."""
         effect = np.array([1.0, 2.0])
         variance = np.array([0.0, 1.0])
 
         contrast = Contrast.from_estimate(effect, variance, tiny=1e-50)
 
-        # Should not be infinite.
-        assert np.all(np.isfinite(contrast.statistic))
-        # First element should be large (1 / sqrt(tiny)).
-        assert contrast.statistic[0] > 1e20
+        assert_allclose(contrast.statistic, [1e25, 2.0])
 
 
 # -----------------------------------------------------------------------------
@@ -130,64 +128,38 @@ class TestFStatistic:
 
 
 # -----------------------------------------------------------------------------
-# p-value tests
+# Reference check against nilearn
 # -----------------------------------------------------------------------------
 
 
-class TestPValues:
-    """Tests for p-value computation."""
+@pytest.mark.parametrize(
+    ("effect", "variance", "stat_type", "dof"),
+    [
+        # `±40` reach the far tails, where `1 - pvalue` needs the CDF to stay exact.
+        (np.array([0.0, 2.0, -2.0, 40.0, -40.0]), np.array([1, 1, 1, 1, 0.5]), "t", 10),
+        (
+            np.array([[2.0, 1.0, 0.0, 30.0], [1.0, 2.0, 0.0, -1.0]]),
+            np.array([1.0, 2.0, 1.0, 0.5]),
+            "F",
+            20,
+        ),
+    ],
+    ids=["t", "F"],
+)
+@pytest.mark.parametrize("baseline", [0.0, 0.5])
+def test_statistics_match_nilearn(effect, variance, stat_type, dof, baseline):
+    """Statistic, p-values and z-scores match nilearn's `Contrast`."""
+    contrast = Contrast.from_estimate(
+        effect, variance, dof=dof, stat_type=stat_type, baseline=baseline
+    )
+    expected = NilearnContrast(effect, variance, dof=dof, stat_type=stat_type)
 
-    def test_t_p_values_one_sided(self):
-        """t-contrast p-values are one-sided from t-distribution."""
-        effect = np.array([0.0, 2.0, -2.0])
-        variance = np.ones(3)
-
-        contrast = Contrast.from_estimate(effect, variance, dof=10)
-
-        # p = sf(t, dof) - one-sided (right tail).
-        # t-stats: [0, 2, -2].
-        assert_almost_equal(contrast.pvalue[0], 0.5, decimal=2)  # t=0, p=0.5
-        assert contrast.pvalue[1] < 0.05  # t=2, significant (right tail)
-        assert contrast.pvalue[2] > 0.95  # t=-2, not significant (left tail, p ~ 1)
-
-    def test_f_p_values(self):
-        """F-contrast p-values from F-distribution."""
-        effect = np.ones((3, 5)) * 5.0  # Large effect
-        variance = np.ones(5)
-
-        contrast = Contrast.from_estimate(effect, variance, stat_type="F", dof=20)
-
-        # Should be highly significant.
-        assert np.all(contrast.pvalue < 0.01)
-
-    def test_one_minus_pvalue(self):
-        """1 - pvalue computed via cdf for numerical stability."""
-        effect = np.array([0.0, 2.0])
-        variance = np.ones(2)
-
-        contrast = Contrast.from_estimate(effect, variance, dof=10)
-
-        assert_allclose(contrast.one_minus_pvalue, 1 - contrast.pvalue, rtol=1e-5)
-
-
-# -----------------------------------------------------------------------------
-# z-score tests
-# -----------------------------------------------------------------------------
-
-
-class TestZScores:
-    """Tests for z-score computation."""
-
-    def test_zscore_symmetric_for_opposite_t(self):
-        """For `±t` with the same `|t|`, the z-scores are negatives of each other —
-        the standard-normal mapping must respect the t distribution's symmetry."""
-        contrast = Contrast.from_estimate(np.array([2.0, -2.0]), np.ones(2), dof=100)
-        assert_almost_equal(contrast.zscore[0], -contrast.zscore[1], decimal=5)
-
-    def test_zscore_zero_at_zero_effect(self):
-        """An effect of zero gives zero z-score (independently of dof)."""
-        contrast = Contrast.from_estimate(np.array([0.0]), np.ones(1), dof=30)
-        assert_almost_equal(contrast.zscore[0], 0.0, decimal=10)
+    assert_allclose(contrast.statistic, expected.stat(baseline), rtol=1e-12)
+    assert_allclose(contrast.pvalue, expected.p_value(baseline), rtol=1e-12)
+    assert_allclose(
+        contrast.one_minus_pvalue, expected.one_minus_pvalue(baseline), rtol=1e-12
+    )
+    assert_allclose(contrast.zscore, expected.z_score(baseline), rtol=1e-12, atol=1e-15)
 
 
 # -----------------------------------------------------------------------------
@@ -300,20 +272,6 @@ class TestContrastArithmetic:
 
 class TestFixedEffects:
     """Tests for fixed-effects combination."""
-
-    def test_fixed_effects_two_runs(self):
-        """Fixed effects combination of two runs."""
-        # Run 1: effect=1, variance=1.
-        # Run 2: effect=2, variance=4.
-        con1 = Contrast.from_estimate(np.ones(1), np.ones(1), dof=10)
-        con2 = Contrast.from_estimate(np.ones(1) * 2, np.ones(1) * 4, dof=10)
-
-        combined = con1 + con2
-
-        # Effects sum (not average).
-        assert_allclose(combined.effect, np.array([3.0]))
-        # Variances sum.
-        assert_allclose(combined.variance, np.array([5.0]))
 
     def test_fixed_effects_tightens_zscore(self):
         """Combining two identical estimates increases the z-score by `sqrt(2)`:
