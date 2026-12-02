@@ -2205,6 +2205,28 @@ class TestResampleLike:
         assert "time" not in result.dims
         assert_allclose(result.values, expected.values)
 
+    def test_reference_selected_from_moving_time_series(
+        self, sample_voxeldata_2dt_registration
+    ):
+        """A frame selected from `moving` as `reference` keeps `moving`'s time.
+
+        Regression test: a `reference` with a scalar `time` coordinate raised
+        "dimension 'time' already exists as a scalar variable" for a `moving` with a
+        `time` dimension, and leaked its scalar `time` into the output for a
+        `moving` without one.
+        """
+        moving = sample_voxeldata_2dt_registration
+        reference = moving.isel(time=0)
+
+        result = resample_like(moving, reference, np.eye(4))
+        assert_array_equal(result.coords["time"].values, moving.coords["time"].values)
+        assert_allclose(result.values, moving.values)
+
+        moving_frame = moving.isel(time=0, drop=True)
+        result_frame = resample_like(moving_frame, reference, np.eye(4))
+        assert "time" not in result_frame.coords
+        assert_allclose(result_frame.values, moving_frame.values)
+
     def test_default_interpolation_is_auto_for_integer_dtype(
         self, sample_voxeldata_2d_registration
     ):

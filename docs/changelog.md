@@ -167,6 +167,11 @@ Current development version for the next ConfUSIus release.
   atlas resampled onto a grid whose voxel axes are permuted relative to the world
   axes. Every vertex was kept, duplicated
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- `resample_like` accepts a reference selected from a time series with a scalar
+  index, such as `data.isel(time=0)`: the output keeps the moving data's own time.
+  It raised for a moving time series, and gained the reference's scalar `time`
+  otherwise
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
 ### :frame_photo: Napari plugin
 
