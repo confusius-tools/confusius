@@ -100,3 +100,13 @@ class TestOnLoadReturned:
 
         assert len(viewer.layers) == 1
         assert isinstance(viewer.layers[0], Image)
+
+    def test_several_arrays_add_one_layer_each(
+        self, data_panel, viewer, sample_voxeldata_3d, sample_roi_labels
+    ) -> None:
+        """A store holding several variables is added as one layer per variable."""
+        from napari.layers import Image, Labels
+
+        data_panel._on_load_returned([sample_voxeldata_3d, sample_roi_labels])
+
+        assert [type(layer) for layer in viewer.layers] == [Image, Labels]

@@ -29,7 +29,7 @@ without leaving the viewer.
 Use **Load Data** for both fUSI files and behavioral videos. When loading fUSI files,
 enable **Load lazily** beforehand to keep large fUSI arrays Dask-backed. This option is
 disabled for video paths, since videos already decode frames on demand. Zarr stores
-must hold a single data variable, and
+holding several variables, such as atlases, open as one layer per variable, and
 [multi-pose recordings](overview.md#multi-pose-recordings) open as one layer per pose.
 
 !!! info "Time overlay"

@@ -24,8 +24,7 @@ from qtpy.QtWidgets import (
 )
 
 from confusius._napari._video._video_panel import VideoPanel
-from confusius._utils.napari import infer_layer_type
-from confusius.io import load
+from confusius._utils.napari import infer_layer_type, load_voxeldata_arrays
 from confusius.plotting.napari import plot_napari
 
 if TYPE_CHECKING:
@@ -37,7 +36,7 @@ _VIDEO_EXTENSIONS = (".mp4", ".mov", ".avi")
 
 
 @thread_worker
-def _load_file(path: Path, lazy: bool) -> xr.DataArray:
+def _load_file(path: Path, lazy: bool) -> list[xr.DataArray]:
     """Load a fUSI data file in a background thread.
 
     Parameters
@@ -45,13 +44,18 @@ def _load_file(path: Path, lazy: bool) -> xr.DataArray:
     path : Path
         Path to a `.nii`, `.nii.gz`, `.scan`, `.raw`, or `.zarr` file/directory.
     lazy : bool
-        Whether to return a lazy (Dask-backed) array without computing.
-    """
+        Whether to return lazy (Dask-backed) arrays without computing.
 
-    da = load(path)
+    Returns
+    -------
+    list[xarray.DataArray]
+        The file's array, or one array per variable for a Zarr store holding several,
+        such as an atlas.
+    """
+    arrays = list(load_voxeldata_arrays(path).values())
     if not lazy:
-        da = da.compute()
-    return da
+        arrays = [da.compute() for da in arrays]
+    return arrays
 
 
 class _FileOrDirDialog(QFileDialog):
@@ -222,15 +226,17 @@ class DataPanel(QWidget):
         worker.errored.connect(self._on_load_error)
         worker.start()
 
-    def _on_load_returned(self, da: xr.DataArray) -> None:
+    def _on_load_returned(self, loaded: xr.DataArray | list[xr.DataArray]) -> None:
+        arrays = [loaded] if isinstance(loaded, xr.DataArray) else loaded
         try:
             # Capture warnings from plot_napari (e.g. non-uniform spacing) and re-emit
             # them as napari notifications so they appear in the UI.
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
-                _viewer, _layers = plot_napari(
-                    da, viewer=self.viewer, layer_type=infer_layer_type(da.dtype)
-                )
+                for da in arrays:
+                    plot_napari(
+                        da, viewer=self.viewer, layer_type=infer_layer_type(da.dtype)
+                    )
             for w in caught:
                 if issubclass(w.category, UserWarning):
                     show_warning(str(w.message))

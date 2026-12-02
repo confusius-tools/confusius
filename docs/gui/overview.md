@@ -89,10 +89,10 @@ CLI:
 confusius --lazy path/to/data.zarr
 ```
 
-A Zarr store must hold a single data variable. Stores with several, such as atlases
-written by [`save_atlas`][confusius.io.save_atlas], are not opened by the plugin: load
-them in Python and display a variable with
-[`plot_napari`][confusius.plotting.plot_napari].
+A Zarr store holding several variables, such as an atlas written by
+[`save_atlas`][confusius.io.save_atlas], opens as one layer per variable, named after
+the file with a `[<variable>]` suffix. Images are added first, so label maps such as
+the atlas annotation are drawn on top.
 
 ### Multi-pose recordings
 

@@ -181,21 +181,28 @@ class TestReadIconeusRawGating:
 class TestReaderLayerData:
     """The ReaderFunction returns physically correct napari LayerData."""
 
-    def test_multivariable_store_loads_first_variable(self, zarr_3d_path: Path) -> None:
-        """The reader explicitly selects its first variable for VoxelData loading."""
-        with xr.open_zarr(zarr_3d_path) as stored:
-            dataset = stored.load()
-        first_name = next(iter(dataset.data_vars))
-        dataset["another"] = dataset[first_name] + 100
-        dataset["another"].attrs = dataset[first_name].attrs.copy()
-        dataset.to_zarr(zarr_3d_path, mode="w")
-        with xr.open_zarr(zarr_3d_path) as stored:
-            expected = stored[next(iter(stored.data_vars))].values
-        reader = read_zarr(str(zarr_3d_path))
+    def test_multivariable_store_gives_one_layer_per_variable(
+        self, tmp_path: Path, sample_voxeldata_3d: xr.DataArray
+    ) -> None:
+        """Every VoxelData variable of a store becomes a layer named after it."""
+        import voxeldata
+
+        path = tmp_path / "pair.zarr"
+        labels = (sample_voxeldata_3d > sample_voxeldata_3d.mean()).astype("int32")
+        voxeldata.save(
+            xr.Dataset({"power": sample_voxeldata_3d, "labels": labels}), path
+        )
+
+        reader = read_zarr(str(path))
         assert reader is not None
-        layers = reader(str(zarr_3d_path))
-        assert len(layers) == 1
-        npt.assert_array_equal(layers[0][0], expected)
+        layers = reader(str(path))
+
+        assert [(layer[1]["name"], layer[2]) for layer in layers] == [
+            ("pair.zarr [power]", "image"),
+            ("pair.zarr [labels]", "labels"),
+        ]
+        npt.assert_array_equal(layers[0][0], sample_voxeldata_3d.values)
+        npt.assert_array_equal(layers[1][0], labels.values)
 
     def test_3d_scale_and_translate(self, zarr_3d_path: Path) -> None:
         """3D scale matches fusi.spacing; translate matches fusi.origin; layer type is image."""

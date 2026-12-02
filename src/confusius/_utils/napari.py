@@ -2,6 +2,7 @@
 
 import warnings
 from collections import defaultdict
+from pathlib import Path
 from typing import Any, Literal, cast
 
 import numpy as np
@@ -20,6 +21,49 @@ from confusius._utils.coordinates import (
     get_coordinate_spacings_best_effort,
 )
 from confusius._utils.stack import find_stack_level
+
+
+def load_voxeldata_arrays(path: str | Path) -> dict[str, xr.DataArray]:
+    """Load every VoxelData array a file holds, keyed by layer name.
+
+    Most files hold one array, named after the file. A Zarr store holding several
+    VoxelData variables, such as an atlas, gives one array per variable, named
+    `"<file> [<variable>]"`, with images before label maps.
+
+    Parameters
+    ----------
+    path : str or pathlib.Path
+        File or Zarr store to load with [`confusius.load`][confusius.load].
+
+    Returns
+    -------
+    dict[str, xarray.DataArray]
+        Loaded arrays keyed by the name to give their napari layers.
+    """
+    from confusius.io import load
+
+    path = Path(path)
+    name = path.name
+    if name.endswith(".zarr"):
+        with xr.open_zarr(path) as stored:
+            dtypes = {
+                str(variable): data.dtype
+                for variable, data in stored.data_vars.items()
+                if "voxel_to_world" in data.attrs
+            }
+        # Images first, so that label maps such as an atlas annotation are added
+        # last and drawn on top of them.
+        variables = sorted(
+            dtypes, key=lambda variable: infer_layer_type(dtypes[variable]) == "labels"
+        )
+        if len(variables) > 1:
+            return {
+                f"{name} [{variable}]": load(path, variable=variable)
+                for variable in variables
+            }
+        if variables:
+            return {name: load(path, variable=variables[0])}
+    return {name: load(path)}
 
 
 def infer_layer_type(dtype: npt.DTypeLike) -> Literal["image", "labels"]:
