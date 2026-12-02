@@ -62,7 +62,7 @@ def _load_angio_for_registration(session: str) -> xr.DataArray:
         / f"sub-rat75_ses-{session}_acq-{acq}_rec-minframe2d_pwd.nii.gz"
     )
     angio = cf.load(path).fusi.scale.db().compute()
-    return angio.vd.apply(angio.vd.affines["world_to_qform"])
+    return angio.vd.apply("world_to_qform")
 
 
 fixed = _load_angio_for_registration(sessions[0])
@@ -93,7 +93,7 @@ _ = cf.plotting.plot_composite(fixed, moving, bg_color=bg_color)
 # sessions. [`register_volume`][confusius.registration.register_volume] returns three
 # values:
 #
-# 1. the moving image (only aligned to the fixed grid if `resample=True` is used);
+# 1. the moving image, resampled onto the fixed grid (the default, `resample=True`);
 # 2. the rigid transform matrix that maps fixed-world coordinates to moving-world
 #    coordinates;
 # 3. a [`RegistrationDiagnostics`][confusius.registration.RegistrationDiagnostics]
@@ -239,8 +239,9 @@ _ = ax.set_title(diagnostics_bspline.stop_condition)
 # [`sample_displacement_field_like`][confusius.registration.sample_displacement_field_like],
 # which returns one displacement vector per voxel of the reference grid.
 # Sampling `bspline_transform` includes the rigid pre-affine it was initialized with,
-# giving the *combined* rigid + B-spline warp; dropping that pre-affine leaves only the
-# *local* B-spline deformation.
+# stored in `bspline_transform.vd.affines["bspline_initialization"]`, giving the
+# *combined* rigid + B-spline warp; removing that frame leaves only the *local*
+# B-spline deformation.
 #
 # The sampled field follows the pull convention (fixed-to-moving): at each fixed-grid
 # point it indicates where to look in `moving`. That is correct for warping, but less
@@ -255,9 +256,9 @@ composite_field = cf.registration.sample_displacement_field_like(
     bspline_transform, fixed
 )
 
-# Local-only field: copy the transform and drop the rigid pre-affine before sampling.
-local_bspline = bspline_transform.copy()
-local_bspline.attrs = {**local_bspline.attrs, "affines": {}}
+# Local-only field: drop the rigid pre-affine, stored as a named frame, before
+# sampling.
+local_bspline = bspline_transform.vd.remove_affine("bspline_initialization")
 local_field = cf.registration.sample_displacement_field_like(local_bspline, fixed)
 
 # For display, invert the pull fields so the arrows show apparent motion toward

@@ -81,29 +81,45 @@ multipose
 #     time length and voxel grid. [`stack_poses`][confusius.multipose.stack_poses]
 #     preserves each pose's geometry and, when timestamps differ, its `(time, pose)`
 #     time coordinate. By default, pose labels are `0, 1, ...`; pass `pose=[...]` to
-#     provide your own labels.
+#     provide your own. Labels can be any unique values, such as
+#     `["left", "center", "right"]`.
 
 # %% [markdown]
-# Looking at each pose's origin confirms they sit at different physical positions along
-# the elevation axis (`z`), stepped by about 1 mm. Their time origins gives us their
-# offset start times.
+# ## Geometry of a multi-pose array
+#
+# In ConfUSIus, `pose` is always a geometry dimension: the array carries one
+# voxel-to-world affine per pose.
+# [`.vd.geometry_dims`][voxeldata.accessors.VoxelDataAccessor.geometry_dims] names the
+# dimensions the geometry depends on, and
+# [`.vd.voxel_to_world`][voxeldata.accessors.VoxelDataAccessor.voxel_to_world] returns
+# the affines stacked along `pose`.
 
 # %%
-origins = [multipose.isel(pose=p).vd.origin for p in range(multipose.sizes["pose"])]
-for dim in ("z", "y", "x"):
-    print(f"{dim} origins:", tuple(round(origin[dim], 2) for origin in origins))
-print("time origins:", tuple(multipose.time.isel(time=0).values.round(2)))
+print("geometry dimensions:", multipose.vd.geometry_dims)
+print("voxel-to-world shape:", multipose.vd.voxel_to_world.shape)
 
 # %% [markdown]
-# ## Pose-transparent vs. pose-specific geometry
-#
-# Some geometry queries are well-defined without picking a pose. For example, when
-# voxel spacing is identical across poses,
+# Some geometry queries are well-defined without picking a pose. When voxel spacing is
+# identical across poses,
 # [`.vd.spacing`][voxeldata.accessors.VoxelDataAccessor.spacing] works directly on the
 # multi-pose array.
+# [`.vd.bounding_box`][voxeldata.accessors.VoxelDataAccessor.bounding_box] and
+# [`.vd.geometry_center`][voxeldata.accessors.VoxelDataAccessor.geometry_center]
+# describe the region enclosing all poses.
+
+# %%
+z_min, z_max = multipose.vd.bounding_box["z"]
+print("spacing (pose-transparent):", multipose.vd.spacing)
+print(f"z extent of all poses: {z_min:.2f} to {z_max:.2f} {multipose.vd.world_units}")
+
+# %% [markdown]
+# Origin and direction, however, are inherently single-grid concepts, so `.vd.origin`
+# and `.vd.direction` require selecting a scalar pose first. So does the time step
+# `.vd.dt`, because each pose has its own timestamps in this recording.
 #
-# Origin and direction, however, are inherently single-grid concepts, so they require
-# selecting a scalar pose first.
+# Looking at each pose's origin confirms they sit at different physical positions along
+# the elevation axis (`z`), stepped by about 1 mm. Their time origins give us their
+# offset start times.
 #
 # !!! warning "World-coordinate `.sel()` requires a scalar pose"
 #     `.sel(z=..., y=..., x=...)` raises `ValueError` on pose-dependent data unless
@@ -112,13 +128,11 @@ print("time origins:", tuple(multipose.time.isel(time=0).values.round(2)))
 #     ConfUSIus never resamples poses onto a shared grid implicitly.
 
 # %%
-pose0_origin = multipose.isel(pose=0).vd.origin
-pose3_origin = multipose.isel(pose=3).vd.origin
-print("spacing (pose-transparent):", multipose.vd.spacing)
-print("z origins (pose 0, 3):", (pose0_origin["z"], pose3_origin["z"]))
-print(
-    "time origins (pose 0, 3):", tuple(multipose.time.isel(time=0, pose=[0, 3]).values)
-)
+origins = [multipose.isel(pose=p).vd.origin for p in range(multipose.sizes["pose"])]
+for dim in ("z", "y", "x"):
+    print(f"{dim} origins:", tuple(round(origin[dim], 2) for origin in origins))
+print("time origins:", tuple(multipose.time.isel(time=0).values.round(2)))
+print("time step (pose 0):", round(multipose.isel(pose=0).vd.dt, 2))
 
 # %% [markdown]
 # ## Visualize each pose
@@ -150,7 +164,11 @@ plotter = cf.plotting.plot_volume(
 # Use the same `{chunk}` placeholder with
 # [`confusius.save`][confusius.save] to write one NIfTI file and
 # JSON sidecar per pose, preserving each pose's geometry and timing. Chunk indices come
-# from the `pose` labels, which must be unique non-negative integers.
+# from the `pose` labels, which must be unique non-negative integers for this format.
+# Relabel other poses first with
+# [`.vd.assign_geometry_coords`][voxeldata.accessors.VoxelDataAccessor.assign_geometry_coords],
+# e.g. `multipose.vd.assign_geometry_coords(pose=[0, 1, 2, 3])`. Do not relabel a
+# geometry dimension with Xarray's `assign_coords`, which does not update the geometry.
 #
 # This demonstration saves only the first ten frames to a temporary directory to keep
 # the example quick and avoid leaving files behind.

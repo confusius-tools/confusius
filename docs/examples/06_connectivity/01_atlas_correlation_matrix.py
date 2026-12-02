@@ -65,7 +65,7 @@ moving
 
 # %% [markdown]
 # We don't describe the registration process here to keep the notebook focused on
-# seed-based connectivity, but the key steps are:
+# regional connectivity, but the key steps are:
 #
 # - Get an initial affine transform using napari's "Transform" tool.
 # - Use [`register_volume`][confusius.registration.register_volume] to refine the
@@ -165,8 +165,8 @@ sides = ["left"] * len(region_acronyms) + ["right"] * len(region_acronyms)
 masks = atlas_native.atlas.get_masks(region_acronyms * 2, sides=sides)
 
 signals = data.vd.extract_with_labels(masks, reduction="mean")
-# extract_with_labels does not guarantee any particular region order, so reindex
-# explicitly into the left-right sweep computed above.
+# Regions come back in the order of the mask layers; reorder them into the left-right
+# sweep computed above.
 signals = signals.sel(region=region_order)
 
 signals
@@ -205,8 +205,9 @@ connectivity = cf.connectivity.ConnectivityMatrix(kind="correlation").fit_transf
 # contiguous blocks of regions with colored strips—handy here to keep track of which
 # brain area each region belongs to without cluttering the plot with per-region colors.
 # `group_colors` lets us reuse the atlas's own official colors for each area, computed
-# above from `atlas.lookup`, instead of arbitrary ones. The default diverging colormap
-# follows `bg_color`: `"coolwarm"` on a light background, `"berlin"` on a dark one.
+# above from `atlas.atlas.lookup`, instead of arbitrary ones. The default diverging
+# colormap follows `bg_color`: `"coolwarm"` on a light background, `"berlin"` on a dark
+# one.
 
 # %% tags=["thumbnail"]
 fig, ax = cf.plotting.plot_matrix(

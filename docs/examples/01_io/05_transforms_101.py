@@ -3,9 +3,9 @@
 #
 # A VoxelData array stores values on a voxel grid positioned in world space by a
 # [voxel-to-world affine](../../../user-guide/voxeldata.md#world-space). The
-# [`.fusi`][confusius.xarray.FUSIAccessor] accessor lets you translate, rotate, zoom,
-# and flip that grid by updating its affine. **The data values are not resampled**:
-# resampling occurs when plotting (e.g.,
+# [`.vd`][voxeldata.accessors.VoxelDataAccessor] accessor lets you translate, rotate,
+# zoom, and flip that grid by updating its affine. **The data values are not
+# resampled**: resampling occurs when plotting (e.g.,
 # [`plot_volume`][confusius.plotting.plot_volume]) or when requested explicitly
 # (e.g., [`resample_like`][confusius.registration.resample_like]).
 #
@@ -40,7 +40,7 @@ template = cf.datasets.fetch_template_pepe_mariani_2026().fusi.scale.power()
 slice_coords = template.sel(z=slice(5.8, 6.4)).z.values[:, 0, 0]
 
 # Pass a list so the plane keeps its k dimension and stays a VoxelData array.
-plane = template.sel(z=[slice_coords[3]], method="nearest")
+plane = template.sel(z=[slice_coords[3]])
 plane
 
 # %% [markdown]
@@ -89,7 +89,7 @@ _ = plotter.axes.ravel()[3].plot(
 # `z` axis. When transforms change the plane's `z` position, each template panel will
 # only show narrow intersections of the transformed plane. To help visualize the full 3D
 # geometry, we can plot the original and transformed planes in 3D. The 3D views will
-# show the original place in red, the transformed plane in cyan, and the transformation
+# show the original plane in red, the transformed plane in cyan, and the transformation
 # center in yellow. Rotation axes are also drawn as yellow arrows.
 
 # As in the composite plots, `+x` points right, `+y` down, and `+z` toward the viewer.
@@ -188,8 +188,6 @@ def plot_plane_in_3d(before, after, center=None, axis=None, thickness=5):
     ):
         setter(low, high)
     ax.invert_zaxis()
-    aspect = limits_max - limits_min
-    aspect[2] *= 0.8  # Compress the displayed y dimension.
     ax.set_box_aspect(limits_max - limits_min, zoom=0.85)
     ax.set_proj_type("ortho")
     ax.view_init(elev=25, azim=20)
@@ -419,8 +417,10 @@ _ = plot_plane_in_3d(hemisphere, flipped, center=center)
 #
 # Every transform returns a new DataArray with unchanged data values and voxel
 # labels (`k`, `j`, `i`). Only the voxel-to-world affine changes, along with the
-# world coordinates derived from it. The cells below confirm this and compare
-# the affines before and after zooming.
+# world coordinates derived from it. Named frames such as `world_to_sform` are
+# re-expressed at the same time, so each voxel keeps its position in those reference
+# spaces. The cells below confirm that the values are unchanged and compare the
+# affines before and after zooming.
 #
 # !!! warning "Transform order matters!"
 #     Transforms are not always commutative:
