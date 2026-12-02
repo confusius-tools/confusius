@@ -2777,7 +2777,9 @@ def save_nifti(
         If the array is not valid VoxelData, the output extension is unsupported,
         or a `pose` dimension is present without a `{chunk}` template. Also raised
         if the template does not contain exactly one filename placeholder, has no
-        `pose` dimension, or pose labels are not unique non-negative integers.
+        `pose` dimension, or pose labels are not unique non-negative integers, and
+        for any other geometry dimension (one affine per label), since a NIfTI file
+        stores a single affine.
 
     Notes
     -----
