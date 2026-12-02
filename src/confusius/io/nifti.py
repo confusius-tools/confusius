@@ -2627,7 +2627,8 @@ def convert_to_nifti(
     Raises
     ------
     ValueError
-        If the input is not valid VoxelData, has a `pose` dimension, uses world units
+        If the input is not valid VoxelData, has a `pose` dimension or any other
+        geometry dimension (one affine per label), uses world units
         that a NIfTI header cannot declare (anything but `"m"`, `"mm"`, or `"um"`),
         exceeds NIfTI's dimension limit, or requests an invalid affine or transform
         code.
@@ -2645,6 +2646,14 @@ def convert_to_nifti(
     >>> img, metadata = cf.io.convert_to_nifti(da)
     """
     data_array = canonicalize_voxeldata(data_array, allow_pose=False)
+    geometry_dims = data_array.vd.geometry_dims
+    if geometry_dims:
+        # A NIfTI header holds one affine, so stacked geometry has no faithful
+        # encoding; the header code would otherwise fail on the affine stack.
+        raise ValueError(
+            "A NIfTI file stores a single voxel-to-world affine, but the data has "
+            f"one per label of {geometry_dims!r}. Select a single label first."
+        )
     world_units = get_voxel_to_world_units(data_array)
     if world_units not in _CONFUSIUS_TO_NIFTI_SPACE_UNITS:
         # Without a spatial unit in the header, the file would reload as millimeters
