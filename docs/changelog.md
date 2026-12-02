@@ -163,6 +163,10 @@ Current development version for the next ConfUSIus release.
 - `plot_carpet` keeps every non-zero voxel of an integer label map. Even labels were
   dropped, and a map holding only even labels raised
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- `atlas.get_meshes(..., sides="left")` and `sides="right"` keep one hemisphere on an
+  atlas resampled onto a grid whose voxel axes are permuted relative to the world
+  axes. Every vertex was kept, duplicated
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
 ### :frame_photo: Napari plugin
 

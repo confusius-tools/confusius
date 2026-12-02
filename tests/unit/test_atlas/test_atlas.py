@@ -390,6 +390,31 @@ class TestGetMesh:
         np.testing.assert_array_equal(faces, [[0, 1, 2]])
         assert np.all(vertices[:, 2] >= 0.1)
 
+    @pytest.mark.parametrize("side", ["left", "right"])
+    def test_side_clipping_on_grid_with_permuted_voxel_axes(
+        self, atlas_ds: xr.Dataset, side: str
+    ) -> None:
+        """Resampling onto a grid whose voxel axes swap world z and y keeps the split.
+
+        Regression test: every vertex was kept, duplicated, for either side.
+        """
+        s = 0.05
+        reference = create_voxeldata(
+            np.zeros((6, 4, 8)),
+            dims=("k", "j", "i"),
+            voxel_to_world=[[0, s, 0, 0], [s, 0, 0, 0], [0, 0, s, 0], [0, 0, 0, 1]],
+        )
+        resampled = atlas_ds.atlas.resample_like(reference, np.eye(4))
+
+        ((vertices, faces),) = resampled.atlas.get_meshes(997, sides=side).values()
+        ((expected_vertices, expected_faces),) = atlas_ds.atlas.get_meshes(
+            997, sides=side
+        ).values()
+
+        assert len(expected_vertices) == 3
+        np.testing.assert_allclose(vertices, expected_vertices, atol=1e-6)
+        np.testing.assert_array_equal(faces, expected_faces)
+
     def test_faces_dtype_is_int32(self, atlas_ds: xr.Dataset) -> None:
         _, faces = atlas_ds.atlas.get_meshes(997)["root"]
         assert faces.dtype == np.int32
