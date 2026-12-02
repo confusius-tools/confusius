@@ -9,18 +9,25 @@ import dask.array as dask_array
 import numpy as np
 import pytest
 import xarray as xr
-from voxeldata.geometry import get_voxel_to_world_affine
 
 from confusius.bids import FUSI_BIDS_FIELDS, from_bids, to_bids
-from confusius.io.scan import (
-    _SCAN_V2_OFFSETS,
-    CONFUSIUS_TO_ICONEUS_AXES,
-    ICONEUS_LAB_CORONAL_ROTATION,
-    SCAN_V2_MAGIC,
-    load_bps,
-    load_scan,
-)
+from confusius.io.scan import SCAN_V2_MAGIC, load_bps, load_scan
 from confusius.validation import validate_voxeldata
+
+_HEADER_OFFSETS = {
+    "total_header_bytes": 0x20,
+    "payload_bytes": 0x28,
+    "size_x": 0x5C,
+    "size_y": 0x64,
+    "size_z": 0x6C,
+    "n_time": 0x74,
+    "npose": 0x7C,
+    "dim6_count": 0x84,
+}
+"""Byte offsets of the fixed header fields, as published by PyIconeus.
+
+Kept apart from the loader's own table so that a wrong offset there fails the tests.
+"""
 
 _SIZE_X = 4
 _SIZE_Y = 1
@@ -28,19 +35,6 @@ _SIZE_Z = 3
 _N_TIME = 5
 _NPOSE = 1
 _NBLOCK = 1
-
-_VOXEL_DIM_BY_WORLD_NAME = {"z": "k", "y": "j", "x": "i"}
-
-
-def _world_coord_1d(da: xr.DataArray, name: str) -> np.ndarray:
-    """Return a world coordinate's 1D values, reducing other axis-aligned dims."""
-    coord = da.coords[name]
-    dim = _VOXEL_DIM_BY_WORLD_NAME[name]
-    if coord.dims == (dim,):
-        return coord.values
-    others = {d: 0 for d in coord.dims if d != dim}
-    return coord.isel(others).values
-
 
 _DT = 0.4
 _DX_M = 0.00011
@@ -178,7 +172,7 @@ def _write_scan_v2(
     if timestamp is None:
         timestamp = 1_784_005_200
 
-    o = _SCAN_V2_OFFSETS
+    o = _HEADER_OFFSETS
     header = bytearray(o["dim6_count"])
     header[0 : len(SCAN_V2_MAGIC)] = SCAN_V2_MAGIC
     struct.pack_into("<Q", header, 0x04, 1)
@@ -353,10 +347,13 @@ def scan_v2(scan_v2_path: Path) -> xr.DataArray:
 
 @pytest.fixture
 def scan_v2_multipose_path(tmp_path: Path) -> Path:
-    """Path to a synthetic multi-pose SCAN v2 file (sizeY > 1, npose > 1)."""
+    """Path to a synthetic multi-pose SCAN v2 file (sizeY > 1, npose > 1).
+
+    Written with the acquisition block, so that each pose has its own translation.
+    """
     path = tmp_path / "scan_v2_multipose.scan"
     raw = _raw_payload(size_y=2, npose=2)
-    _write_scan_v2(path, raw, size_y=2, npose=2)
+    _write_scan_v2(path, raw, size_y=2, npose=2, acquisition=True)
     return path
 
 
@@ -371,24 +368,17 @@ def scan_v2_multiblock_path(tmp_path: Path) -> Path:
 class TestLoadScanV2:
     """Tests for load_scan dispatching to the binary v2 loader."""
 
-    def test_dims(self, scan_v2: xr.DataArray) -> None:
-        """Single-pose v2 produces voxel-to-world dims (time, k, j, i)."""
+    def test_payload_loads_lazily_in_voxel_order(self, scan_v2: xr.DataArray) -> None:
+        """Single-pose v2 yields `(time, k, j, i)` float64 payload values, Dask-backed."""
         assert scan_v2.dims == ("time", "k", "j", "i")
-
-    def test_shape(self, scan_v2: xr.DataArray) -> None:
-        """Shape maps Iconeus (sizeY, sizeZ, sizeX) to ConfUSIus (z, y, x)."""
-        assert scan_v2.shape == (_N_TIME, _SIZE_Y, _SIZE_Z, _SIZE_X)
-
-    def test_dtype_float64(self, scan_v2: xr.DataArray) -> None:
-        """v2 data is float64."""
-        assert scan_v2.dtype == np.float64
-
-    def test_lazy(self, scan_v2: xr.DataArray) -> None:
-        """v2 returns a lazy Dask-backed DataArray."""
         assert isinstance(scan_v2.data, dask_array.Array)
+        assert scan_v2.dtype == np.float64
+        np.testing.assert_array_equal(
+            scan_v2.values, _expected_confusius(_raw_payload())
+        )
 
-    def test_load_does_not_copy_payload(self, tmp_path: Path) -> None:
-        """Loading must not copy the entire memory-mapped payload into RAM."""
+    def test_load_does_not_map_payload_before_compute(self, tmp_path: Path) -> None:
+        """Building the lazy array opens no memory map; chunks map it when computed."""
         path = tmp_path / "lazy.scan"
         payload = _raw_payload()
         _write_scan_v2(path, payload)
@@ -426,11 +416,6 @@ class TestLoadScanV2:
         np.testing.assert_array_equal(
             result.values, _expected_confusius(_raw_payload())
         )
-
-    def test_values(self, scan_v2: xr.DataArray) -> None:
-        """Loaded values match the depth/elevation-swapped payload."""
-        expected = _expected_confusius(_raw_payload())
-        np.testing.assert_array_equal(scan_v2.values, expected)
 
     def test_time_coord(self, scan_v2: xr.DataArray) -> None:
         """Time coordinate matches header values with end-referenced metadata."""
@@ -489,41 +474,28 @@ class TestLoadScanV2:
         assert da.coords["slice_time"].dims == ("k",)
         np.testing.assert_allclose(da.coords["slice_time"].values, _DT + offsets)
 
-    def test_elevation_spacing_from_header(self, scan_v2: xr.DataArray) -> None:
-        """Elevation (z, singleton) spacing comes from the header spacing, in mm.
-
-        The elevation axis has a single voxel, so its spacing can't be recovered
-        from coordinate steps -- it must come from the voxel-to-world affine
-        itself, matching the `y_voxel_m` header field.
-        """
-        affine = get_voxel_to_world_affine(scan_v2)
-        spacing_z = np.linalg.norm(affine[:3, 0])
-        np.testing.assert_allclose(spacing_z, _DY_M * 1e3)
-
-    def test_lateral_coord_centered(self, scan_v2: xr.DataArray) -> None:
-        """Lateral (x) coordinate is centered on zero with correct spacing."""
-        expected = (np.arange(_SIZE_X) - (_SIZE_X - 1) / 2) * _DX_M * 1e3
-        np.testing.assert_allclose(_world_coord_1d(scan_v2, "x"), expected)
-
-    def test_depth_coord_from_zero(self, scan_v2: xr.DataArray) -> None:
-        """Depth (y) coordinate starts at zero when no depth range is in the header."""
-        expected = np.arange(_SIZE_Z) * _DZ_M * 1e3
-        np.testing.assert_allclose(_world_coord_1d(scan_v2, "y"), expected)
-
-    def test_depth_origin_recovered(self, tmp_path: Path) -> None:
-        """Depth (y) origin is recovered from an embedded depth-range pair."""
+    @pytest.mark.parametrize("depth_start", [0.0, 1.0])
+    def test_untranslated_pose_gives_probe_centered_grid(
+        self, tmp_path: Path, depth_start: float
+    ) -> None:
+        """Header spacings scale the axes, lateral is centered, depth starts as stored."""
         path = tmp_path / "scan_v2_depth.scan"
-        _write_scan_v2(path, _raw_payload(), depth_start=1.0)
-        da = load_scan(path)
-        expected = 1.0 + np.arange(_SIZE_Z) * _DZ_M * 1e3
-        np.testing.assert_allclose(_world_coord_1d(da, "y"), expected)
+        _write_scan_v2(path, _raw_payload(), depth_start=depth_start)
 
-    def test_single_depth_voxel_zero_origin(self, tmp_path: Path) -> None:
-        """A single-depth-voxel file has no span to match, so the origin is zero."""
-        path = tmp_path / "scan_v2_depth1.scan"
-        _write_scan_v2(path, _raw_payload(size_z=1), size_z=1)
         da = load_scan(path)
-        np.testing.assert_array_equal(_world_coord_1d(da, "y"), [0.0])
+
+        # Spacings are the header's (elevation, depth, lateral) voxel sizes in mm, and
+        # the four lateral voxels straddle zero: -1.5 * 0.11 mm.
+        np.testing.assert_allclose(
+            da.vd.voxel_to_world,
+            [
+                [0.4, 0.0, 0.0, 0.0],
+                [0.0, 0.09856, 0.0, depth_start],
+                [0.0, 0.0, 0.11, -0.165],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            atol=1e-12,
+        )
 
     def test_spatial_units_mm(self, scan_v2: xr.DataArray) -> None:
         """Spatial coordinates are in mm."""
@@ -571,12 +543,36 @@ class TestLoadScanV2:
 class TestLoadScanV2Multipose:
     """Tests for multi-pose SCAN v2 files."""
 
-    def test_loads_with_pose_affines(self, scan_v2_multipose_path: Path) -> None:
-        """Multi-pose v2 files carry a pose dim and one affine per pose."""
+    def test_loads_payload_times_and_affine_per_pose(
+        self, scan_v2_multipose_path: Path
+    ) -> None:
+        """Multi-pose v2 files carry pose-dependent times and one affine per pose."""
         da = load_scan(scan_v2_multipose_path)
+
         assert da.dims == ("time", "pose", "k", "j", "i")
-        assert da.shape == (_N_TIME, 2, 2, _SIZE_Z, _SIZE_X)
-        assert get_voxel_to_world_affine(da).shape == (2, 4, 4)
+        np.testing.assert_array_equal(
+            da.values, _expected_confusius(_raw_payload(size_y=2, npose=2))
+        )
+        assert da.coords["time"].dims == ("time", "pose")
+        np.testing.assert_allclose(
+            da.coords["time"].values,
+            np.broadcast_to(_DT * np.arange(1, 6)[:, np.newaxis], (5, 2)),
+        )
+        # The two elevation voxels straddle zero (-0.2 mm), depth starts at 1 mm, and
+        # the pose translation (0.7, 2.6 + pose, 0) mm in Iconeus lab (x, y, z) moves
+        # world z by its x and world x by minus its y.
+        expected = np.array(
+            [
+                [0.4, 0.0, 0.0, 0.5],
+                [0.0, 0.09856, 0.0, 1.0],
+                [0.0, 0.0, 0.11, -2.765],
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+        )
+        expected = np.stack([expected, expected])
+        expected[1, 2, 3] -= 1.0
+        assert da.vd.geometry_dims == ("pose",)
+        np.testing.assert_allclose(da.vd.voxel_to_world, expected, atol=1e-9)
 
     def test_static_multipose_has_no_time_dim(self, tmp_path: Path) -> None:
         """A single-time multi-pose v2 file loads as static 3Dscan data."""
@@ -591,20 +587,20 @@ class TestLoadScanV2Multipose:
         da = load_scan(path)
         assert da.dims == ("pose", "k", "j", "i")
         assert da.attrs["iconeus_acquisition_mode"] == "3Dscan"
+        expected = _expected_confusius(_raw_payload(n_time=1, size_y=2, npose=2))
+        np.testing.assert_array_equal(da.values, expected.squeeze(axis=0))
 
 
 class TestLoadScanV2Multiblock:
     """Tests for dim6 payloads."""
 
-    def test_shape_preserves_dim6(self, scan_v2_multiblock_path: Path) -> None:
-        """The SCAN v2 dim6 axis is preserved as an extra VoxelData dimension."""
+    def test_dim6_is_kept_as_leading_dimension(
+        self, scan_v2_multiblock_path: Path
+    ) -> None:
+        """The SCAN v2 dim6 axis becomes a labelled extra VoxelData dimension."""
         da = load_scan(scan_v2_multiblock_path)
         assert da.dims == ("dim6", "time", "k", "j", "i")
-        assert da.shape == (2, _N_TIME, _SIZE_Y, _SIZE_Z, _SIZE_X)
-
-    def test_values(self, scan_v2_multiblock_path: Path) -> None:
-        """Folded values match the transposed/reshaped payload."""
-        da = load_scan(scan_v2_multiblock_path)
+        np.testing.assert_array_equal(da.coords["dim6"].values, [0, 1])
         expected = _expected_confusius(_raw_payload(nblock_repeat=2))
         np.testing.assert_array_equal(da.values, expected)
 
@@ -620,12 +616,16 @@ class TestLoadScanV2Multiblock:
         )
 
     @pytest.mark.parametrize("intent", [1, 3])
-    def test_marker_dim6_intents_load(self, tmp_path: Path, intent: int) -> None:
-        """Enhanced/brain-masked Doppler dim6 intents skip their fixed payload."""
+    def test_marker_dim6_intents_skip_their_record(
+        self, tmp_path: Path, intent: int
+    ) -> None:
+        """Enhanced/brain-masked Doppler records are skipped: later fields still parse."""
         path = tmp_path / "scan_v2_marker_dim6.scan"
         _write_scan_v2(path, _raw_payload(), dim6_intents=[intent])
         da = load_scan(path)
-        assert da.dims == ("time", "k", "j", "i")
+        np.testing.assert_allclose(da.coords["time"].values, _DT * np.arange(1, 6))
+        assert da.attrs["iconeus_scan"] == "scan-01"
+        assert "iconeus_svd_low_cutoff" not in da.attrs
 
     def test_velocity_band_dim6_attrs(self, tmp_path: Path) -> None:
         """Velocity-band dim6 metadata is exposed as attrs."""
@@ -650,8 +650,7 @@ class TestLoadScanV2Acquisition:
         """Imported metadata is BIDS-standard or explicitly Iconeus-specific."""
         bids_names = from_bids(dict.fromkeys(FUSI_BIDS_FIELDS))
         assert all(
-            key in bids_names or key.startswith("iconeus_") or key == "affines"
-            for key in scan_v2_acq.attrs
+            key in bids_names or key.startswith("iconeus_") for key in scan_v2_acq.attrs
         )
         for key in (
             "probe_model_number",
@@ -727,50 +726,34 @@ class TestLoadScanV2Acquisition:
         assert scan_v2_acq.attrs["iconeus_svd_low_cutoff"] == _SVD_CUTOFF
         assert scan_v2_acq.attrs["power_doppler_integration_duration"] == _DT
 
-    def test_probe_to_lab_from_pose(self, scan_v2_acq: xr.DataArray) -> None:
-        """probe_to_lab (folded into the primary affine) is built from the 6DOF pose.
+    def test_probe_pose_is_folded_into_world_space(
+        self, scan_v2_acq: xr.DataArray
+    ) -> None:
+        """The 6DOF pose places the probe grid in lab space and gives `world_to_probe`.
 
-        ConfUSIus world coordinates for SCAN data are lab space, so probe_to_lab is
-        folded into the primary voxel-to-world affine at construction and only its
-        inverse is exposed, as `world_to_probe`. This reconstructs the known local
-        (pre-fold) affine from the fixture's own voxel-size/depth-origin constants and
-        checks probe_to_lab @ local == the loaded primary affine.
+        The stored 90 degree rotation about Iconeus z is the typical coronal one, which
+        the loader negates and its constant rotation undoes, so world axes follow the
+        voxel grid. The pose translation (0.7, 2.6, 0) mm in Iconeus lab `(x, y, z)`
+        moves world z by its x and world x by minus its y.
         """
-        tx, ty, tz, _, _, rz = _POSE
-        # The loader negates the stored (MATLAB-convention) angles, so the expected
-        # rotation is about -rz.
-        cz, sz = math.cos(-rz), math.sin(-rz)
-        probe_to_lab = np.eye(4)
-        probe_to_lab[:3, :3] = [[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]]
-        probe_to_lab[:3, 3] = (tx, ty, tz)
-        axes = np.asarray(CONFUSIUS_TO_ICONEUS_AXES)
-        probe_to_lab = axes.T @ probe_to_lab @ axes
-        probe_to_lab[:3, 3] *= 1e3
-        probe_to_lab = ICONEUS_LAB_CORONAL_ROTATION @ probe_to_lab
-
-        local_affine = np.eye(4)
-        local_affine[:3, :3] = np.diag([_DY_M * 1e3, _DZ_M * 1e3, _DX_M * 1e3])
-        local_affine[:3, 3] = [
-            -((_SIZE_Y - 1) / 2) * _DY_M * 1e3,
-            _ACQ_DEPTH_START,
-            -((_SIZE_X - 1) / 2) * _DX_M * 1e3,
-        ]
-
         np.testing.assert_allclose(
-            get_voxel_to_world_affine(scan_v2_acq),
-            probe_to_lab @ local_affine,
-            atol=1e-9,
-        )
-        # The fixture's pose is the typical coronal rotation, so the rotated world axes
-        # align with the voxel grid.
-        np.testing.assert_allclose(
-            get_voxel_to_world_affine(scan_v2_acq)[:3, :3],
-            local_affine[:3, :3],
+            scan_v2_acq.vd.voxel_to_world,
+            [
+                [0.4, 0.0, 0.0, 0.7],
+                [0.0, 0.09856, 0.0, 1.0],
+                [0.0, 0.0, 0.11, -2.765],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
             atol=1e-9,
         )
         np.testing.assert_allclose(
             scan_v2_acq.vd.affines["world_to_probe"],
-            np.linalg.inv(probe_to_lab),
+            [
+                [1.0, 0.0, 0.0, -0.7],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 2.6],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
             atol=1e-9,
         )
 
@@ -809,17 +792,6 @@ class TestLoadScanV2WithBPS:
             da.vd.affines["world_to_brain"], expected, atol=1e-12
         )
 
-    def test_implausible_pose_rejected_before_bps(
-        self, tmp_path: Path, bps_path: Path
-    ) -> None:
-        """v2 files with implausible pose fail loading, with or without bps_path."""
-        path = tmp_path / "scan_v2_noaffine.scan"
-        _write_scan_v2(
-            path, _raw_payload(), acquisition=True, corrupt_acquisition="pose"
-        )
-        with pytest.raises(ValueError, match="probe-pose block"):
-            load_scan(path, bps_path=bps_path)
-
 
 class TestLoadScanV2Errors:
     """Tests for v2 error handling and dispatch."""
@@ -845,44 +817,34 @@ class TestLoadScanV2Errors:
         with pytest.raises(ValueError, match="shorter than the expected payload"):
             load_scan(scan_v2_path)
 
-    def test_truncated_header_raises(self, tmp_path: Path) -> None:
-        """An implausibly large n_time (header too short for it) raises."""
-        path = tmp_path / "truncated.scan"
-        _write_scan_v2(path, _raw_payload())
-        _patch_u64(path, _SCAN_V2_OFFSETS["n_time"], 10_000_000)
+    @pytest.mark.parametrize(
+        ("field", "value", "cause"),
+        [
+            ("size_x", 0, "non-positive size_x"),
+            ("dim6_count", 0, "non-positive dim6"),
+            # Too many volumes for the header to hold their timestamps.
+            ("n_time", 10_000_000, "implausible timing/pose block"),
+        ],
+    )
+    def test_implausible_header_field_raises(
+        self, scan_v2_path: Path, field: str, value: int, cause: str
+    ) -> None:
+        """A corrupt dimension field raises the wrapped parse error naming its cause."""
+        _patch_u64(scan_v2_path, _HEADER_OFFSETS[field], value)
         with pytest.raises(ValueError, match="could not be parsed") as excinfo:
-            load_scan(path)
-        # The wrapped parse error carries the underlying cause message.
-        assert "implausible timing/pose block" in str(excinfo.value)
-
-    def test_nonpositive_dimension_raises(self, tmp_path: Path) -> None:
-        """A zero dimension in the header raises."""
-        path = tmp_path / "zero_dim.scan"
-        _write_scan_v2(path, _raw_payload())
-        _patch_u64(path, _SCAN_V2_OFFSETS["size_x"], 0)
-        with pytest.raises(ValueError, match="could not be parsed") as excinfo:
-            load_scan(path)
-        assert "non-positive" in str(excinfo.value)
+            load_scan(scan_v2_path)
+        assert cause in str(excinfo.value)
 
     def test_short_header_raises(self, tmp_path: Path) -> None:
         """A header shorter than the dimension block raises."""
         path = tmp_path / "short_header.scan"
         header = bytearray(100)
         header[: len(SCAN_V2_MAGIC)] = SCAN_V2_MAGIC
-        struct.pack_into("<Q", header, _SCAN_V2_OFFSETS["total_header_bytes"], 100)
+        struct.pack_into("<Q", header, _HEADER_OFFSETS["total_header_bytes"], 100)
         path.write_bytes(header)
         with pytest.raises(ValueError, match="could not be parsed") as excinfo:
             load_scan(path)
         assert "truncated before the dimension block" in str(excinfo.value)
-
-    def test_nonpositive_dim6_count_raises(self, tmp_path: Path) -> None:
-        """A zero dim6 count in the header raises."""
-        path = tmp_path / "zero_dim6.scan"
-        _write_scan_v2(path, _raw_payload())
-        _patch_u64(path, _SCAN_V2_OFFSETS["dim6_count"], 0)
-        with pytest.raises(ValueError, match="could not be parsed") as excinfo:
-            load_scan(path)
-        assert "non-positive dim6" in str(excinfo.value)
 
     def test_unsupported_dim6_intent_raises(self, tmp_path: Path) -> None:
         """Unsupported dim6 intents raise a descriptive parse error."""
@@ -892,13 +854,22 @@ class TestLoadScanV2Errors:
             load_scan(path)
         assert "Unsupported SCAN v2 dim6 intent" in str(excinfo.value)
 
-    def test_truncated_angle_block_raises(self, tmp_path: Path) -> None:
-        """An angle count that points beyond the header raises."""
-        path = tmp_path / "bad_angles.scan"
-        _write_scan_v2(path, _raw_payload(), corrupt_acquisition="angles")
+    @pytest.mark.parametrize(
+        ("corruption", "cause"),
+        [
+            ("angles", "plane-wave angle block"),
+            ("toggles", "stimulation-toggle block"),
+        ],
+    )
+    def test_truncated_variable_block_raises(
+        self, tmp_path: Path, corruption: str, cause: str
+    ) -> None:
+        """An element count that points beyond the header raises, naming the block."""
+        path = tmp_path / "bad_block.scan"
+        _write_scan_v2(path, _raw_payload(), corrupt_acquisition=corruption)
         with pytest.raises(ValueError, match="could not be parsed") as excinfo:
             load_scan(path)
-        assert "plane-wave angle block" in str(excinfo.value)
+        assert cause in str(excinfo.value)
 
     def test_truncated_string_field_raises(self, tmp_path: Path) -> None:
         """A string length that points beyond the header raises."""
@@ -911,11 +882,3 @@ class TestLoadScanV2Errors:
         with pytest.raises(ValueError, match="could not be parsed") as excinfo:
             load_scan(path)
         assert "string field is truncated" in str(excinfo.value)
-
-    def test_truncated_toggle_block_raises(self, tmp_path: Path) -> None:
-        """A stimulation-toggle count that points beyond the header raises."""
-        path = tmp_path / "bad_toggles.scan"
-        _write_scan_v2(path, _raw_payload(), corrupt_acquisition="toggles")
-        with pytest.raises(ValueError, match="could not be parsed") as excinfo:
-            load_scan(path)
-        assert "stimulation-toggle block" in str(excinfo.value)

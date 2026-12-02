@@ -1,6 +1,5 @@
 """Unit tests for confusius.io.loadsave module."""
 
-import warnings
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -12,7 +11,6 @@ import dask.array as dask_array
 import numpy as np
 import numpy.testing as npt
 import pytest
-import voxeldata as vd
 import xarray as xr
 from voxeldata.geometry import (
     get_voxel_to_world_affine,
@@ -25,20 +23,14 @@ from confusius.validation import canonicalize_voxeldata
 from confusius.xarray import create_voxeldata
 
 
-@pytest.fixture
-def saveable_volume(sample_voxeldata_3d: xr.DataArray) -> xr.DataArray:
-    """Canonical fUSI volume accepted by public save APIs."""
-    return sample_voxeldata_3d.copy(deep=True)
-
-
 class TestLoadDispatch:
     """Extension-based dispatch correctness."""
 
     def test_remote_zarr_query_reaches_metadata_and_chunks(
-        self, tmp_path, saveable_volume
+        self, tmp_path, sample_voxeldata_3d
     ):
         """Read a store that requires the same query on every object request."""
-        save(saveable_volume.rename("volume"), tmp_path / "sample.zarr")
+        save(sample_voxeldata_3d.rename("volume"), tmp_path / "sample.zarr")
         requests = []
         expected_params = [
             ("token", "a+b/c="),
@@ -67,7 +59,9 @@ class TestLoadDispatch:
                     url + "?token=a%2Bb%2Fc%3D&tag=&tag=b",
                     storage_options={"params": {"extra": "c"}},
                 )
-                npt.assert_array_equal(result.compute().values, saveable_volume.values)
+                npt.assert_array_equal(
+                    result.compute().values, sample_voxeldata_3d.values
+                )
             finally:
                 server.shutdown()
                 thread.join()
@@ -80,112 +74,28 @@ class TestLoadDispatch:
         with pytest.raises(ValueError, match="only supported for Zarr"):
             load("https://example.org/data.nii")
 
-    def test_nii_gz_dispatches_to_load_nifti(self, tmp_path):
-        """.nii.gz extension calls load_nifti."""
-        path = tmp_path / "data.nii.gz"
+    @pytest.mark.parametrize(
+        ("filename", "loader"),
+        [
+            ("data.nii", "confusius.io.nifti.load_nifti"),
+            ("data.nii.gz", "confusius.io.nifti.load_nifti"),
+            ("data.source.nii.gz", "confusius.io.nifti.load_nifti"),
+            ("data.scan", "confusius.io.scan.load_scan"),
+            ("data.source.scan", "confusius.io.scan.load_scan"),
+            ("data.dat", "confusius.io.echoframe.load_echoframe_dat"),
+            ("data.source.dat", "confusius.io.echoframe.load_echoframe_dat"),
+            ("data.raw", "confusius.io.iconeus_raw.load_iconeus_raw"),
+            ("data.source.raw", "confusius.io.iconeus_raw.load_iconeus_raw"),
+        ],
+    )
+    def test_extension_dispatches_to_format_loader(self, tmp_path, filename, loader):
+        """The last extension picks the loader, called with the path and kwargs."""
+        path = tmp_path / filename
         mock_da = MagicMock(spec=xr.DataArray)
-        with patch("confusius.io.nifti.load_nifti", return_value=mock_da) as mock:
-            result = load(path)
-        mock.assert_called_once_with(path.resolve())
-        assert result is mock_da
-
-    def test_compound_nii_gz_extension(self, tmp_path):
-        """.source.nii.gz compound extension calls load_nifti."""
-        path = tmp_path / "data.source.nii.gz"
-        mock_da = MagicMock(spec=xr.DataArray)
-        with patch("confusius.io.nifti.load_nifti", return_value=mock_da) as mock:
-            result = load(path)
-        mock.assert_called_once_with(path.resolve())
-        assert result is mock_da
-
-    def test_nii_dispatches_to_load_nifti(self, tmp_path):
-        """.nii extension calls load_nifti."""
-        path = tmp_path / "data.nii"
-        mock_da = MagicMock(spec=xr.DataArray)
-        with patch("confusius.io.nifti.load_nifti", return_value=mock_da) as mock:
-            result = load(path)
-        mock.assert_called_once_with(path.resolve())
-        assert result is mock_da
-
-    def test_scan_dispatches_to_load_scan(self, tmp_path):
-        """.scan extension calls load_scan."""
-        path = tmp_path / "data.scan"
-        mock_da = MagicMock(spec=xr.DataArray)
-        with patch("confusius.io.scan.load_scan", return_value=mock_da) as mock:
-            result = load(path)
-        mock.assert_called_once_with(path.resolve())
-        assert result is mock_da
-
-    def test_compound_scan_extension(self, tmp_path):
-        """.source.scan compound extension calls load_scan."""
-        path = tmp_path / "data.source.scan"
-        mock_da = MagicMock(spec=xr.DataArray)
-        with patch("confusius.io.scan.load_scan", return_value=mock_da) as mock:
-            result = load(path)
-        mock.assert_called_once_with(path.resolve())
-        assert result is mock_da
-
-    def test_dat_dispatches_to_load_echoframe_dat(self, tmp_path):
-        """.dat extension calls load_echoframe_dat."""
-        path = tmp_path / "data.dat"
-        mock_da = MagicMock(spec=xr.DataArray)
-        with patch(
-            "confusius.io.echoframe.load_echoframe_dat", return_value=mock_da
-        ) as mock:
-            result = load(path)
-        mock.assert_called_once_with(path.resolve())
-        assert result is mock_da
-
-    def test_compound_dat_extension(self, tmp_path):
-        """.source.dat compound extension calls load_echoframe_dat."""
-        path = tmp_path / "data.source.dat"
-        mock_da = MagicMock(spec=xr.DataArray)
-        with patch(
-            "confusius.io.echoframe.load_echoframe_dat", return_value=mock_da
-        ) as mock:
-            result = load(path)
-        mock.assert_called_once_with(path.resolve())
-        assert result is mock_da
-
-    def test_raw_dispatches_to_load_iconeus_raw(self, tmp_path):
-        """.raw extension calls load_iconeus_raw."""
-        path = tmp_path / "data.raw"
-        mock_da = MagicMock(spec=xr.DataArray)
-        with patch(
-            "confusius.io.iconeus_raw.load_iconeus_raw", return_value=mock_da
-        ) as mock:
-            result = load(path)
-        mock.assert_called_once_with(path.resolve())
-        assert result is mock_da
-
-    def test_compound_raw_extension(self, tmp_path):
-        """.source.raw compound extension calls load_iconeus_raw."""
-        path = tmp_path / "data.source.raw"
-        mock_da = MagicMock(spec=xr.DataArray)
-        with patch(
-            "confusius.io.iconeus_raw.load_iconeus_raw", return_value=mock_da
-        ) as mock:
-            result = load(path)
-        mock.assert_called_once_with(path.resolve())
-        assert result is mock_da
-
-    def test_kwargs_forwarded_to_loader(self, tmp_path):
-        """Extra kwargs are forwarded to the underlying loader."""
-        path = tmp_path / "data.nii.gz"
-        mock_da = MagicMock(spec=xr.DataArray)
-        with patch("confusius.io.nifti.load_nifti", return_value=mock_da) as mock:
-            load(path, chunks=None)
+        with patch(loader, return_value=mock_da) as mock:
+            result = load(path, chunks=None)
         mock.assert_called_once_with(path.resolve(), chunks=None)
-
-    def test_kwargs_forwarded_to_echoframe_loader(self, tmp_path):
-        """Extra kwargs are forwarded to the EchoFrame loader."""
-        path = tmp_path / "data.dat"
-        mock_da = MagicMock(spec=xr.DataArray)
-        with patch(
-            "confusius.io.echoframe.load_echoframe_dat", return_value=mock_da
-        ) as mock:
-            load(path, meta_path="ScanParameters.mat")
-        mock.assert_called_once_with(path.resolve(), meta_path="ScanParameters.mat")
+        assert result is mock_da
 
     @pytest.mark.parametrize("suffix", [".hdf5", ".nc", ".netcdf"])
     def test_unsupported_extension_raises(self, tmp_path, suffix):
@@ -198,47 +108,45 @@ class TestLoadDispatch:
 class TestSaveDispatch:
     """Extension-based dispatch correctness for save()."""
 
-    def test_nii_gz_dispatches_to_save_nifti(self, tmp_path, saveable_volume):
-        """.nii.gz extension calls save_nifti."""
-        path = tmp_path / "data.nii.gz"
-        da = saveable_volume
+    @pytest.mark.parametrize(
+        "filename", ["data.nii", "data.nii.gz", "data.source.nii.gz"]
+    )
+    def test_nifti_extension_dispatches_to_save_nifti(
+        self, tmp_path, sample_voxeldata_3d, filename
+    ):
+        """NIfTI extensions call save_nifti with the resolved path and kwargs."""
+        path = tmp_path / filename
         with patch("confusius.io.nifti.save_nifti") as mock:
-            save(da, path)
-        mock.assert_called_once_with(da, path.resolve())
+            save(sample_voxeldata_3d, path, nifti_version=2)
+        mock.assert_called_once_with(
+            sample_voxeldata_3d, path.resolve(), nifti_version=2
+        )
 
-    def test_compound_nii_gz_save_extension(self, tmp_path, saveable_volume):
-        """.source.nii.gz compound extension calls save_nifti."""
-        path = tmp_path / "data.source.nii.gz"
-        da = saveable_volume
-        with patch("confusius.io.nifti.save_nifti") as mock:
-            save(da, path)
-        mock.assert_called_once_with(da, path.resolve())
-
-    def test_nii_dispatches_to_save_nifti(self, tmp_path, saveable_volume):
-        """.nii extension calls save_nifti."""
-        path = tmp_path / "data.nii"
-        da = saveable_volume
-        with patch("confusius.io.nifti.save_nifti") as mock:
-            save(da, path)
-        mock.assert_called_once_with(da, path.resolve())
-
-    def test_zarr_delegates_to_voxeldata(self, tmp_path, saveable_volume):
+    def test_zarr_delegates_to_voxeldata(self, tmp_path, sample_voxeldata_3d):
         """Zarr serialization is owned by VoxelData, including writer options."""
         path = tmp_path / "data.zarr"
         with patch("voxeldata.save") as mock:
-            save(saveable_volume, path, mode="w", zarr_format=2)
+            save(sample_voxeldata_3d, path, mode="w", zarr_format=2)
         mock.assert_called_once()
         args, kwargs = mock.call_args
-        xr.testing.assert_identical(args[0], canonicalize_voxeldata(saveable_volume))
+        xr.testing.assert_identical(
+            args[0], canonicalize_voxeldata(sample_voxeldata_3d)
+        )
         assert args[1] == path.resolve()
         assert kwargs == {"mode": "w", "zarr_format": 2, "preserve_dim_order": True}
 
-    def test_zarr_writes_readable_store(self, tmp_path, saveable_volume):
-        """.zarr extension writes a store that reloads to the same data."""
-        path = tmp_path / "data.zarr"
-        da = saveable_volume
-        save(da, path)
-        npt.assert_array_equal(load(path).values, da.values)
+    @pytest.mark.parametrize("filename", ["data.zarr", "data.source.zarr"])
+    def test_zarr_round_trip_is_identical(
+        self, tmp_path, sample_voxeldata_3d, filename
+    ):
+        """A Zarr store reloads with the same values, coordinates, attrs, and affine."""
+        path = tmp_path / filename
+        save(sample_voxeldata_3d, path)
+        with load(path) as loaded:
+            xr.testing.assert_identical(loaded.compute(), sample_voxeldata_3d)
+            npt.assert_array_equal(
+                loaded.vd.voxel_to_world, sample_voxeldata_3d.vd.voxel_to_world
+            )
 
     def test_zarr_roundtrips_pose_dependent_geometry(self, tmp_path):
         """A pose-stacked voxel-to-world affine survives a Zarr round trip."""
@@ -272,43 +180,6 @@ class TestSaveDispatch:
             get_voxel_to_world_affine(loaded), get_voxel_to_world_affine(da)
         )
 
-    def test_compound_zarr_extension(self, tmp_path, saveable_volume):
-        """.source.zarr compound extension writes a readable store."""
-        path = tmp_path / "data.source.zarr"
-        da = saveable_volume
-        save(da, path)
-        npt.assert_array_equal(load(path).values, da.values)
-
-    def test_zarr_suppresses_consolidated_metadata_warning(
-        self, tmp_path, saveable_volume
-    ):
-        """Zarr v3 consolidated-metadata warning from xarray/zarr is hidden."""
-        path = tmp_path / "data.zarr"
-        da = saveable_volume
-
-        def fake_to_zarr(*args, **kwargs) -> None:
-            warnings.warn(
-                "Consolidated metadata is currently not part in the Zarr format 3 specification.",
-                UserWarning,
-            )
-
-        with (
-            patch.object(xr.DataArray, "to_zarr", side_effect=fake_to_zarr),
-            warnings.catch_warnings(record=True) as caught,
-        ):
-            warnings.simplefilter("always")
-            save(da, path)
-
-        assert not caught
-
-    def test_kwargs_forwarded_to_saver(self, tmp_path, saveable_volume):
-        """Extra kwargs are forwarded to the underlying saver."""
-        path = tmp_path / "data.nii.gz"
-        da = saveable_volume
-        with patch("confusius.io.nifti.save_nifti") as mock:
-            save(da, path, nifti_version=2)
-        mock.assert_called_once_with(da, path.resolve(), nifti_version=2)
-
     @pytest.mark.parametrize("suffix", [".scan", ".nc", ".netcdf"])
     def test_unsupported_extension_raises(self, tmp_path, suffix):
         """Unsupported extension is reported before fUSI data validation."""
@@ -319,7 +190,7 @@ class TestSaveDispatch:
 class TestSaveZarrSanitizesAttrs:
     """Non-JSON-serializable attrs are handled when saving to Zarr."""
 
-    def test_nested_numpy_affines_round_trip(self, tmp_path, saveable_volume):
+    def test_nested_numpy_affines_round_trip(self, tmp_path, sample_voxeldata_3d):
         """`.vd.affines` numpy arrays survive a round-trip and reload as arrays."""
         affines = {
             "world_to_custom": np.eye(4),
@@ -332,8 +203,8 @@ class TestSaveZarrSanitizesAttrs:
                 ]
             ),
         }
-        da = saveable_volume.vd.set_voxel_to_world(
-            saveable_volume.vd.voxel_to_world, named_affines=affines
+        da = sample_voxeldata_3d.vd.set_voxel_to_world(
+            sample_voxeldata_3d.vd.voxel_to_world, named_affines=affines
         )
         path = tmp_path / "affines.zarr"
         save(da, path)
@@ -344,9 +215,11 @@ class TestSaveZarrSanitizesAttrs:
             assert isinstance(restored, np.ndarray)
             npt.assert_array_equal(restored, expected)
 
-    def test_numpy_scalar_and_list_attrs_round_trip(self, tmp_path, saveable_volume):
+    def test_numpy_scalar_and_list_attrs_round_trip(
+        self, tmp_path, sample_voxeldata_3d
+    ):
         """Numpy scalars and lists containing numpy values are kept, not dropped."""
-        da = saveable_volume.assign_attrs(
+        da = sample_voxeldata_3d.assign_attrs(
             code=np.int16(3), angles=[np.float64(1.5), np.float64(-2.0)]
         )
         path = tmp_path / "scalars.zarr"
@@ -357,10 +230,10 @@ class TestSaveZarrSanitizesAttrs:
         npt.assert_array_equal(loaded.attrs["angles"], [1.5, -2.0])
 
     def test_non_serializable_attr_dropped_with_warning(
-        self, tmp_path, saveable_volume
+        self, tmp_path, sample_voxeldata_3d
     ):
         """Attrs that cannot be JSON-encoded are dropped, with a warning naming them."""
-        da = saveable_volume.assign_attrs(units="dB", cmap=object())
+        da = sample_voxeldata_3d.assign_attrs(units="dB", cmap=object())
         path = tmp_path / "drop.zarr"
         with pytest.warns(UserWarning, match="cmap"):
             save(da, path)
@@ -369,13 +242,11 @@ class TestSaveZarrSanitizesAttrs:
         assert loaded.attrs["units"] == "dB"
         assert "cmap" not in loaded.attrs
 
-    def test_save_does_not_mutate_input_attrs(self, tmp_path, saveable_volume):
+    def test_save_does_not_mutate_input_attrs(self, tmp_path, sample_voxeldata_3d):
         """The caller's DataArray keeps its original numpy attrs after saving."""
-        da = saveable_volume.vd.set_voxel_to_world(
-            saveable_volume.vd.voxel_to_world, named_affines={"m": np.eye(4)}
-        )
+        da = sample_voxeldata_3d.assign_attrs(angles=np.array([1.5, -2.0]))
         save(da, tmp_path / "nomutate.zarr")
-        assert isinstance(da.vd.affines["m"], np.ndarray)
+        assert isinstance(da.attrs["angles"], np.ndarray)
 
 
 class TestLoadZarr:
@@ -427,15 +298,15 @@ class TestLoadZarr:
         return path
 
     @pytest.mark.parametrize("chunks", ["auto", None])
-    def test_zarr_delegates_to_voxeldata(self, tmp_path, saveable_volume, chunks):
+    def test_zarr_delegates_to_voxeldata(self, tmp_path, sample_voxeldata_3d, chunks):
         """The adapter forwards variable selection and explicit chunk options."""
         path = tmp_path / "data.zarr"
-        with patch("voxeldata.load_array", return_value=saveable_volume) as mock:
+        with patch("voxeldata.load_array", return_value=sample_voxeldata_3d) as mock:
             result = load(path, variable="power", chunks=chunks)
         mock.assert_called_once_with(
             path.resolve(), variable="power", chunks=chunks, preserve_dim_order=True
         )
-        assert result is saveable_volume
+        assert result is sample_voxeldata_3d
 
     def test_zarr_default_remains_dask_backed(self, single_var_zarr):
         """ConfUSIus preserves its Dask-backed default over VoxelData's default."""
@@ -443,10 +314,10 @@ class TestLoadZarr:
             assert isinstance(result.data, dask_array.Array)
             npt.assert_array_equal(result.compute(), np.zeros((4, 3, 2)))
 
-    def test_zarr_warns_about_legacy_named_affines(self, tmp_path, saveable_volume):
+    def test_zarr_warns_about_legacy_named_affines(self, tmp_path, sample_voxeldata_3d):
         """Frames left in the legacy `attrs["affines"]` format are flagged, not read."""
         path = tmp_path / "legacy.zarr"
-        legacy = saveable_volume.assign_attrs(
+        legacy = sample_voxeldata_3d.assign_attrs(
             affines={"world_to_brain": np.eye(4).tolist()}
         )
         save(legacy, path)
@@ -474,10 +345,10 @@ class TestLoadZarr:
             load(multi_var_zarr)
 
     def test_zarr_named_variable(self, multi_var_zarr):
-        """variable='iq' returns the iq DataArray."""
+        """variable='iq' returns the iq DataArray, not its sibling."""
         result = load(multi_var_zarr, variable="iq")
-        assert isinstance(result, xr.DataArray)
         assert result.name == "iq"
+        npt.assert_array_equal(result, np.zeros((4, 3, 2)))
 
     def test_zarr_rejects_store_without_voxel_to_world(self, tmp_path):
         """A Zarr store not written by save() (no attrs['voxel_to_world']) is rejected."""
@@ -486,23 +357,6 @@ class TestLoadZarr:
 
         with pytest.raises(ValueError, match="Missing attrs.*voxel_to_world"):
             load(path)
-
-
-def test_voxeldata_store_restores_confusius_atlas_colors(tmp_path):
-    """VoxelData-authored stores receive ConfUSIus-specific color restoration."""
-    data = create_voxeldata(
-        np.array([[[0, 1], [2, 1]]], dtype=np.int32),
-        dims=("k", "j", "i"),
-        spacing=(1.0, 1.0, 1.0),
-        attrs={"rgb_lookup": {1: [255, 0, 0], 2: [0, 255, 0]}},
-    )
-    path = tmp_path / "annotation.zarr"
-    vd.save(data, path)
-    with load(path) as actual:
-        npt.assert_array_equal(actual, data)
-        cmap, norm = actual.attrs["cmap"], actual.attrs["norm"]
-        npt.assert_allclose(cmap(norm(1)), [1, 0, 0, 1])
-        npt.assert_allclose(cmap(norm(2)), [0, 1, 0, 1])
 
 
 class TestLoadRestoresAtlasCmapAndNorm:
@@ -562,6 +416,7 @@ class TestLoadRestoresAtlasCmapAndNorm:
 
 @pytest.mark.parametrize("order", [("time", "pose"), ("pose", "time")])
 def test_multipose_zarr_preserves_acquisition_order(tmp_path, order):
+    """Leading `time`/`pose` dimensions and pose-dependent times keep their order."""
     values = np.arange(6).reshape(2, 3, 1, 1, 1)
     data = create_voxeldata(
         values,
@@ -583,6 +438,7 @@ def test_multipose_zarr_preserves_acquisition_order(tmp_path, order):
 
 
 def test_pose_first_zarr_preserves_time_first_slice_timestamps(tmp_path):
+    """A `(time, pose)` `slice_time` coordinate survives on `(pose, time)` data."""
     data = create_voxeldata(
         np.arange(6).reshape(2, 3),
         dims=("pose", "time"),

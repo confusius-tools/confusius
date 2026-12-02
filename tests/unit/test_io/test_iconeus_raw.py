@@ -1,6 +1,5 @@
 """Unit tests for confusius.io.iconeus_raw module."""
 
-
 import h5py
 import numpy as np
 import numpy.testing as nptest
@@ -106,7 +105,9 @@ class TestLoadIconeusRawMetadata:
             (6, [10, 1], "far depth must be greater"),
         ],
     )
-    def test_invalid_metadata_raises(self, make_iconeus_raw_files, field, values, message):
+    def test_invalid_metadata_raises(
+        self, make_iconeus_raw_files, field, values, message
+    ):
         """Malformed fields fail at the metadata boundary with specific errors."""
         _, meta_path, _ = make_iconeus_raw_files()
         with h5py.File(meta_path, "a") as f:
@@ -186,14 +187,23 @@ class TestLoadIconeusRaw:
         assert "frame_rate" not in data.attrs
         assert data.name == "sample"
 
-        nptest.assert_allclose(data.coords["z"].isel(k=1, j=0, i=0).values, 0.2)
-        nptest.assert_allclose(data.coords["z"].isel(k=0, j=0, i=0).values, -0.2)
-        nptest.assert_allclose(data.coords["y"].isel(k=0, j=1, i=0).values, 1.09856)
-        nptest.assert_allclose(data.coords["y"].isel(k=0, j=0, i=0).values, 1.0)
-        nptest.assert_allclose(data.coords["x"].isel(k=0, j=0, i=0).values, -0.11)
-        nptest.assert_allclose(data.coords["x"].isel(k=0, j=0, i=2).values, 0.11)
+        # The two elevation and three lateral voxels are centered on the probe, and
+        # depth starts at the near bound.
+        nptest.assert_allclose(
+            data.vd.voxel_to_world,
+            [
+                [0.4, 0.0, 0.0, -0.2],
+                [0.0, 0.09856, 0.0, 1.0],
+                [0.0, 0.0, 0.11, -0.11],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            atol=1e-12,
+        )
+        assert data.vd.world_units == "mm"
 
-    def test_metadata_names_follow_bids_or_iconeus_namespace(self, make_iconeus_raw_files):
+    def test_metadata_names_follow_bids_or_iconeus_namespace(
+        self, make_iconeus_raw_files
+    ):
         """Imported metadata uses standard BIDS names or the Iconeus namespace."""
         raw_path, _, _ = make_iconeus_raw_files()
         data = load_iconeus_raw(raw_path)
