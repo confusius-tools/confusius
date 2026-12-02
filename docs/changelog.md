@@ -143,6 +143,11 @@ Current development version for the next ConfUSIus release.
 - `plot_volume(..., slice_mode="pose")` accepts data whose `i` dimension was
   selected with a scalar index. It raised
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- `plot_volume` with a world `slice_mode` on oblique data that cannot be resampled
+  (an irregularly spaced voxel axis, or an affine singular along a world axis) raises
+  a `ValueError` that says why, like `plot_napari`, instead of an unrelated
+  `TypeError` or `ZeroDivisionError`
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - `plot_carpet` labels the time axis of a VoxelData array "Time (s)" rather than
   "Time in-plane (mm)"
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).

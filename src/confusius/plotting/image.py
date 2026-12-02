@@ -231,11 +231,17 @@ def compute_shared_slice_axis_grid_geometry(
     ------
     ValueError
         If `data` does not carry voxel-to-world geometry, or if its geometry is
-        pose-dependent.
+        pose-dependent. For oblique data, also if a voxel dimension is irregularly
+        spaced or the affine is singular along a world axis.
     """
     affine = require_single_geometry_affine(
         data, "Slice-axis-aligned resampling for display"
     )
+    if not has_axis_aligned_voxel_to_world_index(data):
+        # Oblique data is resampled onto this grid, which needs regular voxel spacing
+        # and a non-singular affine. Run the checks `plot_napari` runs, for a clear
+        # error instead of a failure deep in the grid arithmetic or the resampling.
+        compute_oblique_axis_aligned_grid_geometry(data, WORLD_DIMS)
     world_dims = WORLD_DIMS
     slice_row = world_dims.index(slice_world_dim)
     linear = affine[:3, :3]

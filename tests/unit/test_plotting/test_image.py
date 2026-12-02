@@ -1159,6 +1159,61 @@ class TestVolumePlotterAddVolume:
         assert np.allclose(x, x[0:1, :])
         assert _axes(plotter)[0, 0].get_xlabel() == "x (mm)"
 
+    @pytest.mark.parametrize(
+        ("k", "affine", "message"),
+        [
+            (
+                [0, 1, 3],
+                [
+                    [0.4, 0, 0.1, 10],
+                    [0.1, 0.3, 0, 20],
+                    [0, 0.05, 0.25, 30],
+                    [0, 0, 0, 1],
+                ],
+                "voxel dimension 'k' has no well-defined spacing",
+            ),
+            (
+                [0, 1],
+                [[0.4, 0.1, 0, 10], [0.2, 0.3, 0, 20], [0, 0, 0, 30], [0, 0, 0, 1]],
+                "singular along this axis",
+            ),
+        ],
+        ids=["irregular_k", "singular_x"],
+    )
+    def test_oblique_data_that_cannot_be_resampled_raises(
+        self, matplotlib_pyplot, k, affine, message
+    ):
+        """Oblique data without a regular, non-singular grid gets a clear error."""
+        data = attach_voxel_to_world_index(
+            xr.DataArray(
+                np.zeros((len(k), 3, 4)),
+                dims=["k", "j", "i"],
+                coords={"k": k, "j": [0, 1, 2], "i": [0, 1, 2, 3]},
+            ),
+            np.array(affine, dtype=float),
+        )
+
+        with pytest.raises(ValueError, match=message):
+            plot_volume(data, slice_mode="z")
+
+    def test_axis_aligned_data_with_irregular_slices_plots_without_resampling(
+        self, matplotlib_pyplot
+    ):
+        """Irregular slice positions are fine when nothing needs resampling."""
+        data = attach_voxel_to_world_index(
+            xr.DataArray(
+                np.arange(3 * 3 * 4.0).reshape(3, 3, 4),
+                dims=["k", "j", "i"],
+                coords={"k": [0, 1, 3], "j": [0, 1, 2], "i": [0, 1, 2, 3]},
+            ),
+            np.diag([0.4, 0.3, 0.25, 1.0]),
+        )
+
+        plotter = plot_volume(data, slice_mode="z", show_colorbar=False)
+
+        titles = [ax.get_title() for ax in _axes(plotter).flat if ax.get_title()]
+        assert titles == ["z = 0 mm", "z = 0.4 mm", "z = 1.2 mm"]
+
     def test_world_slice_mode_default_slice_coords_handles_single_native_slice(
         self, matplotlib_pyplot
     ):
