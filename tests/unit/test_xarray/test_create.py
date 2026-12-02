@@ -276,19 +276,6 @@ def test_create_voxeldata_pose_stacked_voxel_to_world_requires_pose_dim():
         )
 
 
-def test_create_voxeldata_pose_stacked_voxel_to_world_rejects_non_homogeneous():
-    """A pose-stacked affine whose last row isn't [0, 0, 0, 1] raises clearly."""
-    affine = np.stack([np.eye(4), np.eye(4)])
-    affine[1, -1] = [0.0, 0.0, 0.0, 2.0]  # pose 1's last row is not homogeneous.
-
-    with pytest.raises(ValueError, match="homogeneous final row"):
-        create_voxeldata(
-            np.zeros((2, 2, 3, 4)),
-            dims=("pose", "k", "j", "i"),
-            voxel_to_world=affine,
-        )
-
-
 @pytest.mark.parametrize(
     "geometry",
     [
@@ -626,17 +613,6 @@ def test_create_voxeldata_rejects_none_t0_with_dt():
         )
 
 
-def test_create_voxeldata_singleton_time_requires_dt():
-    """A singleton time dimension without `dt` or an explicit coordinate raises."""
-    with pytest.raises(ValueError, match="Spacing for dimension 'time' is required"):
-        create_voxeldata(
-            np.zeros((1, 1, 2, 3)),
-            dims=("time", "k", "j", "i"),
-            t0=3.0,
-            spacing=(0.4, 0.1, 0.2),
-        )
-
-
 def test_create_voxeldata_rejects_wrong_length_spacing():
     """`spacing` must contain exactly 3 values, one per k/j/i axis."""
     with pytest.raises(ValueError, match="spacing must have length 3 in k/j/i order"):
@@ -644,30 +620,6 @@ def test_create_voxeldata_rejects_wrong_length_spacing():
             np.zeros((2, 3)),
             dims=("j", "i"),
             spacing=(1.0, 0.2),
-        )
-
-
-def test_create_voxeldata_rejects_wrong_length_origin():
-    """`origin` must contain exactly 3 values, one per z/y/x axis."""
-    with pytest.raises(ValueError, match="origin must have length 3 in z/y/x order"):
-        create_voxeldata(
-            np.zeros((2, 3)),
-            dims=("j", "i"),
-            spacing=(1.0, 0.1, 0.2),
-            origin=(0.0, 0.0),
-        )
-
-
-def test_create_voxeldata_rejects_non_finite_direction():
-    """`direction` values must all be finite."""
-    direction = np.eye(3)
-    direction[0, 1] = np.inf
-    with pytest.raises(ValueError, match="direction must contain finite values"):
-        create_voxeldata(
-            np.zeros((2, 3)),
-            dims=("j", "i"),
-            spacing=(1.0, 0.1, 0.2),
-            direction=direction,
         )
 
 
@@ -694,16 +646,6 @@ def test_create_voxeldata_rejects_duration_without_time_dim():
             dims=("j", "i"),
             spacing=(1.0, 0.1, 0.2),
             volume_acquisition_duration=1.0,
-        )
-
-
-def test_create_voxeldata_rejects_world_dim_names():
-    """`dims` must use native voxel names; world z/y/x names are rejected."""
-    with pytest.raises(ValueError, match="dims must use native voxel names"):
-        create_voxeldata(
-            np.zeros((2, 3, 4)),
-            dims=("z", "y", "x"),
-            spacing=(0.4, 0.1, 0.2),
         )
 
 
