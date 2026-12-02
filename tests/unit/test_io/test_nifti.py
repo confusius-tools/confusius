@@ -2885,8 +2885,10 @@ class TestSaveNifti:
 
         assert "SliceTiming" not in sidecar
 
+    # NumPy scalars other than float64 are not `float` instances; they were ignored.
+    @pytest.mark.parametrize("slice_duration", [0.2, np.float32(0.2)])
     def test_save_1d_slice_time_converts_slice_reference_to_start(
-        self, tmp_path
+        self, tmp_path, slice_duration
     ) -> None:
         """A 1D `slice_time` honors its own acquisition reference metadata."""
         da = _add_identity_voxel_to_world(
@@ -2910,7 +2912,7 @@ class TestSaveNifti:
                         dims=["k"],
                         attrs={
                             "units": "s",
-                            "volume_acquisition_duration": 0.2,
+                            "volume_acquisition_duration": slice_duration,
                             "volume_acquisition_reference": "end",
                         },
                     ),
@@ -2924,7 +2926,7 @@ class TestSaveNifti:
         with open(tmp_path / "slice_time_1d_end_reference.json") as f:
             sidecar = json.load(f)
 
-        assert sidecar["SliceTiming"] == pytest.approx([0.0, 0.2])
+        assert sidecar["SliceTiming"] == pytest.approx([0.0, 0.2], abs=1e-6)
 
     def test_save_invalid_1d_slice_time_dimension_is_skipped(self, tmp_path) -> None:
         """A 1D `slice_time` on a non-spatial dimension is skipped silently."""

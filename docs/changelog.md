@@ -143,9 +143,10 @@ Current development version for the next ConfUSIus release.
 - `plot_volume(..., slice_mode="pose")` accepts data whose `i` dimension was
   selected with a scalar index. It raised
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- `save_nifti` writes a `volume_acquisition_duration` stored as a NumPy scalar, such
-  as `np.float32`, as `FrameAcquisitionDuration`. It ignored it and wrote the median
-  time step instead
+- Acquisition durations stored as NumPy scalars, such as `np.float32`, are no longer
+  ignored: `save_nifti` wrote the median time step as `FrameAcquisitionDuration` and
+  skipped the slice-timing reference conversion, and multi-pose time consolidation
+  warned that the duration was missing
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - `plot_volume` with a world `slice_mode` on oblique data that cannot be resampled
   (an irregularly spaced voxel axis, or an affine singular along a world axis) raises

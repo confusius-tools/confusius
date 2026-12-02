@@ -1,11 +1,35 @@
 """Time-series helpers used across the package."""
 
 import warnings
+from numbers import Real
 from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
 from scipy.interpolate import interp1d
+
+
+def get_positive_duration(value: object) -> float | None:
+    """Return `value` as a duration when it is a positive real number.
+
+    Accepts NumPy scalars such as `np.float32` or `np.int64`, which are not
+    `int`/`float` instances. Booleans are rejected.
+
+    Parameters
+    ----------
+    value : object
+        Candidate duration, typically read from coordinate attributes.
+
+    Returns
+    -------
+    float or None
+        `value` as a float when it is a real number greater than zero, otherwise
+        `None`.
+    """
+    if not isinstance(value, Real) or isinstance(value, bool):
+        return None
+    duration = float(value)
+    return duration if duration > 0 else None
 
 
 def infer_per_pose_duration(

@@ -10,7 +10,6 @@ import json
 import re
 import warnings
 from math import prod
-from numbers import Real
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -34,6 +33,7 @@ from voxeldata.geometry import (
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
 from confusius._utils.stack import find_stack_level
+from confusius._utils.timing import get_positive_duration
 from confusius.bids import (
     create_bids_slice_timing_from_coordinate,
     create_slice_time_coordinate_from_bids,
@@ -1698,10 +1698,8 @@ def _infer_frame_acquisition_duration(
     float or None
         Frame acquisition duration in seconds, or `None` when it cannot be inferred.
     """
-    duration = time_attrs.get("volume_acquisition_duration")
-    # `Real` also matches NumPy scalars such as float32 and int64, which are not
-    # `int`/`float` instances; those durations used to be ignored.
-    if isinstance(duration, Real) and not isinstance(duration, bool) and duration > 0:
+    duration = get_positive_duration(time_attrs.get("volume_acquisition_duration"))
+    if duration is not None:
         return float(
             convert_time_units(
                 duration, time_attrs.get("units"), "s", raise_on_unknown=True
@@ -1783,8 +1781,10 @@ def _extract_nifti_slice_timing_metadata(
         slice_time_coord = slice_time_coord.expand_dims("time")
 
     slice_values = slice_time_coord.values
-    slice_duration = slice_time_coord.attrs.get("volume_acquisition_duration")
-    if isinstance(slice_duration, int | float) and slice_duration > 0:
+    slice_duration = get_positive_duration(
+        slice_time_coord.attrs.get("volume_acquisition_duration")
+    )
+    if slice_duration is not None:
         # Apply the reference offset while timestamps and duration share native units.
         slice_values = convert_time_reference(
             slice_values,
