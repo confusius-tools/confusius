@@ -201,6 +201,9 @@ Current development version for the next ConfUSIus release.
   maps, such as an atlas opened from a file, were offered too; they remain available
   as masks
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- Closing the QC Plots dock, or the viewer, right after the dock opens no longer
+  raises an error about a deleted object
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
 ||||||| 3edfb225
 ## 0.10.0
