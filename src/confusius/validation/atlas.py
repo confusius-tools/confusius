@@ -73,7 +73,8 @@ def validate_atlas(ds: xr.Dataset, *, require_mesh_use: bool = False) -> None:
        `species`, `orientation`) is not required.
     6. **Mesh use** (only when `require_mesh_use` is set): `attrs["world_to_base"]` — the
        pull mesh transform get_meshes needs — is present, and at least one structure
-       references a mesh file that exists on disk.
+       references a mesh file. The file need not exist on disk yet: BrainGlobe fetches
+       meshes lazily on first access.
 
     Parameters
     ----------
@@ -81,7 +82,8 @@ def validate_atlas(ds: xr.Dataset, *, require_mesh_use: bool = False) -> None:
         Dataset to validate as an atlas.
     require_mesh_use : bool, default: False
         Whether to also require the machinery `get_meshes` needs: the `world_to_base`
-        transform attribute and at least one existing region mesh file.
+        transform attribute and at least one structure referencing a region mesh file,
+        which need not exist on disk yet.
 
     Raises
     ------
@@ -92,8 +94,8 @@ def validate_atlas(ds: xr.Dataset, *, require_mesh_use: bool = False) -> None:
         If any required data variable or attribute is missing, if the variables do not
         share dimensions that are a subset of `(k, j, i)`, if a variable lacks a
         `VoxelToWorldIndex`, if `attrs["structures"]` is not a brainglobe
-        `StructuresDict`, or if `require_mesh_use` is set and `world_to_base` or usable
-        region meshes are absent.
+        `StructuresDict`, or if `require_mesh_use` is set and `world_to_base` is absent
+        or no structure references a mesh file.
 
     Examples
     --------
