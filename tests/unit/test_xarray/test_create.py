@@ -873,8 +873,8 @@ def test_create_voxeldata_singleton_time_requires_dt():
 
 
 def test_create_voxeldata_rejects_wrong_length_spacing():
-    """`spacing` must contain exactly 3 values, one per z/y/x axis."""
-    with pytest.raises(ValueError, match="spacing must have length 3 in z/y/x order"):
+    """`spacing` must contain exactly 3 values, one per k/j/i axis."""
+    with pytest.raises(ValueError, match="spacing must have length 3 in k/j/i order"):
         create_voxeldata(
             np.zeros((2, 3)),
             dims=("j", "i"),

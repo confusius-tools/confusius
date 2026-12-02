@@ -1813,7 +1813,7 @@ class TestSaveNifti:
         self, tmp_path, sample_voxeldata_3dt_pose
     ) -> None:
         """A `pose` dimension is rejected; NIfTI has only one spatial qform/sform."""
-        with pytest.raises(ValueError, match="'pose'"):
+        with pytest.raises(ValueError, match=r"\{chunk\} placeholder"):
             save_nifti(sample_voxeldata_3dt_pose, tmp_path / "grid.nii.gz")
 
         save_nifti(

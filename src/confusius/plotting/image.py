@@ -1977,10 +1977,10 @@ class VolumePlotter:
 
         Examples
         --------
-        >>> import xarray as xr
+        >>> import confusius as cf
         >>> from confusius.plotting import plot_volume
-        >>> anatomical = xr.open_zarr("output.zarr")["power_doppler"]
-        >>> t_map = xr.open_zarr("output.zarr")["t_stat"]
+        >>> anatomical = cf.load("output.zarr", variable="power_doppler")
+        >>> t_map = cf.load("output.zarr", variable="t_stat")
         >>> plotter = plot_volume(anatomical, show_colorbar=False)
         >>> plotter = plotter.add_stat_map(t_map, threshold=3.0)
         """
@@ -2701,12 +2701,11 @@ def plot_contours(
 
         - **Flat label map**: Spatial dims only, e.g. `(k, j, i)`. Background voxels
           labeled `0`; each unique non-zero integer identifies a distinct,
-          non-overlapping region. The `regions` coordinate of the output holds the
-          integer label values.
-        - **Stacked mask format**: Has a leading `masks` dimension followed by
-          spatial dims, e.g. `(masks, k, j, i)`. Each layer has values in `{0,
-          region_id}` and regions may overlap. The `regions` coordinate of the
-          output holds the `masks` coordinate values (e.g., region label).
+          non-overlapping region.
+        - **Stacked mask format**: Has a leading `mask` dimension followed by
+          spatial dims, e.g. `(mask, k, j, i)`. Each layer has values in `{0,
+          region_id}` and regions may overlap. Regions are named after the `mask`
+          coordinate values (e.g., region label).
 
     colors : dict[int | str, str] or str, optional
         Color specification for contour lines. A `dict` maps each label (integer index
@@ -2783,9 +2782,9 @@ def plot_contours(
 
     Examples
     --------
-    >>> import xarray as xr
+    >>> import confusius as cf
     >>> from confusius.plotting import plot_contours
-    >>> mask = xr.open_zarr("output.zarr")["roi_mask"]
+    >>> mask = cf.load("output.zarr", variable="roi_mask")
     >>> plotter = plot_contours(mask, slice_mode="z")
 
     >>> # Custom colors per label.
@@ -2793,7 +2792,7 @@ def plot_contours(
 
     >>> # Overlay contours on an existing volume plot.
     >>> from confusius.plotting import plot_volume
-    >>> volume = xr.open_zarr("output.zarr")["power_doppler"]
+    >>> volume = cf.load("output.zarr", variable="power_doppler")
     >>> plotter = plot_volume(volume, slice_mode="z")
     >>> plotter.add_contours(mask, colors="yellow")
     """
@@ -3010,9 +3009,9 @@ def plot_volume(
 
     Examples
     --------
-    >>> import xarray as xr
+    >>> import confusius as cf
     >>> from confusius.plotting import plot_volume
-    >>> data = xr.open_zarr("output.zarr")["power_doppler"]
+    >>> data = cf.load("output.zarr", variable="power_doppler")
     >>> plotter = plot_volume(data, slice_mode="z")
 
     >>> # Select specific z slices.
@@ -3236,10 +3235,10 @@ def plot_composite(
 
     Examples
     --------
-    >>> import xarray as xr
+    >>> import confusius as cf
     >>> from confusius.plotting import plot_composite
-    >>> fixed = xr.open_zarr("fixed.zarr")["power_doppler"]
-    >>> moving = xr.open_zarr("moving.zarr")["power_doppler"]
+    >>> fixed = cf.load("fixed.zarr", variable="power_doppler")
+    >>> moving = cf.load("moving.zarr", variable="power_doppler")
     >>> plotter = plot_composite(fixed, moving, slice_mode="z")
 
     >>> # Skip resampling when the two volumes are already aligned.
@@ -3504,10 +3503,10 @@ def plot_stat_map(
 
     Examples
     --------
-    >>> import xarray as xr
+    >>> import confusius as cf
     >>> from confusius.plotting import plot_stat_map
-    >>> anatomical = xr.open_zarr("output.zarr")["power_doppler"]
-    >>> t_map = xr.open_zarr("output.zarr")["t_stat"]
+    >>> anatomical = cf.load("output.zarr", variable="power_doppler")
+    >>> t_map = cf.load("output.zarr", variable="t_stat")
     >>> plotter = plot_stat_map(t_map, bg_volume=anatomical, slice_mode="z")
 
     >>> # Suppress subthreshold voxels and cap the colormap range explicitly.
@@ -3524,7 +3523,7 @@ def plot_stat_map(
 
     >>> # Non-diverging statistic (e.g. R²): sequential range and colormap picked
     >>> # automatically since r2_map has only non-negative values.
-    >>> r2_map = xr.open_zarr("output.zarr")["r2"]
+    >>> r2_map = cf.load("output.zarr", variable="r2")
     >>> plotter = plot_stat_map(r2_map, bg_volume=anatomical)
 
     >>> # No background: plot the statistical map on its own.
@@ -3874,9 +3873,9 @@ def plot_carpet(
 
     Examples
     --------
-    >>> import xarray as xr
+    >>> import confusius as cf
     >>> from confusius.plotting import plot_carpet
-    >>> data = xr.open_zarr("output.zarr")["iq"]
+    >>> data = cf.load("output.zarr", variable="iq")
     >>> fig, ax = plot_carpet(data)
 
     >>> # With linear detrending
@@ -3884,10 +3883,7 @@ def plot_carpet(
 
     >>> # With mask
     >>> import numpy as np
-    >>> mask = xr.DataArray(
-    ...     np.abs(data.isel(time=0)) > threshold,
-    ...     dims=["z", "y", "x"],
-    ... )
+    >>> mask = np.abs(data.isel(time=0)) > threshold
     >>> fig, ax = plot_carpet(data, mask=mask)
     """
     prep = _prepare_carpet_data(

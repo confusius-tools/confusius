@@ -102,7 +102,7 @@ def create_voxeldata(
 
     Parameters
     ----------
-    data : numpy.typing.ArrayLike
+    data : numpy.typing.ArrayLike or dask.array.Array
         Raw array.
     dims : sequence[str]
         Input dimension names. Core dimensions are:
@@ -115,18 +115,20 @@ def create_voxeldata(
         spatial dimensions reordered to trailing `(k, j, i)`. Leading dimensions
         retain their relative order; canonicalization is optional.
     extra_coords : mapping[str, numpy.typing.ArrayLike or xarray.DataArray], optional
-        Coordinates for non-core dimensions only.
+        Coordinates for dimensions other than `time`, `k`, `j`, and `i`.
     time : numpy.typing.ArrayLike or xarray.DataArray, optional
         Floating coordinates for the `time` dimension. A named DataArray may depend
         on `time` and any additional nonspatial dimensions, independently of
         geometry. Select all timestamp dependencies before using a shared-time
         analysis. For sequential probe acquisitions, a 2D `(n_time, npose)` array
-        supplies timestamps per pose, including when poses share one spatial grid.
+        supplies timestamps per pose, including when every pose has the same affine.
         Its pose axis must match the length of `pose` in `dims`. Select a pose
         and use `.set_xindex("time")` on the resulting 1D coordinate before
         selecting by time label.
     pose : numpy.typing.ArrayLike or xarray.DataArray, optional
-        Integer coordinates for the `pose` dimension.
+        Unique labels for the `pose` dimension, of any type and in any order. If
+        not provided, `0, 1, ..., npose - 1` are used. Saving poses as NIfTI chunks
+        requires non-negative integers.
     k, j, i : numpy.typing.ArrayLike or xarray.DataArray, optional
         Integer native voxel coordinates for the corresponding voxel dimensions. If
         not provided, dense zero-based coordinates are generated.
@@ -183,6 +185,8 @@ def create_voxeldata(
 
     Raises
     ------
+    TypeError
+        If voxel coordinates `k`, `j`, or `i` do not have an integer dtype.
     ValueError
         If `dims` uses world `z`/`y`/`x` names instead of native voxel names, if a
         stacked `voxel_to_world` has missing or incompatible geometry dimensions,
@@ -203,7 +207,7 @@ def create_voxeldata(
 
     if voxel_to_world is None and spacing is not None and origin is None:
         if len(spacing) != 3:
-            raise ValueError("spacing must have length 3 in z/y/x order.")
+            raise ValueError("spacing must have length 3 in k/j/i order.")
         # Missing voxel dims become singletons downstream, so they must also get
         # the probe default; skipping them silently left the origin at zero. A
         # dims/shape mismatch is reported by VoxelData with a descriptive error.

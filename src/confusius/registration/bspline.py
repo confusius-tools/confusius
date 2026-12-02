@@ -7,7 +7,7 @@ extra leading `component` dimension:
 - **dims**: `("component", <spatial dims>)` — e.g. `("component", "k", "j", "i")`.
 - **coords**: `component` is labeled by the spatial dim names, each spatial axis
   carries its native voxel index, and the derived world `z`/`y`/`x` coordinates give
-  the world mm position of every grid node. The voxel-to-world affine lives on the
+  the world position of every grid node, in `.vd.world_units`. The voxel-to-world affine lives on the
   coordinate index (like any other voxel-to-world-index-backed DataArray), not in
   `attrs`; orientation is folded into it rather than stored separately, and can be
   recovered with `.vd.direction`.
@@ -16,10 +16,11 @@ They differ in what grid that index describes:
 
 - A **B-spline control-point grid** (`attrs["type"] == "bspline_transform"`) stores the
   sparse B-spline coefficient lattice that defines a smooth deformation — its own grid,
-  coarser than and independent from any image's voxel grid. Additional attrs:
+  coarser than and independent from any image's voxel grid. Its attrs are:
 
   ```python
   {
+      "type": "bspline_transform",
       "transform_type": "bspline_transform",
       "order": 3,
   }
@@ -351,7 +352,7 @@ def sample_displacement_field_like(
 
     Convenience wrapper around
     [`sample_displacement_field`][confusius.registration.sample_displacement_field] that
-    extracts the output grid from `reference`'s coordinates.
+    extracts the output grid from `reference`'s voxel-to-world geometry.
 
     Parameters
     ----------
@@ -361,8 +362,8 @@ def sample_displacement_field_like(
         [`register_volume`][confusius.registration.register_volume].
     reference : xarray.DataArray
         DataArray defining the output grid. Must be a 3D spatial volume (no time
-        dimension) with dimensions `k`, `j`, `i`. When spatial coordinate `units`
-        metadata is present on both `transform` and `reference`, they must match.
+        dimension) with dimensions `k`, `j`, `i`. Its world units
+        (`.vd.world_units`) must match those of `transform`.
     sitk_threads : int, default: -1
         Number of threads SimpleITK may use internally. Negative values resolve to
         `max(1, os.cpu_count() + 1 + sitk_threads)`, so `-1` means all CPUs, `-2` means

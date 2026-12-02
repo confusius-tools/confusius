@@ -105,7 +105,8 @@ def validate_labels(
     Parameters
     ----------
     labels : xarray.DataArray
-        Canonical integer VoxelData labels, flat or stacked along `mask`.
+        Canonical integer VoxelData labels, optionally stacked along `mask`. They
+        may also span nonspatial dimensions of `data`, such as `pose`.
     data : xarray.DataArray
         Canonical reference VoxelData array.
     labels_name : str, default: "labels"
@@ -133,7 +134,8 @@ def ensure_labels(
     Parameters
     ----------
     labels : xarray.DataArray
-        Integer VoxelData labels, flat or stacked along `mask`.
+        Integer VoxelData labels, optionally stacked along `mask`. They may also
+        span nonspatial dimensions of `data`, such as `pose`.
     data : xarray.DataArray
         Reference VoxelData array.
     labels_name : str, default: "labels"

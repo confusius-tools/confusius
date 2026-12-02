@@ -152,25 +152,17 @@ class FirstLevelModel(BaseEstimator):
         interval in the run `time` coordinate.
         Increase this value to tolerate slight timestamp jitter.
     smoothing_fwhm : float or dict[str, float], optional
-        Full width at half maximum of the Gaussian smoothing kernel, in the world
-        units of the spatial coordinates, applied to each run before model fitting. A
-        scalar smooths all non-`time` dimensions (caution if the data has a `pose`
-        dimension); a dict maps dimension names to per-dimension FWHM.
-        Smoothing is delegated to [`smooth_volume`][confusius.spatial.smooth_volume],
-        which requires each smoothed dimension to have uniform coordinate spacing.
-
-        !!! warning
-            If the data has any other dimension besides `time`, a scalar
-            `smoothing_fwhm` will smooth these dimensions as well.
-
-        !!! attention
-            The dict may also include the `"time"` key to smooth along the
-            time axis as well (this is intended behavior).
-
-        If not provided, no smoothing is applied.
+        Full width at half maximum of the Gaussian smoothing kernel, in the data's
+        world units, applied to each run before model fitting. A scalar smooths the
+        voxel dimensions `k`, `j`, and `i`; a dict maps voxel dimension names to
+        per-dimension FWHM. Other dimensions, such as `time` or `pose`, are never
+        smoothed. Smoothing is delegated to
+        [`smooth_volume`][confusius.spatial.smooth_volume], which requires each
+        smoothed dimension to have regularly spaced voxels. If not provided, no
+        smoothing is applied.
     mask : xarray.DataArray, optional
-        Boolean spatial mask selecting voxels to include in model fitting. Must match
-        the spatial dimensions and coordinates of each run.
+        Boolean VoxelData mask selecting voxels to include in model fitting. Must be
+        on the same voxel grid as each run.
     show_progress : bool, default: False
         Whether to display a progress bar counting the runs fitted so far.
 
@@ -185,11 +177,13 @@ class FirstLevelModel(BaseEstimator):
 
     Examples
     --------
-    >>> import numpy as np, pandas as pd, xarray as xr
-    >>> data = xr.DataArray(
+    >>> import numpy as np, pandas as pd
+    >>> from confusius.xarray import create_voxeldata
+    >>> data = create_voxeldata(
     ...     np.random.randn(200, 2, 3, 4),
-    ...     dims=["time", "z", "y", "x"],
-    ...     coords={"time": np.arange(200) * 0.5},
+    ...     dims=("time", "k", "j", "i"),
+    ...     dt=0.5,
+    ...     spacing=(0.4, 0.1, 0.1),
     ... )
     >>> events = pd.DataFrame(
     ...     {"trial_type": ["A", "B"] * 5,
@@ -280,8 +274,8 @@ class FirstLevelModel(BaseEstimator):
         ------
         ValueError
             If neither `events` nor `design_matrices` is provided, if list lengths
-            are inconsistent across arguments, or if runs have different spatial
-            shapes or mismatched spatial coordinates.
+            are inconsistent across arguments, or if runs are not on the same
+            voxel grid.
         """
         if isinstance(run_data, xr.DataArray):
             run_data = [run_data]

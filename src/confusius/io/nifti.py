@@ -1345,7 +1345,7 @@ def convert_from_nifti(
     >>> img = nib.Nifti1Image(np.random.rand(64, 64, 32).astype(np.float32), np.eye(4))
     >>> da = cf.io.convert_from_nifti(img)
     >>> print(da.dims)
-    ("k", "j", "i")
+    ('k', 'j', 'i')
     """
     import nibabel as nib
 
@@ -1592,9 +1592,9 @@ def load_nifti(
     [`apply`][voxeldata.accessors.VoxelDataAccessor.apply] re-anchors the world
     frame elsewhere: it is re-expressed along with the other entries, so
     [`save_nifti`][confusius.io.save_nifti] can still write the original header form.
-    - If both codes are zero: a warning is emitted, coordinates are built from
-      `pixdim` only (origin 0, step = voxel size), and no `"affines"` entry is
-      stored in `da.attrs`.
+
+    If both codes are zero, a warning is emitted, coordinates are built from `pixdim`
+    only (origin 0, step = voxel size), and `da.vd.affines` stays empty.
 
     Choosing `coordinate_affine="sform"` or `"qform"` *forces* that header affine:
     unlike `"auto"`, there is no fallback to the other form or to `pixdim` when the
@@ -1614,7 +1614,7 @@ def load_nifti(
     >>> import confusius as cf
     >>> da = cf.io.load_nifti("brain.nii.gz")
     >>> print(da.dims)
-    ("time", "k", "j", "i")
+    ('time', 'k', 'j', 'i')
     >>> da = cf.io.load_nifti("brain.nii.gz", coordinate_affine="qform")
     """
     path = check_path(path)
@@ -2765,8 +2765,8 @@ def save_nifti(
     and is converted to milliseconds in JSON, including ConfUSIus-prefixed B-mode and
     axial-velocity integration durations. Missing time units default to seconds.
 
-    A warning is issued if spatial dimensions `(x, y, z)` have inconsistent units, as
-    NIfTI only supports a single spatial unit in the `xyzt_units` header field.
+    The array's world units (`.vd.world_units`) are written to the `xyzt_units` header
+    field.
 
     Examples
     --------
@@ -2819,6 +2819,14 @@ def save_nifti(
                 sform_code=sform_code,
             )
         return
+
+    if isinstance(data_array, xr.DataArray) and "pose" in data_array.dims:
+        # The generic validation error does not say how poses can be saved.
+        raise ValueError(
+            "A NIfTI file holds a single pose, but the DataArray has a 'pose' "
+            "dimension. Use a {chunk} placeholder in the filename to save one file "
+            "per pose, or select a single pose first."
+        )
 
     nifti_img, bids_attrs = convert_to_nifti(
         data_array,

@@ -30,11 +30,12 @@ def stack_poses(
     ----------
     poses : sequence[xarray.DataArray]
         VoxelData arrays to stack, one per pose, in pose order. Each
-        must have no existing `pose` dimension (see
-        [canonicalize_voxeldata][confusius.validation.canonicalize_voxeldata]'s `allow_pose` parameter).
+        must have no existing `pose` dimension (see the `allow_pose` parameter of
+        [validate_voxeldata][confusius.validation.validate_voxeldata]).
         Voxel dimensions, shape, voxel-space (`k`/`j`/`i`) coordinate values, and any
         non-core dimensions must otherwise agree across poses, exactly as required to
-        merge non-concatenated variables in any `xr.concat` call.
+        merge non-concatenated variables in any `xr.concat` call. All poses must
+        use the same world units and carry the same named frames.
     pose : sequence[hashable], optional
         Unique labels, one per entry of `poses`, in any order and of any hashable
         type. If not provided, defaults to `0, 1, ..., len(poses) - 1`. Saving
@@ -45,7 +46,9 @@ def stack_poses(
     xarray.DataArray
         Stacked DataArray with a new `pose` dimension and pose-dependent
         voxel-to-world geometry (an `(npose, 4, 4)` affine stack, one affine per
-        input). If a `time` dimension is present and every pose shares identical
+        input). A named frame that is identical across poses stays a shared
+        `(4, 4)` matrix; otherwise it becomes an `(npose, 4, 4)` stack. If a `time`
+        dimension is present and every pose shares identical
         `time` values, `time` stays an ordinary 1D dimension coordinate. If per-pose
         `time` values differ (poses acquired sequentially rather than
         simultaneously), `time` instead becomes a genuine `(time, pose)`-shaped
@@ -62,9 +65,12 @@ def stack_poses(
     ------
     ValueError
         If `poses` is empty, if `pose` does not have one unique, finite label per
-        entry of `poses`,
-        if any pose already has a `pose` dimension, or if poses have mismatched
-        `time` lengths.
+        entry of `poses`, if any pose already has a `pose` dimension, if poses
+        have mismatched `time` lengths, or if they do not carry the same named
+        frames.
+    xarray.AlignmentError
+        If voxel coordinates, non-core dimensions, or world units differ across
+        poses.
     """
     if not poses:
         raise ValueError("poses must contain at least one DataArray.")

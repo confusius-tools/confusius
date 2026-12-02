@@ -159,7 +159,8 @@ def plot_napari(
     show_scale_bar : bool, default: True
         Whether to show the scale bar.
     dim_order : tuple[str, ...], optional
-        Dimension ordering for the spatial axes (last three dimensions). If not
+        Dimension ordering for the spatial axes (last three dimensions), given as
+        the array's voxel dimension names, e.g. `("j", "k", "i")`. If not
         provided, singleton spatial dimensions (e.g. the elevation axis of a
         single-slice acquisition) are placed first so the canvas always shows the
         two axes that actually vary; otherwise the dimensions' native ordering in
@@ -210,27 +211,18 @@ def plot_napari(
     does not yet pass `data.vd`'s rotation/shear through as a napari layer
     `affine`.
 
-    If all displayed dimensions have coordinates, their spacing is used as the scale
-    parameter for napari to ensure correct world scaling. If any displayed dimension
-    is missing coordinates, no scaling is applied for that dimension. The spacing is
-    computed as the median difference between consecutive coordinate values.
+    The layer's `scale` and `translate` come from the array's voxel-to-world
+    geometry: the world spacing of each voxel dimension (`.vd.spacing`), including
+    singleton ones such as the elevation axis of a single-slice acquisition, and
+    the world origin (`.vd.origin`). Datasets with different fields of view
+    therefore overlay correctly when added to the same viewer. Other displayed
+    dimensions, such as `time`, use the median step and first value of their own
+    coordinate, with a warning when it is not uniformly sampled; a single-point
+    coordinate gets unit spacing.
 
-    When spatial coordinates carry a `units` attribute (e.g. `"m"`), the unit list is
-    forwarded to napari as the `units` layer parameter, which populates the status bar
-    with world coordinates and sets the scale bar unit if units are consistent across
-    displayed axes.
-
-    For unitary voxel dimensions (e.g., a single-slice elevation axis in 2D+t data),
-    the spacing cannot be inferred from consecutive coordinate differences. In that
-    case, `.vd.spacing` derives it from the voxel-to-world affine column norm
-    instead. For unitary non-voxel dimensions with no affine to fall back on, unit
-    spacing is assumed and a warning is emitted.
-
-    The first coordinate value of each displayed dimension is used as the `translate`
-    parameter so that the image is positioned at its correct world origin. For
-    dimensions without coordinates, a translate of `0.0` is used. This ensures that
-    multiple datasets with different fields of view overlay correctly when added to
-    the same viewer.
+    The world units (`.vd.world_units`) and the `time` coordinate's units are
+    forwarded to napari as the `units` layer parameter, which populates the status
+    bar with world coordinates and sets the scale bar unit.
 
     Examples
     --------
@@ -243,7 +235,7 @@ def plot_napari(
     >>> viewer, layers = plot_napari(data, contrast_limits=(0, 100))
 
     >>> # Different dimension ordering (e.g., depth, elevation, lateral)
-    >>> viewer, layers = plot_napari(data, dim_order=("y", "z", "x"))
+    >>> viewer, layers = plot_napari(data, dim_order=("j", "k", "i"))
 
     >>> # Add a second dataset as a new layer in an existing viewer
     >>> viewer, layers = plot_napari(data1)
@@ -297,7 +289,7 @@ def draw_napari_labels(
     can paint integer labels directly on the image using napari's brush tool. After
     painting, call [`extract_labels_from_layer`][confusius.plotting.extract_labels_from_layer] with the
     returned Labels layer and the original data to obtain an integer label map as a
-    DataArray with the same spatial coordinates.
+    DataArray on the same voxel grid.
 
     Parameters
     ----------
@@ -397,9 +389,9 @@ def extract_labels_from_layer(
 ) -> xr.DataArray:
     """Convert a napari Labels layer to an integer label map DataArray.
 
-    Reads the integer array painted in `labels_layer` and wraps it in a DataArray whose
-    spatial dimensions and coordinates match those of `data`. The result is compatible
-    with [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels],
+    Reads the integer array painted in `labels_layer` and wraps it in a VoxelData
+    array on `data`'s voxel grid. The result is compatible with
+    [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels],
     [`plot_contours`][confusius.plotting.plot_contours], and
     [`VolumePlotter.add_contours`][confusius.plotting.VolumePlotter.add_contours].
 
@@ -411,8 +403,8 @@ def extract_labels_from_layer(
         identify distinct regions; zero is the background and is excluded from
         downstream analyses.
     data : xarray.DataArray
-        Reference data array. Its spatial dimensions and coordinates define the shape
-        and labelling of the output. A time dimension, if present, is ignored: the
+        Reference VoxelData array. Its voxel grid defines the shape, labels, and
+        geometry of the output. A time dimension, if present, is ignored: the
         label map is purely spatial.
 
     Returns
@@ -452,9 +444,8 @@ def extract_labels_from_layer(
 
     Examples
     --------
-    >>> import xarray as xr
-    >>> import confusius  # Register accessor.
-    >>> pwd = xr.open_zarr("output.zarr")["power_doppler"].compute()
+    >>> import confusius as cf
+    >>> pwd = cf.load("output.zarr", variable="power_doppler").compute()
     >>> viewer, labels_layer = draw_napari_labels(pwd.mean("time"))
     >>> # … paint labels in the viewer …
     >>> label_map = extract_labels_from_layer(labels_layer, pwd.mean("time"))

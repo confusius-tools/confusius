@@ -45,8 +45,7 @@ class NMF(_BaseFUSIDecomposer):
 
     - Input data are expected as `(time, ...)` where `...` are spatial dimensions.
     - `transform` returns a `(time, component)` DataArray.
-    - `inverse_transform` reconstructs to `(time, ...)` using the fitted spatial
-      coordinates.
+    - `inverse_transform` reconstructs to `(time, ...)` on the fitted voxel grid.
 
     Parameters
     ----------

@@ -77,7 +77,7 @@ def _transform_points(
         Pull transform mapping points from `reference` space into some moving/base
         space.
     points : (N, D) numpy.ndarray
-        World points in DataArray dim order `(z, y, x)`.
+        World points in world axis order `(z, y, x)`.
     reference : xarray.DataArray
         Reference grid on which nonlinear transforms live.
 
@@ -368,7 +368,7 @@ def _drop_vertices_outside_grid(
     Parameters
     ----------
     vertices : (N, 3) numpy.ndarray
-        Warped mesh vertices in DataArray dim order `(z, y, x)`.
+        Warped mesh vertices in world axis order `(z, y, x)`.
     faces : (M, 3) numpy.ndarray
         Zero-indexed triangle face indices into `vertices`.
     reference : xarray.DataArray

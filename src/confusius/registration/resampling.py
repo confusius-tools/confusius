@@ -355,7 +355,7 @@ def resample_like(
     Convenience wrapper around
     [`resample_volume`][confusius.registration.resample_volume] that extracts the
     position-anchored output grid (`sizes`, `spacing`, `origin`, `direction`) from
-    `reference`'s coordinates via the `fusi` accessor, so the grid is correct even if
+    `reference`'s geometry via the `vd` accessor, so the grid is correct even if
     `reference` has been cropped or strided from a larger DataArray.
 
     Parameters
@@ -368,21 +368,22 @@ def resample_like(
     reference : xarray.DataArray
         VoxelData array defining the output grid. Only its `k`/`j`/`i` grid
         (`sizes`/`spacing`/`origin`/`direction`) is used, so `time` or other extra
-        dimensions, if present, are ignored. When spatial coordinate `units` metadata
-        is present on both `moving` and `reference`, they must match.
+        dimensions, if present, are ignored. Its world units (`.vd.world_units`)
+        must match those of `moving`; convert one with `.vd.convert_world_units()`
+        otherwise.
     transform : (4, 4) numpy.ndarray or xarray.DataArray
         Registration transform, as returned by
         [`register_volume`][confusius.registration.register_volume]. Maps points from
         the reference world space to moving world space (pull/inverse convention).
 
         - **Affine** (`numpy.ndarray`): homogeneous matrix whose translation entries
-          are expressed in the same physical units as `moving` and `reference`.
+          are expressed in the same world units as `moving` and `reference`.
         - **B-spline** (`xarray.DataArray`): control-point DataArray.
         - **Displacement field** (`xarray.DataArray`): dense field with `attrs["type"]
           == "displacement_field_transform"`.
 
-        When `transform` is a DataArray and spatial coordinate `units` metadata is
-        present on both it and `reference`, those units must also match.
+        When `transform` is a DataArray, its world units must also match those of
+        `reference`.
 
     interpolation : {"auto", "linear", "nearest", "bspline"}, default: "auto"
         Interpolation method used during resampling. `"auto"` picks `"nearest"` when
@@ -394,7 +395,7 @@ def resample_like(
         renders out-of-FOV voxels as background regardless of intensity scale (important
         for dB data where 0 is maximum intensity).
     default_value : float, optional
-        Alias for `fill_value` kept for compatibility with older branch code. If both
+        Alias for `fill_value` kept for backward compatibility. If both
         values are provided, `fill_value` takes precedence.
     sitk_threads : int, default: -1
         Number of threads SimpleITK may use internally. Negative values resolve to

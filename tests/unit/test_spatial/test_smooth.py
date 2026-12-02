@@ -252,9 +252,7 @@ class TestSmoothVolume:
 
     def test_raises_nonuniform_spacing(self, sample_voxeldata_3d_irregular_voxels):
         """Should raise ValueError if a smoothed dim has non-uniform spacing."""
-        with pytest.raises(
-            ValueError, match="non-uniform or undefined coordinate spacing"
-        ):
+        with pytest.raises(ValueError, match="non-uniform or undefined voxel spacing"):
             smooth_volume(sample_voxeldata_3d_irregular_voxels, fwhm={"j": 0.3})
 
     def test_raises_missing_coord(self):

@@ -75,7 +75,18 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
     ------
     ValueError
         If the file extension is not supported, the Zarr store lacks
-        `attrs["voxel_to_world"]`, or multiple variables require an explicit choice.
+        `attrs["voxel_to_world"]` or holds invalid geometry metadata (as do
+        per-pose stores written by earlier versions that were not migrated), or
+        multiple variables require an explicit choice.
+    KeyError
+        If `variable` is not in the Zarr store.
+
+    Warns
+    -----
+    UserWarning
+        If a Zarr store keeps named frames in the legacy `attrs["affines"]` format,
+        which is not read: the array is loaded without named frames. Upgrade the
+        store with the migration script linked from the changelog.
 
     Notes
     -----
@@ -161,7 +172,10 @@ def save(data_array: xr.DataArray, path: str | Path, **kwargs: Any) -> None:
     Raises
     ------
     ValueError
-        If the file extension is not supported.
+        If the file extension is not supported, if `data_array` is not valid
+        VoxelData, or, for Zarr, if an attribute is named like persisted geometry
+        metadata (for example `voxel_to_world`). See
+        [`save_nifti`][confusius.io.save_nifti] for NIfTI-specific errors.
     """
     path = check_path(path)
     name = path.name

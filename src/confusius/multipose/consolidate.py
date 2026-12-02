@@ -136,11 +136,10 @@ def consolidate_poses(
     This is the case for SCAN data, where lab space (a fixed scanner frame shared by
     every pose) is the canonical world frame — see
     [`load_scan`][confusius.io.load_scan] — and for
-    [`stack_poses`][confusius.multipose.stack_poses] output. If `da`'s primary
-    geometry is instead driven by a *secondary*, named affine in
-    `da.vd.affines` (e.g. a stack of NIfTI DataArrays with their
-    `world_to_qform` affines stacked, no pose-dependent primary geometry of their
-    own), rebase onto it first with
+    [`stack_poses`][confusius.multipose.stack_poses] output. If the per-pose
+    affines are identical and the probe positions are instead held by a named frame
+    in `da.vd.affines` (e.g. a stack of NIfTI DataArrays whose `world_to_qform`
+    frames differ across poses), rebase onto that frame first with
     [`.vd.apply`][voxeldata.accessors.VoxelDataAccessor.apply], e.g.
     `da.vd.apply("world_to_qform")`, before calling this function.
 
@@ -187,10 +186,11 @@ def consolidate_poses(
     -------
     xarray.DataArray
         VoxelData array with `pose` merged into the swept voxel dimension, sorted by
-        world position. Every voxel keeps its world position: the output
-        voxel-to-world affine carries over the input's non-swept columns (including
-        any rotation), uses one regular step along the detected sweep axis for the
-        swept column, and is anchored at the first sorted voxel. For inputs whose
+        world position. The output voxel-to-world affine carries over the input's
+        non-swept columns (including any rotation), uses one regular step along the
+        detected sweep axis for the swept column, and is anchored at the first
+        sorted voxel, so voxels keep their world position when the non-swept voxel
+        axes are neither flipped nor strided. For inputs whose
         `time` coordinate is itself
         pose-dependent (`(time, pose)`-shaped -- see
         [stack_poses][confusius.multipose.stack_poses]), a consolidated `slice_time`
@@ -200,8 +200,8 @@ def consolidate_poses(
     Raises
     ------
     ValueError
-        If `da` has no `pose` dimension, if `da`'s primary geometry is not
-        pose-dependent, if the rotation block of the affine is not constant across
+        If `da` has no `pose` dimension, if its geometry depends on dimensions
+        other than `pose`, if the rotation block of the affine is not constant across
         poses (non-translation sweep), if the swept voxel dimension cannot be
         detected (fewer than two poses, identical grid positions, or a degenerate
         voxel axis), if the consolidated positions are not regularly spaced within

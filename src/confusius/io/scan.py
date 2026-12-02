@@ -451,7 +451,7 @@ def _add_world_to_brain(affines: dict[str, Any], bps_path: str | Path) -> None:
     Parameters
     ----------
     affines : dict
-        The DataArray's `affines` attribute; mutated in place to add `world_to_brain`.
+        Named frames of the DataArray; mutated in place to add `world_to_brain`.
     bps_path : str or pathlib.Path
         Path to the BPS file (`.bps`).
 
@@ -529,7 +529,7 @@ def load_scan(
     -----
     Both formats use the same world coordinate system: the Iconeus laboratory space,
     reordered to ConfUSIus `(z, y, x)` conventions (millimeters) and rotated by 90°
-    about the y-axis to align typical coronal recordings have `z` elevation, `y` depth,
+    about the y-axis so that typical coronal recordings have `z` elevation, `y` depth,
     and `x` lateral. This space is shared across poses and scans, while each pose
     retains its own voxel-to-world geometry.
 

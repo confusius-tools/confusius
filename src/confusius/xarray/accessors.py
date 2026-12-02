@@ -54,11 +54,10 @@ class FUSIAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
+        >>> import confusius as cf
         >>> import numpy as np
-        >>> import confusius  # noqa: F401
-        >>> data = xr.open_zarr("recording.zarr")["power_doppler"]
-        >>> seed_masks = xr.open_zarr("seed_masks.zarr")["masks"]
+        >>> data = cf.load("recording.zarr", variable="power_doppler")
+        >>> seed_masks = cf.load("seed_masks.zarr", variable="masks")
         >>> mapper = data.fusi.connectivity.seed_map(seed_masks=seed_masks)
         """
         from confusius.xarray.connectivity import FUSIConnectivityAccessor
@@ -96,8 +95,8 @@ class FUSIAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> data = xr.open_zarr("output.zarr")["iq"]
+        >>> import confusius as cf
+        >>> data = cf.load("output.zarr", variable="iq")
         >>> viewer, layers = data.fusi.plot.napari()
         """
         from confusius.xarray.plotting import FUSIPlotAccessor
@@ -115,8 +114,8 @@ class FUSIAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> data = xr.open_zarr("output.zarr")["power_doppler"]
+        >>> import confusius as cf
+        >>> data = cf.load("output.zarr", variable="power_doppler")
         >>> registered = data.fusi.register.volumewise(reference_time=0)
         """
         from confusius.xarray.registration import FUSIRegistrationAccessor
@@ -134,9 +133,8 @@ class FUSIAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> ds = xr.open_zarr("output.zarr")
-        >>> iq = ds["iq"]
+        >>> import confusius as cf
+        >>> iq = cf.load("output.zarr", variable="iq")
         >>> pwd = iq.fusi.iq.process_to_power_doppler()
         >>> velocity = iq.fusi.iq.process_to_axial_velocity()
         """
@@ -151,8 +149,10 @@ class FUSIAccessor:
 
         - **NIfTI** (`.nii`, `.nii.gz`): saved via
           [`save_nifti`][confusius.io.save_nifti].
-        - **Zarr** (`.zarr`): saved via
-          [`xarray.DataArray.to_zarr`][xarray.DataArray.to_zarr].
+        - **Zarr** (`.zarr`): saved via [`save`][confusius.io.save], which stores
+          the voxel-to-world geometry and named frames in the array attributes.
+
+        This is a convenience wrapper around [`save`][confusius.io.save].
 
         Parameters
         ----------
@@ -161,13 +161,22 @@ class FUSIAccessor:
         **kwargs
             Additional keyword arguments forwarded to the underlying saver.
 
+        Raises
+        ------
+        ValueError
+            If the array is not valid VoxelData, the file extension is not
+            supported, or, for Zarr, an attribute is named like persisted geometry
+            metadata.
+
         Examples
         --------
-        >>> import xarray as xr
         >>> import numpy as np
-        >>> import confusius  # noqa: F401
-        >>> data = xr.DataArray(
-        ...     np.zeros((10, 32, 1, 64)), dims=["time", "k", "j", "i"]
+        >>> import confusius as cf
+        >>> data = cf.xarray.create_voxeldata(
+        ...     np.zeros((10, 1, 32, 64)),
+        ...     dims=("time", "k", "j", "i"),
+        ...     dt=0.5,
+        ...     spacing=(0.4, 0.1, 0.1),
         ... )
         >>> data.fusi.save("recording.nii.gz")
         """

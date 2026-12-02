@@ -487,9 +487,9 @@ def register_volume(
 ) -> "tuple[xr.DataArray, npt.NDArray[np.floating] | xr.DataArray, RegistrationDiagnostics]":
     """Register a single 3D volume to a fixed reference.
 
-    Voxel spacing and origin are automatically extracted from the DataArray coordinates.
-    Both inputs must be spatial-only (no `time` dimension). Single-slice recordings are
-    supported as 3D volumes with a singleton `k` axis.
+    Voxel spacing, origin, and direction are read from each array's voxel-to-world
+    geometry. Both inputs must be spatial-only (no `time` dimension). Single-slice
+    recordings are supported as 3D volumes with a singleton `k` axis.
 
     Parameters
     ----------
@@ -498,9 +498,9 @@ def register_volume(
         (single-slice recordings use a singleton `k` axis).
     fixed : xarray.DataArray
         Reference volume. Must be a 3D volume with dimensions `k`, `j`, `i`. Need not
-        have the same shape as `moving`.
-        When spatial coordinate `units` metadata is present on both `moving` and
-        `fixed`, it must match.
+        have the same shape as `moving`. Its world units (`.vd.world_units`) must
+        match those of `moving`; convert one with `.vd.convert_world_units()`
+        otherwise.
     fixed_mask : xarray.DataArray, optional
         Mask for the fixed image. Must have boolean dtype and match the shape
         and coordinates of `fixed`. When provided, only voxels where the mask
@@ -652,7 +652,7 @@ def register_volume(
     -------
     registered : xarray.DataArray
         When `resample=True`, the moving volume resampled onto the fixed grid with
-        coordinates matching `fixed` and world-space affines inherited from `fixed`.
+        coordinates matching `fixed` and named frames inherited from `fixed`.
         When `resample=False`, the original moving volume with its original coordinates
         and attributes.
     transform : (4, 4) numpy.ndarray or xarray.DataArray or None
@@ -663,8 +663,8 @@ def register_volume(
         returns an `xarray.DataArray` containing the B-spline control-point grid, not a
         dense deformation field. The first dimension is `component` with length 3,
         followed by spatial dimensions in ConfUSIus order (`("k", "j", "i")`). The
-        coordinate values along each spatial axis are
-        the world positions of the control points. The spline order is stored in
+        world positions of the control points are its derived `z`/`y`/`x`
+        coordinates. The spline order is stored in
         `attrs["order"]` and the control-grid orientation is available through
         `.vd.direction`. When supplied, `.vd.affines["bspline_initialization"]`
         holds the fixed-to-moving affine applied to the output of the spline during

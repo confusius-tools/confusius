@@ -298,9 +298,10 @@ def save_atlas(ds: xr.Dataset, path: str | Path, **kwargs: Any) -> None:
         to_save.attrs = {k: v for k, v in to_save.attrs.items() if k != "world_to_base"}
 
     # Sanitize numpy-valued attrs that zarr cannot serialize: the top-level numpy
-    # `world_to_base` affine, and any per-variable `affines` dicts (e.g. world_to_sform
-    # inherited from the fUSI grid a resampled atlas was warped onto). load_atlas restores
-    # them to arrays on load. cmap/norm are stripped above, so nothing is dropped here.
+    # `world_to_base` affine and the geometry metadata set above (affine and named
+    # frames, e.g. world_to_sform inherited from the fUSI grid a resampled atlas was
+    # warped onto). load_atlas restores them to arrays on load. cmap/norm are stripped
+    # above, so nothing is dropped here.
     for name in list(to_save.data_vars):
         var = to_save[name].copy()
         var.attrs = make_attrs_zarr_safe(var.attrs)
@@ -362,6 +363,14 @@ def load_atlas(path: str | Path, **kwargs: Any) -> xr.Dataset:
     ------
     ValueError
         If `path` does not end with the `.zarr` suffix.
+
+    Warns
+    -----
+    UserWarning
+        If the store keeps named frames in the legacy per-variable
+        `attrs["affines"]` format, which is not read: the atlas is loaded without
+        named frames. Upgrade the store with the migration script linked from the
+        changelog.
     """
     path = check_path(path)
     _check_zarr_suffix(path)

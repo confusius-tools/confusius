@@ -40,8 +40,8 @@ def smooth_volume(
 ) -> xr.DataArray:
     """Smooth a DataArray spatially using a Gaussian kernel.
 
-    FWHM values are specified in physical units and converted to voxel-space sigma
-    values using the voxel spacing of each dimension. Only the native voxel dimensions
+    FWHM values are specified in world units and converted to voxel-space sigma
+    values using the world spacing of each voxel dimension (`.vd.spacing`). Only the native voxel dimensions
     `k`, `j`, and `i` are smoothed; other dimensions, such as `time` or `pose`, are
     never smoothed.
 
@@ -77,9 +77,10 @@ def smooth_volume(
     TypeError
         If `data` is not an `xarray.DataArray`.
     ValueError
-        If `fwhm` is a dict and any key is not one of `k`, `j`, `i`, or if any
-        smoothed dimension has non-uniform or undefined coordinate spacing, or is
-        chunked (for Dask-backed arrays).
+        If `fwhm` is a dict and any key is not one of `k`, `j`, `i`, if any
+        smoothed dimension has irregular voxel labels (undefined spacing) or is
+        chunked (for Dask-backed arrays), or if voxel spacing differs across
+        geometry dimensions such as `pose`.
 
     Notes
     -----
@@ -90,8 +91,8 @@ def smooth_volume(
             2 \\sqrt{2 \\ln 2} \\cdot \\Delta}
     $$
 
-    where $\\Delta$ is the coordinate spacing for that dimension, in the same
-    physical units as `fwhm`.
+    where $\\Delta$ is the world spacing of that voxel dimension (`.vd.spacing`), in
+    the same world units as `fwhm`.
 
     Smoothing is applied via
     [`scipy.ndimage.gaussian_filter`][scipy.ndimage.gaussian_filter] with zero sigma for
@@ -99,7 +100,7 @@ def smooth_volume(
 
     Examples
     --------
-    Smooth isotropically with a 0.3 (coordinate-unit) FWHM kernel:
+    Smooth isotropically with a 0.3 (world-unit) FWHM kernel:
 
     >>> import xarray as xr
     >>> import numpy as np
@@ -149,10 +150,10 @@ def smooth_volume(
         s = spacing[dim]
         if s is None:
             raise ValueError(
-                f"Dimension '{dim}' has non-uniform or undefined coordinate spacing. "
-                "Gaussian smoothing requires regularly sampled coordinates. "
-                "Check that the coordinate spacing is uniform, or pass 'fwhm' as a "
-                "dict to explicitly select only the dimensions to smooth, e.g. "
+                f"Dimension '{dim}' has non-uniform or undefined voxel spacing. "
+                "Gaussian smoothing requires regularly sampled voxels. "
+                "Check that its voxel labels are regularly spaced, or pass 'fwhm' as "
+                "a dict to explicitly select only the dimensions to smooth, e.g. "
                 f"fwhm={{'{dim}': value}} to include or omit '{dim}'."
             )
         smooth_spacing[dim] = s

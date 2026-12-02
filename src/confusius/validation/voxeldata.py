@@ -272,7 +272,8 @@ def validate_voxeldata(
     uniformity_tolerance : float, default: 1e-2
         Maximum relative variation allowed between consecutive time intervals.
     allow_pose : bool, default: True
-        Whether to allow a `pose` dimension.
+        Whether to allow a `pose` dimension. When present, `pose` must be a
+        geometry dimension (one voxel-to-world affine per pose) with unique labels.
     allow_extra_dims : bool, default: True
         Whether to allow dimensions outside `time`, `pose`, `k`, `j`, and `i`.
     require_regular_spacing : bool, default: False

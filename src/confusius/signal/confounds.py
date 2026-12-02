@@ -248,7 +248,7 @@ def regress_confounds(
 
     >>> imaging_data = xr.DataArray(
     ...     np.random.randn(100, 10, 20, 30),
-    ...     dims=["time", "z", "y", "x"]
+    ...     dims=["time", "k", "j", "i"]
     ... )
     >>> cleaned_imaging = regress_confounds(
     ...     imaging_data, motion_params
@@ -518,8 +518,8 @@ def compute_compcor_confounds(
             `data.chunk({'time': -1})`.
 
     noise_mask : xarray.DataArray, optional
-        Binary mask indicating voxels to consider. Must have the same spatial
-        dimensions and coordinates as `signals` (excluding time). Can be combined
+        Binary mask indicating voxels to consider. Must be on the same voxel grid
+        as `signals` (excluding time). Can be combined
         with `variance_threshold` for hybrid selection.
     variance_threshold : float, optional
         Variance percentile threshold (0-1) for selecting high-variance voxels.

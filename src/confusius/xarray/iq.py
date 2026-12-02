@@ -25,9 +25,8 @@ class FUSIIQAccessor:
 
     Examples
     --------
-    >>> import xarray as xr
-    >>> ds = xr.open_zarr("iq_data.zarr")
-    >>> iq = ds["iq"]
+    >>> import confusius as cf
+    >>> iq = cf.load("iq_data.zarr")
     >>> pwd = iq.fusi.iq.process_to_power_doppler(low_cutoff=40)
     """
 
@@ -78,8 +77,8 @@ class FUSIIQAccessor:
         clutter_mask : (k, j, i) xarray.DataArray, optional
             Boolean mask to define clutter regions. Only used by SVD-based clutter
             filters to compute clutter vectors from masked voxels. If not provided,
-            all voxels are used. The mask spatial dimensions and coordinates must
-            match the IQ data.
+            all voxels are used. The mask must be on the same voxel grid as the IQ
+            data.
         low_cutoff : int or float, optional
             Low cutoff for clutter filtering. Interpretation depends on `filter_method`.
             If not provided, uses method-specific defaults.
@@ -111,9 +110,8 @@ class FUSIIQAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> ds = xr.open_zarr("iq_data.zarr")
-        >>> iq = ds["iq"]
+        >>> import confusius as cf
+        >>> iq = cf.load("iq_data.zarr")
         >>> pwd = iq.fusi.iq.process_to_power_doppler(
         ...     clutter_window_width=50,
         ...     doppler_window_width=25,
@@ -181,8 +179,8 @@ class FUSIIQAccessor:
         clutter_mask : (k, j, i) xarray.DataArray, optional
             Boolean mask to define clutter regions. Only used by SVD-based clutter
             filters to compute clutter vectors from masked voxels. If not provided,
-            all voxels are used. The mask spatial dimensions and coordinates must
-            match the IQ data.
+            all voxels are used. The mask must be on the same voxel grid as the IQ
+            data.
         low_cutoff : int or float, optional
             Low cutoff for clutter filtering. Interpretation depends on `filter_method`.
             If not provided, uses method-specific defaults.
@@ -222,9 +220,8 @@ class FUSIIQAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> ds = xr.open_zarr("iq_data.zarr")
-        >>> iq = ds["iq"]
+        >>> import confusius as cf
+        >>> iq = cf.load("iq_data.zarr")
         >>> velocity = iq.fusi.iq.process_to_axial_velocity(
         ...     clutter_window_width=50,
         ...     velocity_window_width=25,
@@ -278,9 +275,8 @@ class FUSIIQAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> ds = xr.open_zarr("iq_data.zarr")
-        >>> iq = ds["iq"]
+        >>> import confusius as cf
+        >>> iq = cf.load("iq_data.zarr")
         >>> bmode = iq.fusi.iq.process_to_bmode(bmode_window_width=50)
         """
         return process_iq_to_bmode(

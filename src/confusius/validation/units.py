@@ -23,4 +23,7 @@ def validate_matching_spatial_units(arrays: Sequence[tuple[str, xr.DataArray]]) 
     seen = {name: get_voxel_to_world_units(array) for name, array in arrays}
     if len(set(seen.values())) > 1:
         mismatch = ", ".join(f"{name}={units!r}" for name, units in seen.items())
-        raise ValueError(f"World-space units must match across inputs; got {mismatch}.")
+        raise ValueError(
+            f"World-space units must match across inputs; got {mismatch}. Convert "
+            "one array with `.vd.convert_world_units()` first."
+        )
