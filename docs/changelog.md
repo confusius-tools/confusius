@@ -10,6 +10,13 @@ icon: lucide/history
 
 Current development version for the next ConfUSIus release.
 
+### :bug: Fixes
+
+- [`apply_statistical_threshold`][confusius.stats.apply_statistical_threshold] leaves
+  voxels excluded by `skipzero` or `skipna` out of the multiple-comparison correction,
+  and zeroes sub-threshold voxels of Dask-backed maps
+  ([#601](https://github.com/confusius-tools/confusius/pull/601)).
+
 ## 0.10.0
 
 Released 2026-11-27.
