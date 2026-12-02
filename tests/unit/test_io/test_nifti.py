@@ -4253,8 +4253,10 @@ class TestRoundtrip:
             "volume_acquisition_duration"
         ] == pytest.approx(4.6)
 
+    # NumPy scalars other than float64 are not `float` instances; they were ignored.
+    @pytest.mark.parametrize("duration", [1.5, np.float32(1.5), np.int64(2)])
     def test_save_uses_time_coordinate_frame_acquisition_duration(
-        self, tmp_path, sample_voxeldata_3dt
+        self, tmp_path, sample_voxeldata_3dt, duration
     ) -> None:
         """Irregular timings use `time.attrs['volume_acquisition_duration']`."""
         original = sample_voxeldata_3dt.isel(time=slice(0, 4)).copy()
@@ -4262,7 +4264,7 @@ class TestRoundtrip:
             time=xr.DataArray(
                 [0.0, 1.5, 2.8, 4.6],
                 dims=["time"],
-                attrs={"units": "s", "volume_acquisition_duration": 1.5},
+                attrs={"units": "s", "volume_acquisition_duration": duration},
             )
         )
 
@@ -4272,13 +4274,17 @@ class TestRoundtrip:
             save_nifti(original, nifti_path)
 
         assert not any("fUSI-BIDS validation warning" in str(w.message) for w in caught)
+        assert not any(
+            "'volume_acquisition_duration'] is missing" in str(w.message)
+            for w in caught
+        )
 
         sidecar_path = tmp_path / "inferred_frame_duration.json"
         with open(sidecar_path) as f:
             sidecar = json.load(f)
 
         assert sidecar["VolumeTiming"] == pytest.approx([0.0, 1.5, 2.8, 4.6])
-        assert sidecar["FrameAcquisitionDuration"] == pytest.approx(1.5)
+        assert sidecar["FrameAcquisitionDuration"] == pytest.approx(float(duration))
 
     def test_save_irregular_time_approximates_frame_acquisition_duration_from_spacing(
         self, tmp_path, sample_voxeldata_3dt

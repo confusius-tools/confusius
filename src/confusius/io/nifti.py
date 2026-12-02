@@ -10,6 +10,7 @@ import json
 import re
 import warnings
 from math import prod
+from numbers import Real
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -1698,7 +1699,9 @@ def _infer_frame_acquisition_duration(
         Frame acquisition duration in seconds, or `None` when it cannot be inferred.
     """
     duration = time_attrs.get("volume_acquisition_duration")
-    if isinstance(duration, int | float) and duration > 0:
+    # `Real` also matches NumPy scalars such as float32 and int64, which are not
+    # `int`/`float` instances; those durations used to be ignored.
+    if isinstance(duration, Real) and not isinstance(duration, bool) and duration > 0:
         return float(
             convert_time_units(
                 duration, time_attrs.get("units"), "s", raise_on_unknown=True
