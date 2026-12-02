@@ -127,6 +127,10 @@ Current development version for the next ConfUSIus release.
 
 ### :bug: Fixes
 
+- [`apply_statistical_threshold`][confusius.stats.apply_statistical_threshold] leaves
+  voxels excluded by `skipzero` or `skipna` out of the multiple-comparison correction,
+  and zeroes sub-threshold voxels of Dask-backed maps
+  ([#601](https://github.com/confusius-tools/confusius/pull/601)).
 - World-coordinate selection with `method="nearest"` honours `tolerance`. On oblique
   grids, scalar labels are accepted and points outside the grid raise instead of
   matching the nearest edge voxel
@@ -177,6 +181,7 @@ Current development version for the next ConfUSIus release.
   initialization, with a warning. Run the registration again to save a current file
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
+||||||| 3edfb225
 ## 0.10.0
 
 Released 2026-11-27.
