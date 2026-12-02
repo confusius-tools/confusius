@@ -265,6 +265,16 @@ def test_validate_voxeldata_can_forbid_pose() -> None:
         validate_voxeldata(data, allow_pose=False)
 
 
+def test_validate_voxeldata_rejects_pose_without_labels() -> None:
+    """Poses are identified by label, so a `pose` dimension needs a coordinate."""
+    unlabeled = _make_pose_dependent_time_volume().drop_vars("pose")
+
+    with pytest.raises(
+        ValueError, match="Missing required coordinate for dimension 'pose'"
+    ):
+        validate_voxeldata(unlabeled)
+
+
 def test_validate_voxeldata_rejects_missing_dimension_coordinate() -> None:
     """Every core dimension must have a same-named coordinate."""
     bad = _make_voxel_to_world_time_series().drop_vars("i")

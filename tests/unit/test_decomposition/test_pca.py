@@ -12,6 +12,7 @@ from voxeldata.geometry import (
 )
 
 from confusius.decomposition import PCA
+from confusius.xarray import create_voxeldata
 
 
 def _make_mask(
@@ -417,6 +418,34 @@ def test_frameless_mask_keeps_data_named_affines(sample_voxeldata_3dt):
     for output in (model.maps_, reconstructed):
         assert list(output.vd.affines) == ["world_to_brain"]
         np.testing.assert_allclose(output.vd.affines["world_to_brain"], frame)
+
+
+def test_mask_sharing_one_grid_fits_data_with_per_run_named_affines():
+    """A mask on one shared grid cannot carry per-run frames, so maps drop them."""
+    n_runs = 2
+    frames = np.stack([np.eye(4)] * n_runs)
+    frames[1, :3, 3] = [1.0, 2.0, 3.0]
+    data = create_voxeldata(
+        np.random.default_rng(0).normal(size=(12, n_runs, 2, 3, 4)),
+        dims=("time", "run", "k", "j", "i"),
+        dt=0.5,
+        extra_coords={"run": np.arange(n_runs)},
+        voxel_to_world=np.stack([np.eye(4)] * n_runs),
+        geometry_dims=("run",),
+        affines={"world_to_brain": frames},
+    )
+    mask = create_voxeldata(
+        np.ones((n_runs, 2, 3, 4), dtype=bool),
+        dims=("run", "k", "j", "i"),
+        extra_coords={"run": np.arange(n_runs)},
+        voxel_to_world=np.eye(4),
+    )
+
+    masked = PCA(n_components=3, random_state=0, mask=mask).fit(data)
+    unmasked = PCA(n_components=3, random_state=0).fit(data)
+
+    assert masked.maps_.vd.affines == {}
+    np.testing.assert_allclose(masked.maps_.values, unmasked.maps_.values)
 
 
 def test_masked_fit_reconstructs_full_geometry_with_zero_fill(sample_voxeldata_3dt):

@@ -658,6 +658,24 @@ def test_create_voxeldata_per_pose_t0_ignores_simultaneous_ties(
     )
 
 
+def test_create_voxeldata_simultaneous_poses_default_duration_to_dt(
+    identity_pose_affines: Callable[[int], npt.NDArray[np.float64]],
+):
+    """Poses all acquired at once leave no gap to infer from, so `dt` is the default."""
+    npose = 3
+
+    result = create_voxeldata(
+        np.zeros((4, npose, 2, 3, 4)),
+        dims=("time", "pose", "k", "j", "i"),
+        dt=0.6,
+        t0=np.zeros(npose),
+        pose=np.arange(npose),
+        voxel_to_world=identity_pose_affines(npose),
+    )
+
+    assert result.coords["time"].attrs["volume_acquisition_duration"] == 0.6
+
+
 def test_create_voxeldata_per_pose_t0_honors_explicit_duration(
     identity_pose_affines: Callable[[int], npt.NDArray[np.float64]],
 ):

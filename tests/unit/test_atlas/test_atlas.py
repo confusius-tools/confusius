@@ -485,6 +485,16 @@ class TestIO:
         with pytest.raises(ValueError, match=".zarr"):
             load_atlas(tmp_path / "atlas")
 
+    def test_load_reports_missing_geometry_for_a_plain_zarr_store(
+        self, tmp_path
+    ) -> None:
+        """A store that never held an atlas is not mistaken for a legacy one."""
+        path = tmp_path / "plain.zarr"
+        xr.Dataset({"annotation": (("k", "j", "i"), np.zeros((2, 2, 2)))}).to_zarr(path)
+
+        with pytest.raises(ValueError, match="Missing attrs\\['voxel_to_world'\\]"):
+            load_atlas(path)
+
     def test_roundtrip_preserves_fields_bit_for_bit(
         self, atlas_ds: xr.Dataset, tmp_path
     ) -> None:
