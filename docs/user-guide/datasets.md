@@ -9,7 +9,7 @@ available atlases, templates, and fUSI datasets distributed in
 [fUSI-BIDS](https://bids.neuroimaging.io/) format. Each fetcher downloads the dataset
 on first call, caches it locally for offline reuse, and returns either the path to the
 root directory, or a more specific object (e.g., a DataArray for templates or an
-[atlas Dataset][confusius.atlas] for atlases]). The sample beamformed IQ fetcher is an
+[atlas Dataset][confusius.atlas] for atlases). The sample beamformed IQ fetcher is an
 exception: it reads chunks lazily over the network instead of caching the recording.
 
 !!! tip "Try before you buy"
@@ -73,12 +73,12 @@ Indexes:
   │ y
   └ x
 Attributes: (12/24)
-    qform_code:                          1
+    sform_code:                          2
+    qform_code:                          2
     manufacturer:                        Verasonics
     manufacturers_model_name:            Vantage 128
     software_version:                    Alan Urban Technology & Consulting (...
     probe_manufacturer:                  Vermon
-    probe_type:                          linear
     ...                                  ...
     task_description:                    Spontaneous activity without explici...
     depth:                               [0.0, 5.991680000000001]

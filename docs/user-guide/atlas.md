@@ -66,7 +66,12 @@ Attributes:
 ```
 
 Coordinates are in millimeters, so an atlas plots and registers against fUSI recordings
-directly.
+directly; convert a recording in other units with `.vd.convert_world_units("mm")`
+first.
+
+`attrs["world_to_base"]` maps the atlas's current world space back to the original
+BrainGlobe space, which region meshes need. It starts as an identity affine and
+becomes the composed transform, possibly a displacement field, after resampling.
 
 !!! tip "Building your own atlas"
     Because ConfUSIus leans on the BrainGlobe atlas format, a custom atlas (for example

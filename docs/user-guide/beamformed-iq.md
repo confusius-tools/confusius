@@ -103,7 +103,7 @@ systems](io.md#other-systems) to convert your own complex-valued arrays.
 ConfUSIus provides built-in functions to process beamformed IQ data using sliding
 temporal windows. All IQ processing functions return Dask-backed VoxelData arrays. Call
 [`.compute()`][xarray.DataArray.compute] to load the result into memory, or use
-[`confusius.save`][confusius.io.save] to write it in chunks. See the [Processing
+[`confusius.save`][confusius.save] to write it in chunks. See the [Processing
 beamformed IQ recordings](../examples/_built/iq/process_beamformed_iq.md) for a
 practical example.
 
@@ -229,7 +229,8 @@ The meaning of `low_cutoff` and `high_cutoff` depends on the chosen method:
 ### Masks for SVD filtering
 
 You can supply a `clutter_mask` to use only selected voxels when identifying
-tissue-related components, which may improve filtering[^lemeurdiebolt2025].
+tissue-related components, which may improve filtering[^lemeurdiebolt2025]. The mask
+must be a boolean VoxelData array on the same voxel grid as the recording.
 
 ```python
 brain_mask = cf.load("brain_mask.zarr")
@@ -251,8 +252,8 @@ Using this minimum helps prevent excessive filtering in any window[^lemeurdiebol
 ```python
 import confusius as cf
 
-iq = cf.load("recording.zarr")["iq"]
-brain_mask = cf.load("brain_mask.zarr")["mask"]
+iq = cf.load("recording.zarr")
+brain_mask = cf.load("brain_mask.zarr")
 
 threshold = cf.iq.compute_svd_cumulative_energy_threshold(
     iq,

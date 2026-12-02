@@ -2,7 +2,8 @@
 
 Usage: `python migrate_voxeldata_zarr.py store.zarr`. Works in place on recordings
 and atlases, with the store closed. Only metadata changes; run it on a copy first if
-the store is precious.
+the store is precious. Stores without `voxel_to_world` attributes, such as those
+written before v0.7, are left untouched and need to be re-created instead.
 """
 
 import sys
