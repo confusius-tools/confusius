@@ -167,6 +167,33 @@ class TestRefreshLayers:
         assert registration_panel._moving_mask_combo.count() == 2
         assert registration_panel._moving_mask_combo.itemText(1) == "mask"
 
+    def test_source_combos_only_list_image_layers(self, viewer, registration_panel):
+        """Labels layers are mask candidates, never moving or fixed images.
+
+        Regression test: a label map opened from a file, which carries its
+        DataArray in metadata like an image does, was listed as a moving and fixed
+        image.
+        """
+        volume = create_voxeldata(
+            np.zeros((4, 6, 8)), dims=("k", "j", "i"), spacing=(1.0, 1.0, 1.0)
+        )
+        viewer.add_image(volume.values, name="vol", metadata={"xarray": volume})
+        labels = volume.astype(np.int32)
+        viewer.add_labels(labels.values, name="atlas", metadata={"xarray": labels})
+
+        registration_panel._refresh_layers()
+
+        for combo in (
+            registration_panel._moving_combo,
+            registration_panel._fixed_combo,
+        ):
+            assert [combo.itemText(i) for i in range(combo.count())] == ["vol"]
+        for combo in (
+            registration_panel._moving_mask_combo,
+            registration_panel._fixed_mask_combo,
+        ):
+            assert [combo.itemText(i) for i in range(combo.count())] == ["", "atlas"]
+
     def test_ignores_lazy_non_numpy_layers(self, viewer, registration_panel):
         import dask.array as da
 

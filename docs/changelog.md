@@ -189,6 +189,10 @@ Current development version for the next ConfUSIus release.
 - B-spline transform files saved by earlier versions load without their affine
   initialization, with a warning. Run the registration again to save a current file
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- The registration panel lists only Image layers as moving and fixed images. Label
+  maps, such as an atlas opened from a file, were offered too; they remain available
+  as masks
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
 ||||||| 3edfb225
 ## 0.10.0
