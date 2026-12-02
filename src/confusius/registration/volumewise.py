@@ -170,7 +170,8 @@ def register_volumewise(
     Returns
     -------
     xarray.DataArray
-        Registered data with the same coordinates as input, input attributes,
+        Registered data with the same coordinates as input (a scalar-selected voxel
+        dimension, as in `data.isel(k=0)`, is restored), input attributes,
         and added motion metadata in `attrs["reference_time"]` (the index of the
         frame used as target, or `None` when `fixed` was given) and
         `attrs["motion_params"]`. `motion_params` always carries per-frame
@@ -394,4 +395,9 @@ def register_volumewise(
         # trace, which adds up over long recordings, so it is gated behind the flag.
         result.attrs["registration_diagnostics"] = list(diagnostics)
 
+    # A scalar-selected voxel dimension (e.g. `data.isel(k=0)`) is restored for the
+    # registration and kept in the result, so the input order only applies to the
+    # dimensions the input has. Transposing with `data.dims` alone raised.
+    if set(result.dims) != set(data.dims):
+        return result
     return result.transpose(*data.dims)

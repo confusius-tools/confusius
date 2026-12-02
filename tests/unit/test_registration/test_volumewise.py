@@ -425,6 +425,18 @@ class TestRegisterVolumewise:
 
         assert result.attrs["reference_time"] == 2
 
+    def test_scalar_selected_slice_matches_singleton_volume(
+        self, sample_voxeldata_2d_registration
+    ):
+        """A slice selected with `isel(k=0)` registers like its singleton-k volume."""
+        data = _create_shifted_frames_data(sample_voxeldata_2d_registration)
+        expected = register_volumewise(data, reference_time=0, n_jobs=1)
+
+        result = register_volumewise(data.isel(k=0), reference_time=0, n_jobs=1)
+
+        assert result.dims == ("time", "k", "j", "i")
+        assert_allclose(result.values, expected.values)
+
     def test_fixed_frame_matches_reference_time(self, sample_voxeldata_2d_registration):
         """Passing a frame of `data` as `fixed` matches `reference_time` on that frame."""
         data = _create_shifted_frames_data(sample_voxeldata_2d_registration)
