@@ -156,26 +156,14 @@ class TestLoadEchoFrameDat:
 
     @pytest.mark.parametrize("padding_bytes", [0, 13])
     def test_distributed_workers_reopen_file(
-        self, tmp_path, echoframe_meta_file, padding_bytes
+        self, tmp_path, echoframe_meta_file, padding_bytes, process_client
     ):
         """Process workers map the file themselves, including unaligned padding."""
-        from distributed import Client, LocalCluster
-
         path = tmp_path / "fUSi_BF.dat"
         expected = _create_echoframe_dat_file(path, padding_bytes=padding_bytes)
         data = load_echoframe_dat(path, echoframe_meta_file)
 
-        with (
-            LocalCluster(
-                n_workers=2,
-                threads_per_worker=1,
-                processes=True,
-                dashboard_address=None,
-                scheduler_kwargs={"dashboard_address": ":0"},
-            ) as cluster,
-            Client(cluster) as client,
-        ):
-            result = client.compute(data.isel(time=slice(1, 5))).result()
+        result = process_client.compute(data.isel(time=slice(1, 5))).result()
 
         np.testing.assert_array_equal(result.values, expected[1:5])
 

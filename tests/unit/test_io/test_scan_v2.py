@@ -397,22 +397,10 @@ class TestLoadScanV2:
         data = load_scan(path, chunks=chunks)
         np.testing.assert_array_equal(data.values, _expected_confusius(raw))
 
-    def test_distributed_read(self, scan_v2_path: Path) -> None:
+    def test_distributed_read(self, scan_v2_path: Path, process_client) -> None:
         """Process workers reopen the file and preserve partial spatial chunks."""
-        from distributed import Client, LocalCluster
-
         data = load_scan(scan_v2_path, chunks=2)
-        with (
-            LocalCluster(
-                n_workers=2,
-                threads_per_worker=1,
-                processes=True,
-                dashboard_address=None,
-                scheduler_kwargs={"dashboard_address": ":0"},
-            ) as cluster,
-            Client(cluster) as client,
-        ):
-            result = client.compute(data).result()
+        result = process_client.compute(data).result()
         np.testing.assert_array_equal(
             result.values, _expected_confusius(_raw_payload())
         )
