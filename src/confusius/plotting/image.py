@@ -439,7 +439,6 @@ def _resample_to_planar_world_grid(
             )
     return resample_to_axis_aligned_world_grid(
         data,
-        reference=None,
         interpolation=interpolation,
         fill_value=fill_value,
     )
