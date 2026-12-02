@@ -1,203 +1,274 @@
 """Tests for the signal.clean pipeline."""
 
+import warnings
+from typing import Any
+
+import nilearn.signal
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 import pytest
 import xarray as xr
 from numpy.testing import assert_allclose
 
-from confusius.glm import make_first_level_design_matrix
 from confusius.signal import (
     censor_samples,
     clean,
     filter_butterworth,
-    filter_cosine,
     interpolate_samples,
     regress_confounds,
-    standardize,
 )
 
+SAMPLING_RATE = 100.0
+"""Sampling rate, in hertz, of the signals compared with `nilearn.signal.clean`."""
 
-def test_clean_no_processing_returns_original(make_sample_timeseries):
-    """Test clean returns input when no steps are requested."""
-    signals = make_sample_timeseries()
 
-    result = clean(
-        signals,
-        detrend_order=None,
-        standardize_method=None,
-        low_cutoff=None,
-        high_cutoff=None,
+@pytest.fixture
+def drifting_signals(make_sample_timeseries):
+    """`(time, space)` noise on a positive offset and a linear drift.
+
+    The offset keeps percent signal change well defined and the drift gives
+    detrending something to remove.
+    """
+    signals = make_sample_timeseries(
+        n_time=200, n_voxels=3, sampling_rate=SAMPLING_RATE
     )
-
-    assert_allclose(result.values, signals.values)
-    assert result.dims == signals.dims
-    assert_allclose(result.coords["time"].values, signals.coords["time"].values)
+    return signals + 100.0 + np.linspace(0.0, 3.0, signals.sizes["time"])[:, None]
 
 
-def test_clean_detrend_and_standardize(make_sample_timeseries):
-    """Test clean detrends and standardizes signals."""
-    signals = make_sample_timeseries()
-
-    result = clean(
-        signals,
-        detrend_order=1,
-        standardize_method="zscore",
-        low_cutoff=None,
-        high_cutoff=None,
-    )
-
-    mean_per_voxel = result.mean(dim="time")
-    std_per_voxel = result.std(dim="time", ddof=1)
-
-    assert_allclose(mean_per_voxel.values, 0.0, atol=1e-10)
-    assert_allclose(std_per_voxel.values, 1.0, rtol=1e-10)
-
-
-def test_clean_with_confounds_reduces_correlation(make_sample_timeseries):
-    """Test confound regression reduces correlation with confounds."""
-    signals = make_sample_timeseries(n_time=200, n_voxels=3)
-    time = np.arange(signals.sizes["time"]) / 100.0
-    confound = np.sin(2 * np.pi * time)
-    weights = np.array([2.0, -1.0, 0.5])
-    signals = xr.DataArray(
-        signals.values + confound[:, None] * weights[None, :],
-        dims=signals.dims,
-        coords=signals.coords,
-    )
-
-    before = np.corrcoef(confound, signals.values[:, 0])[0, 1]
-
-    confounds = xr.DataArray(
-        confound, dims=["time"], coords={"time": signals.coords["time"]}
-    )
-    result = clean(
-        signals,
-        detrend_order=None,
-        standardize_method=None,
-        confounds=confounds,
-    )
-
-    after = np.corrcoef(confound, result.values[:, 0])[0, 1]
-
-    assert abs(after) < abs(before) * 1e-2
-
-
-def test_clean_scrub_censors_after_filter(make_sample_timeseries):
-    """Test scrubbing interpolates then censors samples when filtering."""
-    signals = make_sample_timeseries(n_time=100, sampling_rate=100.0)
-    mask_values = np.ones(100, dtype=bool)
-    mask_values[[10, 25, 60]] = False
-    sample_mask = xr.DataArray(
-        mask_values, dims=["time"], coords={"time": signals.coords["time"]}
-    )
-
-    result = clean(
-        signals,
-        detrend_order=None,
-        standardize_method=None,
-        high_cutoff=5.0,
-        sample_mask=sample_mask,
-    )
-
-    assert result.sizes["time"] == np.sum(mask_values)
-
-
-def test_clean_censors_first_without_filter_or_detrend(make_sample_timeseries):
-    """Test censoring occurs immediately when no detrend/filter requested."""
-    signals = make_sample_timeseries(n_time=100, sampling_rate=100.0)
-    mask_values = np.ones(100, dtype=bool)
-    mask_values[[10, 25, 60]] = False
-    sample_mask = xr.DataArray(
-        mask_values, dims=["time"], coords={"time": signals.coords["time"]}
-    )
-
-    result = clean(
-        signals,
-        detrend_order=None,
-        standardize_method=None,
-        sample_mask=sample_mask,
-    )
-
-    assert result.sizes["time"] == np.sum(mask_values)
-
-
-def test_clean_filter_low_pass_matches_filter_butterworth(make_sample_timeseries):
-    """Test low_pass matches high_cutoff argument."""
-    signals = make_sample_timeseries(n_time=200, sampling_rate=100.0)
-
-    expected = filter_butterworth(signals, high_cutoff=5.0)
-    result = clean(
-        signals,
-        detrend_order=None,
-        standardize_method=None,
-        high_cutoff=5.0,
-    )
-
-    assert_allclose(result.values, expected.values)
-
-
-def test_clean_rejects_non_dict_filter_kwargs(make_sample_timeseries):
-    """Test filter_kwargs must be a dict."""
-    with pytest.raises(TypeError, match="filter_kwargs must be a dict"):
-        clean(make_sample_timeseries(), filter_kwargs=1)  # ty: ignore[invalid-argument-type]
-
-
-def test_clean_rejects_cutoffs_inside_filter_kwargs(make_sample_timeseries):
-    """Test cutoffs must be passed directly to clean."""
-    with pytest.raises(
-        ValueError, match="Pass low_cutoff/high_cutoff directly to clean"
-    ):
-        clean(make_sample_timeseries(), filter_kwargs={"high_cutoff": 1.0})
-
-
-def test_clean_rejects_non_dict_interpolate_kwargs(make_sample_timeseries):
-    """Test interpolate_kwargs must be a dict."""
-    with pytest.raises(TypeError, match="interpolate_kwargs must be a dict"):
-        clean(make_sample_timeseries(), interpolate_kwargs=1)  # ty: ignore[invalid-argument-type]
-
-
-def test_clean_rejects_method_inside_interpolate_kwargs(make_sample_timeseries):
-    """Test interpolate method must be passed directly to clean."""
-    with pytest.raises(
-        ValueError,
-        match="Pass interpolate_method directly to clean, not in interpolate_kwargs",
-    ):
-        clean(make_sample_timeseries(), interpolate_kwargs={"method": "nearest"})
-
-
-def test_clean_filter_with_boundary_censoring_and_confounds_stays_finite(
-    make_sample_timeseries,
-):
-    """Test boundary-censored samples do not poison filtered outputs."""
-    signals = make_sample_timeseries(n_time=100, n_voxels=3, sampling_rate=100.0)
-    confounds = xr.DataArray(
-        np.column_stack(
-            [
-                np.sin(2 * np.pi * signals.coords["time"].values),
-                np.cos(2 * np.pi * signals.coords["time"].values),
-            ]
-        ),
+@pytest.fixture
+def confounds(drifting_signals, rng):
+    """Two Gaussian `(time, confound)` regressors on the time grid of the signals."""
+    return xr.DataArray(
+        rng.standard_normal((drifting_signals.sizes["time"], 2)),
         dims=["time", "confound"],
-        coords={"time": signals.coords["time"], "confound": [0, 1]},
-    )
-    mask_values = np.ones(signals.sizes["time"], dtype=bool)
-    mask_values[[0, -1]] = False
-    sample_mask = xr.DataArray(
-        mask_values, dims=["time"], coords={"time": signals.coords["time"]}
+        coords={"time": drifting_signals.coords["time"]},
     )
 
-    result = clean(
-        signals,
-        detrend_order=None,
-        standardize_method=None,
-        high_cutoff=5.0,
-        confounds=confounds,
-        sample_mask=sample_mask,
+
+@pytest.fixture
+def interior_sample_mask(drifting_signals):
+    """Sample mask censoring an isolated sample and a run of two, away from the edges."""
+    mask_values = np.ones(drifting_signals.sizes["time"], dtype=bool)
+    mask_values[[10, 25, 26, 60]] = False
+    return xr.DataArray(
+        mask_values, dims=["time"], coords={"time": drifting_signals.coords["time"]}
     )
 
-    assert result.sizes["time"] == np.sum(mask_values)
-    assert np.all(np.isfinite(result.values))
+
+def _clean_with_nilearn(
+    signals: xr.DataArray, **kwargs: object
+) -> npt.NDArray[np.floating]:
+    """Run `nilearn.signal.clean` with every step off unless requested.
+
+    Parameters
+    ----------
+    signals : (time, space) xarray.DataArray
+        Signals sampled at `SAMPLING_RATE`.
+    **kwargs : object
+        Arguments overriding the disabled defaults of `nilearn.signal.clean`.
+
+    Returns
+    -------
+    (time, space) numpy.ndarray
+        Cleaned signals.
+    """
+    options = {
+        "detrend": False,
+        "standardize": None,
+        "standardize_confounds": False,
+        "t_r": 1.0 / SAMPLING_RATE,
+    } | kwargs
+    with warnings.catch_warnings():
+        # Nilearn warns about unstandardized confounds, which some cases need.
+        warnings.simplefilter("ignore")
+        return nilearn.signal.clean(signals.values, **options)
+
+
+@pytest.mark.parametrize(
+    ("clean_kwargs", "nilearn_kwargs", "with_confounds", "with_mask"),
+    [
+        pytest.param(
+            {"detrend_order": 1, "standardize_method": "zscore"},
+            {"detrend": True, "standardize": "zscore_sample"},
+            False,
+            False,
+            id="detrend_zscore",
+        ),
+        pytest.param(
+            {"low_cutoff": 1.0, "high_cutoff": 5.0},
+            {"filter": "butterworth", "high_pass": 1.0, "low_pass": 5.0},
+            False,
+            False,
+            id="butterworth_bandpass",
+        ),
+        pytest.param(
+            {"low_cutoff": 1.0, "standardize_method": "psc"},
+            {"filter": "butterworth", "high_pass": 1.0, "standardize": "psc"},
+            False,
+            False,
+            id="psc_after_highpass_uses_original_mean",
+        ),
+        pytest.param(
+            {},
+            {"standardize_confounds": True},
+            True,
+            False,
+            id="standardized_confounds",
+        ),
+        pytest.param(
+            {"standardize_confounds": False},
+            {"standardize_confounds": False},
+            True,
+            False,
+            id="unstandardized_confounds",
+        ),
+        pytest.param(
+            {},
+            {"standardize_confounds": True},
+            True,
+            True,
+            id="censor_without_interpolation",
+        ),
+        # Nilearn interpolates censored samples with a cubic spline before
+        # detrending and filtering.
+        pytest.param(
+            {"detrend_order": 1, "high_cutoff": 5.0, "interpolate_method": "cubic"},
+            {"detrend": True, "filter": "butterworth", "low_pass": 5.0},
+            False,
+            True,
+            id="interpolate_then_censor",
+        ),
+        pytest.param(
+            {
+                "detrend_order": 1,
+                "high_cutoff": 5.0,
+                "standardize_method": "zscore",
+                "interpolate_method": "cubic",
+            },
+            {
+                "detrend": True,
+                "filter": "butterworth",
+                "low_pass": 5.0,
+                "standardize": "zscore_sample",
+                "standardize_confounds": True,
+            },
+            True,
+            True,
+            id="full_pipeline",
+        ),
+    ],
+)
+def test_clean_matches_nilearn(
+    drifting_signals,
+    confounds,
+    interior_sample_mask,
+    clean_kwargs,
+    nilearn_kwargs,
+    with_confounds,
+    with_mask,
+):
+    """Each cleaning step, alone or combined, matches `nilearn.signal.clean`."""
+    if with_confounds:
+        clean_kwargs = clean_kwargs | {"confounds": confounds}
+        nilearn_kwargs = nilearn_kwargs | {"confounds": confounds.values}
+    if with_mask:
+        clean_kwargs = clean_kwargs | {"sample_mask": interior_sample_mask}
+        nilearn_kwargs = nilearn_kwargs | {"sample_mask": interior_sample_mask.values}
+
+    result = clean(drifting_signals, **clean_kwargs)
+
+    expected = _clean_with_nilearn(drifting_signals, **nilearn_kwargs)
+    assert_allclose(result.values, expected, rtol=1e-10, atol=1e-10)
+    if with_mask:
+        assert_allclose(
+            result.coords["time"],
+            drifting_signals.coords["time"][interior_sample_mask.values],
+        )
+
+
+@pytest.mark.parametrize(
+    ("with_confounds", "with_mask"),
+    [(False, False), (True, False), (True, True)],
+    ids=["filter_only", "with_confounds", "with_confounds_and_censoring"],
+)
+def test_clean_cosine_matches_nilearn_and_removes_mean(
+    drifting_signals, confounds, interior_sample_mask, with_confounds, with_mask
+):
+    """Cosine filtering matches Nilearn's, and also removes the mean.
+
+    Its drift basis includes a constant column, as in the GLM `drift_model="cosine"`
+    design matrix, while Nilearn's keeps the mean.
+    """
+    clean_kwargs: dict[str, Any] = {"low_cutoff": 1.0, "filter_method": "cosine"}
+    nilearn_kwargs: dict[str, object] = {"filter": "cosine", "high_pass": 1.0}
+    if with_confounds:
+        clean_kwargs["confounds"] = confounds
+        nilearn_kwargs |= {"confounds": confounds.values, "standardize_confounds": True}
+    if with_mask:
+        clean_kwargs["sample_mask"] = interior_sample_mask
+        nilearn_kwargs["sample_mask"] = interior_sample_mask.values
+
+    result = clean(drifting_signals, **clean_kwargs)
+
+    expected = _clean_with_nilearn(drifting_signals, **nilearn_kwargs)
+    assert_allclose(result.values, expected - expected.mean(axis=0), atol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "make_confounds",
+    [
+        lambda values, time: xr.DataArray(
+            values[:, 0], dims=["time"], coords={"time": time}
+        ),
+        lambda values, time: xr.DataArray(
+            values, dims=["time", "component"], coords={"time": time}
+        ),
+        lambda values, time: xr.DataArray(
+            values,
+            dims=["time", "component"],
+            coords={
+                "time": time,
+                "component": [0, 1],
+                "explained_variance_ratio": ("component", [0.7, 0.3]),
+            },
+        ),
+    ],
+    ids=["1d", "unnamed_confound_dim", "auxiliary_coordinates"],
+)
+def test_clean_cosine_accepts_confound_layouts(
+    drifting_signals, confounds, make_confounds
+):
+    """Cosine drift terms are appended to confounds of any accepted layout."""
+    time = drifting_signals.coords["time"]
+    layout = make_confounds(confounds.values, time)
+    canonical = xr.DataArray(
+        layout.values.reshape(layout.sizes["time"], -1),
+        dims=["time", "confound"],
+        coords={"time": time},
+    )
+
+    def run(confounds: xr.DataArray) -> xr.DataArray:
+        """Clean `drifting_signals` with cosine filtering and `confounds`."""
+        return clean(
+            drifting_signals,
+            low_cutoff=1.0,
+            filter_method="cosine",
+            confounds=confounds,
+        )
+
+    assert_allclose(run(layout).values, run(canonical).values)
+
+
+def test_clean_without_steps_returns_input_unchanged(make_sample_timeseries):
+    """With every step off, even non-finite values come back untouched."""
+    signals = make_sample_timeseries()
+    signals.values[0, 0] = np.nan
+    signals.values[1, 1] = np.inf
+
+    result = clean(signals)
+
+    xr.testing.assert_identical(result, signals)
 
 
 def test_clean_leaves_interior_non_finite_uncorrected_when_ensure_finite_false(
@@ -254,99 +325,75 @@ def test_clean_interpolate_kwargs_match_manual_pipeline(make_sample_timeseries):
     assert_allclose(result.values, expected.values)
 
 
-def test_clean_noop_preserves_non_finite_when_ensure_finite_false(
-    make_sample_timeseries,
+def test_clean_ensure_finite_interpolates_non_finite_samples(
+    drifting_signals, confounds
 ):
-    """Test ensure_finite=False leaves non-finite values unchanged."""
-    signals = make_sample_timeseries()
+    """Non-finite samples are interpolated in time, edges taking the nearest value."""
+    signals = drifting_signals.copy()
     signals.values[0, 0] = np.nan
     signals.values[1, 1] = np.inf
+    signals.values[-1, 2] = np.nan
+    broken_confounds = confounds.copy()
+    broken_confounds.values[0, 0] = np.nan
+    broken_confounds.values[-1, 1] = np.inf
 
-    result = clean(signals, ensure_finite=False)
+    def repair(values: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
+        """Interpolate each column from its finite samples with `numpy.interp`."""
+        time = np.arange(values.shape[0])
+        repaired = values.copy()
+        for column in range(values.shape[1]):
+            finite = np.isfinite(values[:, column])
+            # `numpy.interp` holds the nearest finite value beyond the edges.
+            repaired[:, column] = np.interp(time, time[finite], values[finite, column])
+        return repaired
 
-    assert np.isnan(result.values[0, 0])
-    assert np.isinf(result.values[1, 1])
-
-
-def test_clean_ensure_finite_matches_manual_interpolation(make_sample_timeseries):
-    """Test ensure_finite=True matches manual time interpolation."""
-    signals = make_sample_timeseries(n_time=200, n_voxels=3, sampling_rate=100.0)
-    confounds = xr.DataArray(
-        np.column_stack(
-            [
-                np.sin(2 * np.pi * signals.coords["time"].values),
-                np.cos(2 * np.pi * signals.coords["time"].values),
-            ]
-        ),
-        dims=["time", "confound"],
-        coords={"time": signals.coords["time"], "confound": [0, 1]},
-    )
-    signals_with_non_finite = signals.copy()
-    signals_with_non_finite.values[0, 0] = np.nan
-    signals_with_non_finite.values[1, 1] = np.inf
-    signals_with_non_finite.values[-1, 2] = np.nan
-    confounds_with_non_finite = confounds.copy()
-    confounds_with_non_finite.values[0, 0] = np.nan
-    confounds_with_non_finite.values[-1, 1] = np.inf
-
-    expected_signals = signals_with_non_finite.where(
-        np.isfinite(signals_with_non_finite)
-    )
-    expected_signals = expected_signals.interpolate_na(dim="time", method="linear")
-    expected_signals = expected_signals.ffill("time").bfill("time")
-    expected_confounds = confounds_with_non_finite.where(
-        np.isfinite(confounds_with_non_finite)
-    )
-    expected_confounds = expected_confounds.interpolate_na(dim="time", method="linear")
-    expected_confounds = expected_confounds.ffill("time").bfill("time")
-    expected = clean(
-        expected_signals,
-        detrend_order=1,
-        standardize_method=None,
-        high_cutoff=5.0,
-        confounds=expected_confounds,
-    )
     result = clean(
-        signals_with_non_finite,
+        signals,
         detrend_order=1,
-        standardize_method=None,
         high_cutoff=5.0,
-        confounds=confounds_with_non_finite,
+        confounds=broken_confounds,
         ensure_finite=True,
     )
 
+    expected = clean(
+        signals.copy(data=repair(signals.values)),
+        detrend_order=1,
+        high_cutoff=5.0,
+        confounds=confounds.copy(data=repair(broken_confounds.values)),
+    )
     assert_allclose(result.values, expected.values)
 
 
-def test_clean_boundary_fill_uses_nearest_kept_sample(make_sample_timeseries):
+def test_clean_boundary_fill_uses_nearest_kept_sample(make_sample_timeseries, rng):
     """Test censored boundary samples are filled from the nearest kept sample."""
     signals = make_sample_timeseries(n_time=100, n_voxels=3, sampling_rate=100.0)
+    confounds = xr.DataArray(
+        rng.standard_normal((100, 2)),
+        dims=["time", "confound"],
+        coords={"time": signals.coords["time"]},
+    )
     mask_values = np.ones(signals.sizes["time"], dtype=bool)
     mask_values[[0, 1, -2, -1]] = False  # Censor two samples at each boundary.
     sample_mask = xr.DataArray(
         mask_values, dims=["time"], coords={"time": signals.coords["time"]}
     )
 
-    # Independent reference: interpolate, then clamp the out-of-range censored edges
-    # to the nearest kept sample by explicit indexing (not ffill/bfill).
-    interpolated = interpolate_samples(signals, sample_mask, method="linear")
-    filled = interpolated.copy()
-    first_kept, last_kept = 2, signals.sizes["time"] - 3
-    filled.values[:first_kept] = signals.values[first_kept]
-    filled.values[last_kept + 1 :] = signals.values[last_kept]
-    expected = censor_samples(filter_butterworth(filled, high_cutoff=5.0), sample_mask)
+    def fill_and_filter(data: xr.DataArray) -> xr.DataArray:
+        """Interpolate, clamp the censored edges by indexing, filter, and censor."""
+        interpolated = interpolate_samples(data, sample_mask, method="linear")
+        first_kept, last_kept = 2, data.sizes["time"] - 3
+        interpolated.values[:first_kept] = data.values[first_kept]
+        interpolated.values[last_kept + 1 :] = data.values[last_kept]
+        return censor_samples(
+            filter_butterworth(interpolated, high_cutoff=5.0), sample_mask
+        )
 
-    result = clean(signals, high_cutoff=5.0, sample_mask=sample_mask)
-
-    assert np.all(np.isfinite(result.values))
-    assert_allclose(result.values, expected.values)
-
-    # A wrong-but-finite fill (zeros) must NOT match, proving the value matters.
-    zero_filled = interpolated.fillna(0.0)
-    wrong = censor_samples(
-        filter_butterworth(zero_filled, high_cutoff=5.0), sample_mask
+    result = clean(
+        signals, high_cutoff=5.0, confounds=confounds, sample_mask=sample_mask
     )
-    assert not np.allclose(result.values, wrong.values)
+
+    expected = regress_confounds(fill_and_filter(signals), fill_and_filter(confounds))
+    assert_allclose(result.values, expected.values)
 
 
 def test_clean_ensure_finite_raises_for_all_non_finite_series():
@@ -370,277 +417,111 @@ def test_clean_ensure_finite_raises_for_all_non_finite_series():
         clean(signals, ensure_finite=True)
 
 
-def test_clean_psc_restores_original_mean_after_highpass(make_sample_timeseries):
-    """Test PSC uses the original mean after mean-removing filtering."""
-    signals = (
-        make_sample_timeseries(n_time=200, n_voxels=3, sampling_rate=100.0) + 100.0
-    )
-
-    filtered = filter_butterworth(signals, low_cutoff=1.0)
-    expected = standardize(filtered + signals.mean(dim="time"), method="psc")
-    result = clean(
-        signals,
-        low_cutoff=1.0,
-        standardize_method="psc",
-    )
-
-    assert_allclose(result.values, expected.values)
-
-
-def test_clean_cosine_filter_matches_filter_cosine(make_sample_timeseries):
-    """Test clean can use cosine high-pass filtering."""
-    signals = make_sample_timeseries(n_time=200, n_voxels=3, sampling_rate=10.0)
-
-    expected = filter_cosine(signals, low_cutoff=0.1)
-    result = clean(
-        signals,
-        detrend_order=None,
-        standardize_method=None,
-        low_cutoff=0.1,
-        filter_method="cosine",
-    )
-
-    assert_allclose(result.values, expected.values)
-
-
-def test_clean_cosine_filter_kwargs_are_forwarded():
-    """Test cosine filter kwargs are forwarded by clean."""
+def test_clean_forwards_filter_kwargs_to_cosine_filter():
+    """A `uniformity_tolerance` below the timestamp jitter rejects the time grid."""
+    # Consecutive intervals vary by 3e-3 of the median interval.
     time = np.array([0.0, 0.1001, 0.2002, 0.3000, 0.4001, 0.5002])
     signals = xr.DataArray(
         np.arange(12, dtype=float).reshape(6, 2),
         dims=["time", "space"],
         coords={"time": time},
     )
-
-    expected = filter_cosine(
-        signals,
-        low_cutoff=1.0,
-        uniformity_tolerance=5e-3,
-    )
-    result = clean(
-        signals,
-        low_cutoff=1.0,
-        filter_method="cosine",
-        filter_kwargs={"uniformity_tolerance": 5e-3},
-    )
-
-    assert_allclose(result.values, expected.values)
-
-
-def test_clean_cosine_filter_is_jointly_regressed_with_confounds(
-    make_sample_timeseries,
-):
-    """Test cosine drift terms are regressed jointly with user confounds."""
-    signals = make_sample_timeseries(n_time=200, n_voxels=3, sampling_rate=10.0)
-    time = signals.coords["time"].values
-    confounds = xr.DataArray(
-        np.column_stack(
-            [np.sin(2 * np.pi * 0.02 * time), np.cos(2 * np.pi * 0.03 * time)]
-        ),
-        dims=["time", "confound"],
-        coords={"time": signals.coords["time"], "confound": [0, 1]},
-    )
-    design = make_first_level_design_matrix(
-        time,
-        events=None,
-        drift_model="cosine",
-        low_cutoff=0.1,
-    )
-    cosine_names = [c for c in design.columns if c.startswith("cosine")] + ["constant"]
-    cosine_confounds = xr.DataArray(
-        design[cosine_names].to_numpy(),
-        dims=["time", "confound"],
-        coords={"time": signals.coords["time"], "confound": cosine_names},
-    )
-    combined_confounds = xr.concat([confounds, cosine_confounds], dim="confound")
-
-    expected = regress_confounds(
-        signals, combined_confounds, standardize_confounds=False
-    )
-    result = clean(
-        signals,
-        detrend_order=None,
-        standardize_method=None,
-        low_cutoff=0.1,
-        filter_method="cosine",
-        confounds=confounds,
-    )
-
-    assert_allclose(result.values, expected.values)
-
-
-def test_clean_cosine_filter_joint_regression_with_1d_confounds(make_sample_timeseries):
-    """Test cosine drift terms are appended to 1D confounds."""
-    signals = make_sample_timeseries(n_time=200, n_voxels=3, sampling_rate=10.0)
-    time = signals.coords["time"].values
-    confounds = xr.DataArray(
-        np.sin(2 * np.pi * 0.02 * time),
-        dims=["time"],
-        coords={"time": signals.coords["time"]},
-    )
-    design = make_first_level_design_matrix(
-        time,
-        events=None,
-        drift_model="cosine",
-        low_cutoff=0.1,
-    )
-    cosine_names = [c for c in design.columns if c.startswith("cosine")] + ["constant"]
-    combined_confounds = xr.DataArray(
-        np.column_stack([confounds.values, design[cosine_names].to_numpy()]),
-        dims=["time", "confound"],
-        coords={
-            "time": signals.coords["time"],
-            "confound": ["confound_0", *cosine_names],
-        },
-    )
-
-    expected = regress_confounds(
-        signals, combined_confounds, standardize_confounds=False
-    )
-    result = clean(
-        signals,
-        detrend_order=None,
-        standardize_method=None,
-        low_cutoff=0.1,
-        filter_method="cosine",
-        confounds=confounds,
-    )
-
-    assert_allclose(result.values, expected.values)
-
-
-def _assert_clean_cosine_joint_regression_matches_reference(
-    signals: xr.DataArray, confounds: xr.DataArray
-) -> None:
-    """Compare cosine joint regression to explicit combined confound regression."""
-    time = signals.coords["time"].values
-    design = make_first_level_design_matrix(
-        time, events=None, drift_model="cosine", low_cutoff=0.1
-    )
-    cosine_names = [c for c in design.columns if c.startswith("cosine")] + ["constant"]
-    combined_confounds = xr.DataArray(
-        np.column_stack([confounds.values, design[cosine_names].to_numpy()]),
-        dims=["time", "confound"],
-        coords={
-            "time": signals.coords["time"],
-            "confound": [
-                *[f"confound_{i}" for i in range(confounds.shape[1])],
-                *cosine_names,
-            ],
-        },
-    )
-    expected = regress_confounds(
-        signals, combined_confounds, standardize_confounds=False
-    )
-
-    result = clean(
-        signals,
-        detrend_order=None,
-        standardize_method=None,
-        low_cutoff=0.1,
-        filter_method="cosine",
-        confounds=confounds,
-    )
-
-    assert_allclose(result.values, expected.values)
-
-
-def test_clean_cosine_filter_joint_regression_renames_2d_confound_dim(
-    make_sample_timeseries,
-):
-    """Test cosine joint regression handles 2D confounds without `confound` dim."""
-    signals = make_sample_timeseries(n_time=200, n_voxels=3, sampling_rate=10.0)
-    time = signals.coords["time"].values
-    confounds = xr.DataArray(
-        np.column_stack(
-            [np.sin(2 * np.pi * 0.02 * time), np.cos(2 * np.pi * 0.03 * time)]
-        ),
-        dims=["time", "component"],
-        coords={"time": signals.coords["time"]},
-    )
-
-    _assert_clean_cosine_joint_regression_matches_reference(signals, confounds)
-
-
-def test_clean_cosine_filter_joint_regression_drops_extra_confound_coords(
-    make_sample_timeseries,
-):
-    """Test cosine joint regression ignores auxiliary confound coordinates."""
-    signals = make_sample_timeseries(n_time=200, n_voxels=3, sampling_rate=10.0)
-    time = signals.coords["time"].values
-    confounds = xr.DataArray(
-        np.column_stack(
-            [np.sin(2 * np.pi * 0.02 * time), np.cos(2 * np.pi * 0.03 * time)]
-        ),
-        dims=["time", "component"],
-        coords={
-            "time": signals.coords["time"],
-            "component": [0, 1],
-            "explained_variance_ratio": ("component", [0.7, 0.3]),
-        },
-    )
-
-    _assert_clean_cosine_joint_regression_matches_reference(signals, confounds)
-
-
-def test_clean_cosine_filter_rejects_nonuniform_time():
-    """Test cosine filtering requires uniformly sampled time coordinates."""
-    time = np.array([0.0, 0.1, 0.2, 0.35, 0.4, 0.5])
-    signals = xr.DataArray(
-        np.random.randn(6, 2),
-        dims=["time", "space"],
-        coords={"time": time},
-    )
+    clean(signals, low_cutoff=1.0, filter_method="cosine")
 
     with pytest.raises(ValueError, match="Non-uniform 'time' coordinates"):
-        clean(signals, low_cutoff=0.1, filter_method="cosine")
-
-
-def test_clean_cosine_filter_rejects_high_cutoff(make_sample_timeseries):
-    """Test cosine filtering cannot be used as a low-pass filter."""
-    with pytest.raises(ValueError, match="Cosine filtering only supports low_cutoff"):
-        clean(make_sample_timeseries(), high_cutoff=1.0, filter_method="cosine")
-
-
-def test_clean_cosine_filter_rejects_butterworth_kwargs(make_sample_timeseries):
-    """Test cosine filtering rejects Butterworth-only kwargs."""
-    with pytest.raises(TypeError, match="unexpected keyword argument 'order'"):
-        clean(
-            make_sample_timeseries(),
-            low_cutoff=0.1,
-            filter_method="cosine",
-            filter_kwargs={"order": 3},
-        )
-
-
-def test_clean_cosine_filter_rejects_3d_confounds(make_sample_timeseries):
-    """Test cosine joint regression rejects confounds above 2D."""
-    signals = make_sample_timeseries(n_time=100, n_voxels=3, sampling_rate=10.0)
-    confounds = xr.DataArray(
-        np.zeros((100, 2, 2)),
-        dims=["time", "a", "b"],
-        coords={"time": signals.coords["time"]},
-    )
-
-    with pytest.raises(ValueError, match="confounds must be 1D or 2D"):
         clean(
             signals,
-            low_cutoff=0.1,
+            low_cutoff=1.0,
             filter_method="cosine",
-            confounds=confounds,
+            filter_kwargs={"uniformity_tolerance": 1e-3},
         )
 
 
-def test_clean_rejects_invalid_filter_method(make_sample_timeseries):
-    """Test clean validates `filter_method`."""
-    with pytest.raises(
-        ValueError, match="filter_method must be 'butterworth' or 'cosine'"
-    ):
-        clean(
-            make_sample_timeseries(),
-            low_cutoff=0.1,
-            filter_method="invalid",  # ty: ignore[invalid-argument-type]
+@pytest.mark.parametrize(
+    ("make_kwargs", "error", "message"),
+    [
+        (
+            lambda signals: {"filter_kwargs": 1},
+            TypeError,
+            "filter_kwargs must be a dict",
+        ),
+        (
+            lambda signals: {"filter_kwargs": {"high_cutoff": 1.0}},
+            ValueError,
+            "Pass low_cutoff/high_cutoff directly to clean",
+        ),
+        (
+            lambda signals: {"interpolate_kwargs": 1},
+            TypeError,
+            "interpolate_kwargs must be a dict",
+        ),
+        (
+            lambda signals: {"interpolate_kwargs": {"method": "nearest"}},
+            ValueError,
+            "Pass interpolate_method directly to clean, not in interpolate_kwargs",
+        ),
+        (
+            lambda signals: {"low_cutoff": 0.1, "filter_method": "invalid"},
+            ValueError,
+            "filter_method must be 'butterworth' or 'cosine'",
+        ),
+        (
+            lambda signals: {"high_cutoff": 1.0, "filter_method": "cosine"},
+            ValueError,
+            "Cosine filtering only supports low_cutoff",
+        ),
+        (
+            lambda signals: {
+                "low_cutoff": 0.1,
+                "filter_method": "cosine",
+                "filter_kwargs": {"order": 3},
+            },
+            TypeError,
+            "unexpected keyword argument 'order'",
+        ),
+        (
+            lambda signals: {
+                "low_cutoff": 0.1,
+                "filter_method": "cosine",
+                "confounds": xr.DataArray(
+                    np.zeros((signals.sizes["time"], 2, 2)),
+                    dims=["time", "a", "b"],
+                    coords={"time": signals.coords["time"]},
+                ),
+            },
+            ValueError,
+            "confounds must be 1D or 2D",
+        ),
+        (
+            lambda signals: {"low_cutoff": 0.1, "filter_method": "cosine"},
+            ValueError,
+            "Non-uniform 'time' coordinates",
+        ),
+    ],
+    ids=[
+        "filter_kwargs_not_dict",
+        "cutoff_in_filter_kwargs",
+        "interpolate_kwargs_not_dict",
+        "method_in_interpolate_kwargs",
+        "unknown_filter_method",
+        "cosine_high_cutoff",
+        "cosine_butterworth_kwargs",
+        "cosine_3d_confounds",
+        "cosine_nonuniform_time",
+    ],
+)
+def test_clean_rejects_invalid_arguments(
+    make_sample_timeseries, make_kwargs, error, message
+):
+    """Invalid argument types, combinations, or time grids are rejected."""
+    signals = make_sample_timeseries(n_time=100, n_voxels=3, sampling_rate=10.0)
+    if message.startswith("Non-uniform"):
+        signals = signals.assign_coords(
+            time=np.concatenate([np.arange(50), np.arange(51, 101)]) / 10.0
         )
+
+    with pytest.raises(error, match=message):
+        clean(signals, **make_kwargs(signals))
 
 
 @pytest.mark.parametrize("filter_method", ["butterworth", "cosine"])

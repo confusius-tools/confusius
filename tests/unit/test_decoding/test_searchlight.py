@@ -5,7 +5,9 @@ import warnings
 import numpy as np
 import pytest
 import xarray as xr
+from sklearn.exceptions import NotFittedError
 from sklearn.linear_model import Ridge
+from sklearn.metrics import make_scorer, r2_score
 from sklearn.model_selection import (
     KFold,
     LeaveOneGroupOut,
@@ -16,7 +18,7 @@ from sklearn.utils.validation import check_is_fitted
 from confusius.decoding import SearchLight
 
 
-def _reference_scores(data, mask, y, radius, estimator, cv):
+def _reference_scores(data, mask, y, radius, estimator, cv, groups=None):
     """Brute-force searchlight, used as the correctness reference.
 
     Loops over every masked voxel in Python, computes Euclidean distances to every
@@ -40,6 +42,8 @@ def _reference_scores(data, mask, y, radius, estimator, cv):
         Estimator cloned into each neighborhood.
     cv : sklearn.model_selection.BaseCrossValidator
         Cross-validation splitter.
+    groups : numpy.ndarray, optional
+        Group labels passed to the splitter.
 
     Returns
     -------
@@ -75,7 +79,7 @@ def _reference_scores(data, mask, y, radius, estimator, cv):
         distances = np.sqrt(((coords - center) ** 2).sum(axis=1))
         neighbors = np.flatnonzero(distances <= radius)
         fold_scores = cross_val_score(
-            clone(estimator), features[:, neighbors], y, cv=cv, n_jobs=1
+            clone(estimator), features[:, neighbors], y, groups=groups, cv=cv, n_jobs=1
         )
         scores.append(float(np.mean(fold_scores)))
     return np.asarray(scores)
@@ -154,60 +158,21 @@ def test_matches_brute_force_reference_sparse_mask(decoding_volume, rng):
     assert np.isnan(searchlight.scores_.values[~mask.values]).all()
 
 
-def test_recovers_planted_signal(decoding_volume, full_mask, rng):
-    """The score map peaks where a decodable signal was planted."""
-    y = rng.standard_normal(decoding_volume.sizes["time"])
-
-    # Plant y into a 2x2 in-plane patch at k index 0, j indices 2:4, i indices 2:4.
-    # Voxels centered on that patch see a strongly predictive neighborhood; every
-    # other voxel sees noise.
-    #
-    # Index positionally, not by label. The j and i world coordinates are built with
-    # `np.arange(n) * 0.2`, so the third value is 0.6000000000000001 and a label
-    # lookup of 0.6 raises KeyError.
-    planted = decoding_volume.copy(deep=True)
-    planted.values[:, 0, 2:4, 2:4] += 3.0 * y[:, None, None]
-
-    searchlight = SearchLight(
-        mask=full_mask, estimator=Ridge(alpha=1.0), radius=0.25, cv=3
-    )
-    searchlight.fit(planted, y)
-
-    k_index, j_index, i_index = np.unravel_index(
-        int(np.argmax(searchlight.scores_.values)), searchlight.scores_.shape
-    )
-    assert k_index == 0
-    assert j_index in (2, 3)
-    assert i_index in (2, 3)
-
-
-def test_scores_geometry_and_metadata(decoding_volume, full_mask, rng):
-    """`scores_` is a spatial map carrying the mask geometry and a long_name."""
-    y = rng.standard_normal(decoding_volume.sizes["time"])
-    searchlight = SearchLight(
-        mask=full_mask, estimator=Ridge(alpha=1.0), radius=0.25, cv=3
-    )
-    searchlight.fit(decoding_volume, y)
-
-    assert searchlight.scores_.dims == ("k", "j", "i")
-    assert searchlight.scores_.shape == (2, 5, 6)
-    np.testing.assert_array_equal(
-        searchlight.scores_.y.values, decoding_volume.y.values
-    )
-    assert searchlight.scores_.attrs["long_name"] == "Searchlight CV score"
-
-
-def test_scores_preserve_input_attrs_and_affines(decoding_volume, full_mask, rng):
-    """`scores_` keeps the input's attrs, notably affines, so it stays in world space."""
+def test_scores_carry_mask_geometry_and_input_affines(decoding_volume, full_mask, rng):
+    """`scores_` is a spatial map on the mask grid that keeps the input's affines."""
     y = rng.standard_normal(decoding_volume.sizes["time"])
     affine = np.diag([0.2, 0.2, 1.0, 1.0])
-    data = decoding_volume.copy()
-    data = data.vd.set_affine("world_to_brain", affine)
+    data = decoding_volume.vd.set_affine("world_to_brain", affine)
 
     searchlight = SearchLight(mask=full_mask, estimator=Ridge(), radius=0.25, cv=3).fit(
         data, y
     )
 
+    assert searchlight.scores_.dims == ("k", "j", "i")
+    for name in ("k", "j", "i", "z", "y", "x"):
+        np.testing.assert_array_equal(
+            searchlight.scores_.coords[name], decoding_volume.coords[name]
+        )
     np.testing.assert_array_equal(
         searchlight.scores_.vd.affines["world_to_brain"], affine
     )
@@ -215,42 +180,27 @@ def test_scores_preserve_input_attrs_and_affines(decoding_volume, full_mask, rng
     assert searchlight.scores_.attrs["long_name"] == "Searchlight CV score"
 
 
-def test_scores_units_from_scoring(decoding_volume, full_mask, rng):
-    """The `units` attr names the metric: R-squared by default, the string when given."""
-    y = rng.standard_normal(decoding_volume.sizes["time"])
+@pytest.mark.parametrize(
+    ("scoring", "units"),
+    [
+        (None, "R²"),
+        ("neg_mean_squared_error", "neg_mean_squared_error"),
+        (make_scorer(r2_score), None),
+    ],
+    ids=["default", "named_scorer", "callable_scorer"],
+)
+def test_scores_units_name_the_metric(decoding_volume, full_mask, rng, scoring, units):
+    """`units` names the metric; a callable scorer leaves it unset.
 
-    default = SearchLight(mask=full_mask, estimator=Ridge(), radius=0.25, cv=3).fit(
-        decoding_volume, y
-    )
-    assert default.scores_.attrs["units"] == "R²"
-
-    explicit = SearchLight(
-        mask=full_mask,
-        estimator=Ridge(),
-        radius=0.25,
-        cv=3,
-        scoring="neg_mean_squared_error",
-    ).fit(decoding_volume, y)
-    assert explicit.scores_.attrs["units"] == "neg_mean_squared_error"
-
-
-def test_scores_units_dropped_for_callable_scorer(decoding_volume, full_mask, rng):
-    """A callable scorer leaves `units` unset rather than inheriting the input's units."""
-    from sklearn.metrics import make_scorer, r2_score
-
-    # decoding_volume carries units="a.u."; it must not leak onto the score map.
-    assert decoding_volume.attrs["units"] == "a.u."
+    The input's own `units` ("a.u.") must never leak onto the score map.
+    """
     y = rng.standard_normal(decoding_volume.sizes["time"])
 
     searchlight = SearchLight(
-        mask=full_mask,
-        estimator=Ridge(),
-        radius=0.25,
-        cv=3,
-        scoring=make_scorer(r2_score),
+        mask=full_mask, estimator=Ridge(), radius=0.25, cv=3, scoring=scoring
     ).fit(decoding_volume, y)
 
-    assert "units" not in searchlight.scores_.attrs
+    assert searchlight.scores_.attrs.get("units") == units
 
 
 def test_is_fitted_protocol(decoding_volume, full_mask, rng):
@@ -259,7 +209,7 @@ def test_is_fitted_protocol(decoding_volume, full_mask, rng):
     searchlight = SearchLight(
         mask=full_mask, estimator=Ridge(alpha=1.0), radius=0.25, cv=3
     )
-    with pytest.raises(Exception, match="not fitted"):
+    with pytest.raises(NotFittedError):
         check_is_fitted(searchlight)
 
     searchlight.fit(decoding_volume, y)
@@ -477,21 +427,29 @@ def test_radius_is_in_coordinate_units(decoding_volume, full_mask, rng):
     )
 
 
-def test_process_mask_restricts_centers(decoding_volume, full_mask, rng):
-    """Only process_mask voxels get a score; the rest are NaN."""
+@pytest.mark.parametrize("with_mask", [True, False], ids=["with_mask", "without_mask"])
+def test_process_mask_restricts_centers(decoding_volume, full_mask, rng, with_mask):
+    """Only process_mask centers are scored, as in a full run; the rest are NaN."""
     process_mask = xr.zeros_like(full_mask, dtype=bool)
     process_mask.loc[{"z": 0.0}] = True
     y = rng.standard_normal(decoding_volume.sizes["time"])
+    mask_kwargs = {"mask": full_mask} if with_mask else {}
 
     searchlight = SearchLight(
-        mask=full_mask,
         estimator=Ridge(),
         radius=0.25,
         process_mask=process_mask,
         cv=3,
+        **mask_kwargs,
     ).fit(decoding_volume, y)
 
-    assert np.isfinite(searchlight.scores_.sel(z=0.0).values).all()
+    full_run = SearchLight(estimator=Ridge(), radius=0.25, cv=3, **mask_kwargs).fit(
+        decoding_volume, y
+    )
+    # Neighborhoods still draw on every mask voxel, so scores match the full run.
+    np.testing.assert_array_equal(
+        searchlight.scores_.sel(z=0.0).values, full_run.scores_.sel(z=0.0).values
+    )
     assert np.isnan(searchlight.scores_.sel(z=1.0).values).all()
 
 
@@ -538,7 +496,7 @@ def test_accepts_splitter_object_as_cv(decoding_volume, full_mask, rng):
 
 
 def test_accepts_groups_with_leave_one_group_out(decoding_volume, full_mask, rng):
-    """`groups` reaches the splitter, so LeaveOneGroupOut produces a finite map."""
+    """`groups` reaches the splitter, as in the brute-force reference."""
     n_time = decoding_volume.sizes["time"]
     y = rng.standard_normal(n_time)
     groups = np.repeat([0, 1, 2, 3], n_time // 4)
@@ -547,8 +505,16 @@ def test_accepts_groups_with_leave_one_group_out(decoding_volume, full_mask, rng
         mask=full_mask, estimator=Ridge(), radius=0.25, cv=LeaveOneGroupOut()
     ).fit(decoding_volume, y, groups=groups)
 
-    assert searchlight.scores_.dims == ("k", "j", "i")
-    assert np.isfinite(searchlight.scores_.values).all()
+    expected = _reference_scores(
+        decoding_volume,
+        full_mask,
+        y,
+        radius=0.25,
+        estimator=Ridge(),
+        cv=LeaveOneGroupOut(),
+        groups=groups,
+    )
+    np.testing.assert_allclose(searchlight.scores_.values.ravel(), expected)
 
 
 def test_warns_when_process_mask_is_empty(decoding_volume, full_mask, rng):
@@ -577,20 +543,6 @@ def test_omitted_mask_matches_explicit_full_mask(decoding_volume, full_mask, rng
     default = SearchLight(estimator=Ridge(), radius=0.25, cv=3).fit(decoding_volume, y)
 
     xr.testing.assert_identical(default.scores_, explicit.scores_)
-
-
-def test_process_mask_restricts_centers_without_mask(decoding_volume, full_mask, rng):
-    """`process_mask` still restricts the centers when `mask` is omitted."""
-    process_mask = xr.zeros_like(full_mask, dtype=bool)
-    process_mask.loc[{"z": 0.0}] = True
-    y = rng.standard_normal(decoding_volume.sizes["time"])
-
-    searchlight = SearchLight(
-        estimator=Ridge(), radius=0.25, process_mask=process_mask, cv=3
-    ).fit(decoding_volume, y)
-
-    assert np.isfinite(searchlight.scores_.sel(z=0.0).values).all()
-    assert np.isnan(searchlight.scores_.sel(z=1.0).values).all()
 
 
 def test_raises_without_voxel_to_world_index_on_x(rng):

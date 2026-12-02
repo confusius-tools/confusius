@@ -1,6 +1,7 @@
 """Tests for fUSI seed-based connectivity maps."""
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 import xarray as xr
 from scipy.stats import pearsonr
@@ -9,26 +10,62 @@ from confusius.connectivity import SeedBasedMaps
 from confusius.signal import clean
 
 
+def _reference_seed_maps(
+    data: xr.DataArray,
+    labels: npt.NDArray[np.integer],
+    region_ids: list[int],
+    mask: npt.NDArray[np.bool_] | None = None,
+) -> npt.NDArray[np.floating]:
+    """Correlate each voxel with the mean signal of each region using `pearsonr`.
+
+    Parameters
+    ----------
+    data : (time, k, j, i) xarray.DataArray
+        Data to correlate.
+    labels : (k, j, i) numpy.ndarray
+        Integer label map.
+    region_ids : list[int]
+        Labels of the seed regions, in output order.
+    mask : (k, j, i) numpy.ndarray, optional
+        Voxels to use for seeds and maps. If not provided, every voxel is used.
+
+    Returns
+    -------
+    (region, k, j, i) numpy.ndarray
+        Pearson correlation maps, zero outside `mask`.
+    """
+    values = data.values.reshape(data.sizes["time"], -1)
+    inside = np.ones(values.shape[1], dtype=bool) if mask is None else mask.ravel()
+    maps = np.zeros((len(region_ids), values.shape[1]))
+    for row, region_id in enumerate(region_ids):
+        seed = values[:, (labels.ravel() == region_id) & inside].mean(axis=1)
+        for voxel in np.flatnonzero(inside):
+            maps[row, voxel] = pearsonr(seed, values[:, voxel])[0]
+    return maps.reshape(len(region_ids), *labels.shape)
+
+
 def test_seed_maps_match_pearson_reference(
     sample_voxeldata_3dt: xr.DataArray,
     sample_roi_labels: xr.DataArray,
 ) -> None:
-    """A seed map agrees with `scipy.stats.pearsonr` at a voxel."""
+    """Each map holds every voxel's `pearsonr` with the mean signal of a region."""
     mapper = SeedBasedMaps(seed_masks=sample_roi_labels).fit(sample_voxeldata_3dt)
 
-    seed = mapper.seed_signals_.sel(region=3).values
-    voxel = sample_voxeldata_3dt.isel(k=0, j=0, i=0).values
-    expected, _ = pearsonr(seed, voxel)
-
     assert mapper.maps_.dims == ("region", "k", "j", "i")
-    np.testing.assert_allclose(mapper.maps_.sel(region=3).isel(k=0, j=0, i=0), expected)
+    np.testing.assert_array_equal(mapper.maps_.region, [3, 7, 42])
+    np.testing.assert_allclose(
+        mapper.maps_.values,
+        _reference_seed_maps(
+            sample_voxeldata_3dt, sample_roi_labels.values, [3, 7, 42]
+        ),
+    )
 
 
 def test_seed_maps_support_stacked_labels(
     sample_voxeldata_3dt: xr.DataArray,
     sample_roi_labels: xr.DataArray,
 ) -> None:
-    """Stacked seed masks preserve their region names."""
+    """Stacked seed masks give one map per layer, named after the layer."""
     labels = xr.concat(
         [
             (sample_roi_labels == 3).astype(np.int32),
@@ -40,6 +77,10 @@ def test_seed_maps_support_stacked_labels(
     mapper = SeedBasedMaps(seed_masks=labels).fit(sample_voxeldata_3dt)
 
     np.testing.assert_array_equal(mapper.maps_.region, ["motor", "somatosensory"])
+    np.testing.assert_allclose(
+        mapper.maps_.values,
+        _reference_seed_maps(sample_voxeldata_3dt, sample_roi_labels.values, [3, 7]),
+    )
 
 
 def test_seed_maps_preserve_world_coord_units(
@@ -64,43 +105,79 @@ def test_seed_maps_preserve_world_coord_units(
         )
 
 
+@pytest.mark.parametrize(
+    ("select_seeds", "select_maps"),
+    [
+        (lambda seeds: seeds, lambda maps: maps),
+        (lambda seeds: seeds.transpose("region", "time"), lambda maps: maps),
+        (lambda seeds: seeds.sel(region=7, drop=True), lambda maps: maps.sel(region=7)),
+    ],
+    ids=["time_region", "region_time", "single_1d_seed"],
+)
 def test_precomputed_seed_signal_matches_mask_seed(
     sample_voxeldata_3dt: xr.DataArray,
     sample_roi_labels: xr.DataArray,
+    select_seeds,
+    select_maps,
 ) -> None:
-    """Precomputed seed signals yield the corresponding connectivity map."""
+    """Precomputed seed signals, in any layout, yield the corresponding maps.
+
+    A single `(time,)` seed gives a single map, without a `region` dimension.
+    """
     mask_mapper = SeedBasedMaps(seed_masks=sample_roi_labels).fit(sample_voxeldata_3dt)
-    signal_mapper = SeedBasedMaps(seed_signals=mask_mapper.seed_signals_).fit(
-        sample_voxeldata_3dt
-    )
+    signal_mapper = SeedBasedMaps(
+        seed_signals=select_seeds(mask_mapper.seed_signals_)
+    ).fit(sample_voxeldata_3dt)
 
-    xr.testing.assert_allclose(signal_mapper.maps_, mask_mapper.maps_)
+    expected = select_maps(mask_mapper.maps_)
+    np.testing.assert_allclose(signal_mapper.maps_.values, expected.values)
+    assert signal_mapper.maps_.dims == expected.dims
 
 
+@pytest.mark.parametrize("stacked", [False, True], ids=["label_map", "stacked"])
 def test_seed_maps_apply_mask(
     sample_voxeldata_3dt: xr.DataArray,
     sample_roi_labels: xr.DataArray,
+    stacked: bool,
 ) -> None:
-    """Voxels outside a fUSI mask are zero after map reconstruction."""
-    mask = sample_roi_labels > 0
-
-    mapper = SeedBasedMaps(seed_masks=sample_roi_labels, mask=mask).fit(
-        sample_voxeldata_3dt
+    """Seeds and maps use only voxels inside the mask; maps are zero elsewhere."""
+    mask = xr.ones_like(sample_roi_labels, dtype=bool)
+    # Cut region 42 in half so its seed must come from the masked voxels only.
+    mask.values[2, 4:6, 5:8] = [[True, True, True], [False, False, False]]
+    mask.values[3] = False
+    seed_masks = (
+        xr.concat(
+            [(sample_roi_labels == region).astype(np.int32) for region in (3, 42)],
+            dim=xr.IndexVariable("mask", ["motor", "visual"]),
+        )
+        if stacked
+        else sample_roi_labels.where(sample_roi_labels != 7, 0)
     )
 
-    assert np.all(mapper.maps_.values[:, ~mask.values] == 0.0)
+    mapper = SeedBasedMaps(seed_masks=seed_masks, mask=mask).fit(sample_voxeldata_3dt)
+
+    np.testing.assert_allclose(
+        mapper.maps_.values,
+        _reference_seed_maps(
+            sample_voxeldata_3dt, sample_roi_labels.values, [3, 42], mask.values
+        ),
+    )
 
 
 def test_seed_maps_keep_dask_results_lazy(
     sample_voxeldata_3dt: xr.DataArray,
     sample_roi_labels: xr.DataArray,
 ) -> None:
-    """Dask-backed fUSI inputs produce lazy maps."""
+    """Dask-backed fUSI inputs produce lazy maps equal to the eager ones."""
     mapper = SeedBasedMaps(seed_masks=sample_roi_labels).fit(
         sample_voxeldata_3dt.chunk({"time": 2})
     )
 
     assert hasattr(mapper.maps_.data, "chunks")
+    xr.testing.assert_allclose(
+        mapper.maps_.compute(),
+        SeedBasedMaps(seed_masks=sample_roi_labels).fit(sample_voxeldata_3dt).maps_,
+    )
 
 
 def test_seed_maps_apply_cleaning(

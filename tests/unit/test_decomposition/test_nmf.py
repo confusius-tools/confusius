@@ -1,131 +1,31 @@
-"""Tests for confusius.decomposition.NMF."""
+"""Tests for confusius.decomposition.NMF.
+
+Behavior shared with the other decomposers is tested in `test_base.py`.
+"""
 
 import numpy as np
 import pytest
-import xarray as xr
 from sklearn.decomposition import NMF as SklearnNMF
-from sklearn.utils.validation import check_is_fitted
-from voxeldata.geometry import (
-    attach_voxel_to_world_index,
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
-)
 
 from confusius.decomposition import NMF
-from confusius.xarray import create_voxeldata
 
 
-def _make_mask(
-    reference: xr.DataArray, dims: tuple[str, ...] = ("k", "j", "i")
-) -> xr.DataArray:
-    """Create an empty boolean mask sharing `reference`'s voxel grid.
-
-    Parameters
-    ----------
-    reference : xarray.DataArray
-        Canonical DataArray supplying the voxel grid.
-    dims : tuple[str, ...], default: ("k", "j", "i")
-        Dimension order for the mask.
-
-    Returns
-    -------
-    xarray.DataArray
-        Zero-valued mask carrying `reference`'s `VoxelToWorldIndex`.
-    """
-    mask = xr.DataArray(
-        np.zeros(tuple(reference.sizes[dim] for dim in dims), dtype=bool),
-        dims=dims,
-        coords={dim: reference.coords[dim] for dim in dims},
-    )
-    return attach_voxel_to_world_index(
-        mask,
-        get_voxel_to_world_affine(reference),
-        units=get_voxel_to_world_units(reference),
-    )
-
-
-@pytest.fixture
-def nmf_3dt_volume():
-    """3D+t volume with low-rank structure that NMF can factorize quickly.
-
-    Generated as `W @ H` with `W` temporal and `H` spatial, scaled so the
-    rank-`k` signal is well separated from numerical noise. The CD solver
-    converges in a handful of iterations, keeping the test suite fast. Uses
-    a locally seeded RNG so the data is independent of test ordering.
-    """
-    local_rng = np.random.default_rng(0)
-    n_t, n_z, n_y, n_x, k = 40, 4, 6, 8, 3
-    W = local_rng.random((n_t, k))
-    H = local_rng.random((k, n_z * n_y * n_x))
-    data = (10.0 * (W @ H) + 1.0).reshape(n_t, n_z, n_y, n_x)
-    return create_voxeldata(
-        data,
-        name="power_doppler",
-        dims=("time", "k", "j", "i"),
-        dt=0.5,
-        t0=10.0,
-        spacing=(0.2, 0.1, 0.05),
-        origin=(1.0, 2.0, 3.0),
-        attrs={"long_name": "Intensity", "units": "a.u."},
-    )
-
-
-def test_rejects_non_voxeldata_input(nmf_3dt_volume):
-    """Fitting on a non-spatial (time, region) table is rejected, not silently used.
-
-    NMF is VoxelData-only: decomposing an already-reduced signals table has no
-    spatial structure to track, so it offers nothing over calling scikit-learn
-    directly on the array's values.
-    """
-    data = (
-        nmf_3dt_volume.isel(k=0, i=0, drop=True)
-        .drop_vars(["z", "y", "x"])
-        .rename({"j": "region"})
-        .assign_coords(region=["A", "B", "C", "D", "E", "F"])
-    )
-
-    with pytest.raises(ValueError, match="missing voxel dimension"):
-        NMF(n_components=2, random_state=0).fit(data)
-
-
-@pytest.mark.parametrize("mode", ["temporal", "spatial"])
-def test_fit_transform_matches_fit_then_transform(nmf_3dt_volume, mode):
-    """fit_transform matches calling fit followed by transform."""
-    model_direct = NMF(n_components=3, random_state=0, mode=mode)
-    direct = model_direct.fit_transform(nmf_3dt_volume)
-
-    model_two_step = NMF(n_components=3, random_state=0, mode=mode)
-    two_step = model_two_step.fit(nmf_3dt_volume).transform(nmf_3dt_volume)
-
-    xr.testing.assert_identical(direct, two_step)
-
-
-def test_fit_with_extra_dimension_uses_default_mask(nmf_3dt_volume):
-    """NMF preserves extra VoxelData dimensions when no mask is provided."""
-    data = xr.concat(
-        [nmf_3dt_volume, nmf_3dt_volume],
-        dim=xr.IndexVariable("sign", ["pos", "neg"]),
-    )
-
-    model = NMF(n_components=3, random_state=0).fit(data)
-
-    assert model.maps_.dims == ("component", "sign", "k", "j", "i")
-
-
-def test_wrapper_matches_sklearn_attributes(nmf_3dt_volume):
-    """Temporal wrapper exposes the same learned quantities as sklearn NMF."""
-    stacked = nmf_3dt_volume.transpose("time", "k", "j", "i").stack(
+def test_wrapper_matches_sklearn_attributes(decomposition_volume):
+    """Temporal wrapper matches sklearn NMF attributes, signals, and reconstruction."""
+    stacked = decomposition_volume.transpose("time", "k", "j", "i").stack(
         feature=["k", "j", "i"]
     )
     X = np.asarray(stacked.values, dtype=np.float64)
 
-    model = NMF(n_components=3, random_state=0).fit(nmf_3dt_volume)
-    sklearn_model = SklearnNMF(n_components=3, random_state=0).fit(X)
-
-    np.testing.assert_allclose(
-        model.transform(nmf_3dt_volume).values,
-        sklearn_model.transform(X),
+    # Shuffled coordinate descent makes the fit seed-dependent, so the comparison
+    # fails unless `random_state` and `shuffle` are forwarded.
+    model = NMF(n_components=3, random_state=0, shuffle=True, mode="temporal").fit(
+        decomposition_volume
     )
+    sklearn_model = SklearnNMF(n_components=3, random_state=0, shuffle=True).fit(X)
+    signals = model.transform(decomposition_volume)
+
+    np.testing.assert_allclose(signals.values, sklearn_model.transform(X))
     np.testing.assert_allclose(
         model.maps_.stack(feature=["k", "j", "i"]).values,
         sklearn_model.components_,
@@ -135,235 +35,16 @@ def test_wrapper_matches_sklearn_attributes(nmf_3dt_volume):
     np.testing.assert_allclose(
         model.reconstruction_err_, sklearn_model.reconstruction_err_
     )
+    np.testing.assert_allclose(
+        model.inverse_transform(signals).stack(feature=["k", "j", "i"]).values,
+        sklearn_model.inverse_transform(sklearn_model.transform(X)),
+    )
 
 
-def test_fit_raises_for_negative_input():
+def test_fit_raises_for_negative_input(sample_voxeldata_3dt):
     """fit raises ValueError when input data contains negative values."""
-    rng = np.random.default_rng(0)
-    data = create_voxeldata(
-        rng.standard_normal((20, 4, 5, 6)),
-        dims=("time", "k", "j", "i"),
-        dt=1.0,
-        spacing=(1.0, 1.0, 1.0),
-    )
-
     with pytest.raises(ValueError, match="non-negative input data"):
-        NMF(n_components=3, random_state=0).fit(data)
-
-
-def test_inverse_transform_matches_sklearn_temporal(nmf_3dt_volume):
-    """inverse_transform matches sklearn NMF reconstruction in temporal mode."""
-    stacked = nmf_3dt_volume.transpose("time", "k", "j", "i").stack(
-        feature=["k", "j", "i"]
-    )
-    X = np.asarray(stacked.values, dtype=np.float64)
-
-    model = NMF(n_components=3, random_state=0, mode="temporal")
-    reconstructed = model.inverse_transform(model.fit_transform(nmf_3dt_volume))
-
-    sklearn_model = SklearnNMF(n_components=3, random_state=0).fit(X)
-    sklearn_reconstructed = sklearn_model.inverse_transform(sklearn_model.transform(X))
-
-    np.testing.assert_allclose(
-        reconstructed.stack(feature=["k", "j", "i"]).values,
-        sklearn_reconstructed,
-    )
-
-
-def test_inverse_transform_runs_in_fitted_geometry(nmf_3dt_volume):
-    """NMF inverse_transform reconstructs in fitted spatial geometry with metadata."""
-    model = NMF(n_components=3, random_state=0)
-
-    signals = model.fit_transform(nmf_3dt_volume)
-    reconstructed = model.inverse_transform(signals)
-
-    assert reconstructed.dims == nmf_3dt_volume.dims
-    np.testing.assert_allclose(
-        reconstructed.coords["time"], nmf_3dt_volume.coords["time"]
-    )
-    assert reconstructed.name == nmf_3dt_volume.name
-    assert reconstructed.attrs == nmf_3dt_volume.attrs
-
-
-def test_temporal_mode_signals_and_maps_are_non_negative(nmf_3dt_volume):
-    """Temporal-mode signals and maps are non-negative — the defining NMF guarantee."""
-    model = NMF(n_components=3, random_state=0, mode="temporal")
-    signals = model.fit_transform(nmf_3dt_volume)
-
-    assert float(signals.min()) >= 0.0
-    assert float(model.maps_.min()) >= 0.0
-
-
-def test_inverse_transform_from_numpy_returns_dataarray(nmf_3dt_volume):
-    """inverse_transform accepts ndarray input and returns DataArray."""
-    model = NMF(n_components=3, random_state=0)
-    scores = model.fit_transform(nmf_3dt_volume).values
-
-    reconstructed = model.inverse_transform(scores)
-
-    assert isinstance(reconstructed, xr.DataArray)
-    assert reconstructed.dims == nmf_3dt_volume.dims
-    np.testing.assert_array_equal(
-        reconstructed.coords["time"], np.arange(nmf_3dt_volume.sizes["time"])
-    )
-
-
-def test_inverse_transform_raises_for_invalid_dataarray_dims(nmf_3dt_volume):
-    """inverse_transform raises when DataArray dims are not time/component."""
-    model = NMF(n_components=3, random_state=0).fit(nmf_3dt_volume)
-    bad = xr.DataArray(
-        np.zeros((nmf_3dt_volume.sizes["time"], 3)),
-        dims=["time", "region"],
-    )
-
-    with pytest.raises(ValueError, match="exactly the dimensions"):
-        model.inverse_transform(bad)
-
-
-def test_inverse_transform_raises_for_component_count_mismatch(nmf_3dt_volume):
-    """inverse_transform raises when component count differs from fitted NMF."""
-    model = NMF(n_components=3, random_state=0).fit(nmf_3dt_volume)
-    scores = model.transform(nmf_3dt_volume)
-    bad = scores.isel(component=slice(0, 2))
-
-    with pytest.raises(ValueError, match="but NMF was fitted with"):
-        model.inverse_transform(bad)
-
-
-def test_inverse_transform_raises_for_invalid_numpy_shape(nmf_3dt_volume):
-    """inverse_transform raises when ndarray input is not 2D."""
-    model = NMF(n_components=3, random_state=0).fit(nmf_3dt_volume)
-
-    with pytest.raises(ValueError, match="must be 2D"):
-        model.inverse_transform(np.zeros((nmf_3dt_volume.sizes["time"], 3, 1)))
-
-
-def test_inverse_transform_raises_for_invalid_input_type(nmf_3dt_volume):
-    """inverse_transform raises TypeError for unsupported input types."""
-    model = NMF(n_components=3, random_state=0).fit(nmf_3dt_volume)
-
-    with pytest.raises(TypeError, match="DataArray or ndarray"):
-        model.inverse_transform([1, 2, 3])  # ty: ignore[invalid-argument-type]
-
-
-def test_fit_requires_time_dimension(nmf_3dt_volume):
-    """fit raises when the input has no `time` dimension."""
-    no_time = nmf_3dt_volume.isel(time=0, drop=True)
-
-    with pytest.raises(ValueError, match="must have a 'time' dimension"):
-        NMF().fit(no_time)
-
-
-def test_fit_requires_more_than_one_timepoint(nmf_3dt_volume):
-    """fit raises when only one timepoint is provided."""
-    single_timepoint = nmf_3dt_volume.isel(time=[0])
-
-    with pytest.raises(ValueError, match="requires more than 1 timepoint"):
-        NMF().fit(single_timepoint)
-
-
-def test_fit_requires_spatial_dimension():
-    """fit raises when input has no spatial (native voxel) dimensions."""
-    only_time = xr.DataArray(np.arange(30.0), dims=["time"])
-
-    with pytest.raises(ValueError, match="missing voxel dimension"):
-        NMF().fit(only_time)
-
-
-def test_mask_dim_order_is_canonicalized(nmf_3dt_volume):
-    """Wrong-order VoxelData masks are canonicalized before fitting."""
-    mask = _make_mask(nmf_3dt_volume, dims=("j", "k", "i"))
-    mask.values[:] = True
-
-    result = NMF(n_components=1, mask=mask, tol=1e9).fit(nmf_3dt_volume)
-
-    assert result.spatial_dims_ == ("k", "j", "i")
-
-
-def test_fit_rejects_unexpected_fit_params(nmf_3dt_volume):
-    """fit raises when unexpected sklearn-style fit params are provided."""
-    with pytest.raises(TypeError, match="unexpected keyword argument"):
-        NMF().fit(
-            nmf_3dt_volume,
-            sample_weight=np.ones(nmf_3dt_volume.sizes["time"]),  # ty: ignore[unknown-argument]
-        )
-
-
-def test_fit_transform_rejects_unexpected_fit_params(nmf_3dt_volume):
-    """fit_transform raises when unexpected sklearn-style fit params are provided."""
-    with pytest.raises(TypeError, match="Unexpected fit parameters"):
-        NMF().fit_transform(
-            nmf_3dt_volume,
-            sample_weight=np.ones(nmf_3dt_volume.sizes["time"]),
-        )
-
-
-def test_transform_checks_spatial_layout(nmf_3dt_volume):
-    """transform raises if spatial layout differs from fit."""
-    model = NMF(n_components=3, random_state=0).fit(nmf_3dt_volume)
-    bad = nmf_3dt_volume.isel(i=slice(0, 4))
-
-    with pytest.raises(ValueError, match="Spatial dimension 'i' has size"):
-        model.transform(bad)
-
-
-def test_transform_checks_spatial_dimension_names(nmf_3dt_volume):
-    """transform rejects data missing a native voxel dimension."""
-    model = NMF(n_components=3, random_state=0).fit(nmf_3dt_volume)
-    bad = nmf_3dt_volume.drop_vars(["z", "y", "x"]).rename({"i": "region"})
-
-    with pytest.raises(ValueError, match="missing voxel dimension"):
-        model.transform(bad)
-
-
-def test_transform_rejects_missing_time_coordinate(nmf_3dt_volume):
-    """transform rejects data with a time dim but no time coordinate.
-
-    A VoxelData array's time dim must always carry a time coordinate; this isn't
-    a fallback case to paper over.
-    """
-    model = NMF(n_components=3, random_state=0).fit(nmf_3dt_volume)
-    no_time_coord = nmf_3dt_volume.drop_vars("time")
-
-    with pytest.raises(ValueError, match="Missing required coordinate"):
-        model.transform(no_time_coord)
-
-
-def test_transform_chunked_time_reports_transform_operation(nmf_3dt_volume):
-    """transform chunking error message identifies NMF.transform."""
-    model = NMF(n_components=3, random_state=0).fit(nmf_3dt_volume)
-    chunked = nmf_3dt_volume.chunk({"time": 5})
-
-    with pytest.raises(ValueError, match="NMF.transform requires the full time series"):
-        model.transform(chunked)
-
-
-def test_sklearn_interface_fitted_state(nmf_3dt_volume):
-    """Estimator exposes sklearn fitted-state behavior."""
-    model = NMF(n_components=3, random_state=0)
-    with pytest.raises(Exception):
-        check_is_fitted(model)
-
-    check_is_fitted(model.fit(nmf_3dt_volume))
-
-
-def test_fit_failure_does_not_mark_estimator_fitted(nmf_3dt_volume, monkeypatch):
-    """Estimator remains unfitted when underlying sklearn NMF fit fails."""
-    import confusius.decomposition.nmf as nmf_module
-
-    def _raise_fit(self, X, j=None):
-        raise RuntimeError("fit failed")
-
-    monkeypatch.setattr(nmf_module._SklearnNMF, "fit", _raise_fit)
-
-    model = NMF(n_components=3, random_state=0)
-    with pytest.raises(RuntimeError, match="fit failed"):
-        model.fit(nmf_3dt_volume)
-
-    assert not hasattr(model, "_estimator")
-    assert not model.__sklearn_is_fitted__()
-    with pytest.raises(Exception):
-        check_is_fitted(model)
+        NMF(n_components=3).fit(sample_voxeldata_3dt - 1.0)
 
 
 def test_get_params_includes_constructor_arguments():
@@ -398,32 +79,16 @@ def test_get_params_includes_constructor_arguments():
     assert params["mode"] == "spatial"
 
 
-def test_set_params_updates_values():
-    """set_params updates constructor parameters."""
-    model = NMF()
-    model.set_params(
-        n_components=2,
-        init="nndsvdar",
-        random_state=7,
-        shuffle=True,
-        mode="spatial",
-    )
-
-    assert model.n_components == 2
-    assert model.init == "nndsvdar"
-    assert model.random_state == 7
-    assert model.shuffle is True
-    assert model.mode == "spatial"
-
-
-def test_spatial_mode_matches_reference_implementation(nmf_3dt_volume):
+def test_spatial_mode_matches_reference_implementation(decomposition_volume):
     """Spatial mode matches sklearn NMF fitted on transposed data."""
-    stacked = nmf_3dt_volume.transpose("time", "k", "j", "i").stack(
+    stacked = decomposition_volume.transpose("time", "k", "j", "i").stack(
         feature=["k", "j", "i"]
     )
     X = np.asarray(stacked.values, dtype=np.float64)
 
-    model = NMF(n_components=3, random_state=0, mode="spatial").fit(nmf_3dt_volume)
+    model = NMF(n_components=3, random_state=0, mode="spatial").fit(
+        decomposition_volume
+    )
     sklearn_model = SklearnNMF(n_components=3, random_state=0).fit(X.T)
 
     spatial_maps = sklearn_model.transform(X.T).T
@@ -432,7 +97,7 @@ def test_spatial_mode_matches_reference_implementation(nmf_3dt_volume):
     reference_reconstructed = reference_signals @ spatial_maps + voxel_mean
 
     np.testing.assert_allclose(
-        model.transform(nmf_3dt_volume).values,
+        model.transform(decomposition_volume).values,
         reference_signals,
     )
     np.testing.assert_allclose(
@@ -440,53 +105,12 @@ def test_spatial_mode_matches_reference_implementation(nmf_3dt_volume):
         spatial_maps,
     )
     np.testing.assert_allclose(
-        model.inverse_transform(model.transform(nmf_3dt_volume))
+        model.mean_.stack(feature=["k", "j", "i"]).values,
+        voxel_mean,
+    )
+    np.testing.assert_allclose(
+        model.inverse_transform(model.transform(decomposition_volume))
         .stack(feature=["k", "j", "i"])
         .values,
         reference_reconstructed,
     )
-
-
-def test_fit_rejects_invalid_mode(nmf_3dt_volume):
-    """fit raises for unsupported NMF mode."""
-    with pytest.raises(ValueError, match="mode must be 'temporal' or 'spatial'"):
-        NMF(mode="invalid").fit(nmf_3dt_volume)  # ty: ignore[invalid-argument-type]
-
-
-def test_mask_restricts_features(nmf_3dt_volume):
-    """mask restricts fitted feature count to selected voxels."""
-    mask = _make_mask(nmf_3dt_volume)
-    mask.values[:2, :, :] = True
-
-    model = NMF(n_components=3, random_state=0, mask=mask).fit(nmf_3dt_volume)
-
-    assert model.n_features_in_ == int(mask.values.sum())
-
-
-def test_masked_fit_reconstructs_full_geometry_with_zero_fill(nmf_3dt_volume):
-    """Masked NMF keeps full geometry and fills outside-mask voxels with zero."""
-    mask = _make_mask(nmf_3dt_volume)
-    mask.values[:2, :, :] = True
-
-    model = NMF(n_components=3, random_state=0, mask=mask).fit(nmf_3dt_volume)
-    reconstructed = model.inverse_transform(model.transform(nmf_3dt_volume))
-
-    assert reconstructed.dims == nmf_3dt_volume.dims
-    np.testing.assert_array_equal(
-        reconstructed.where(~mask, other=np.nan).fillna(0.0).values,
-        0.0,
-    )
-    np.testing.assert_array_equal(
-        model.maps_.where(~mask, other=np.nan).fillna(0.0).values,
-        0.0,
-    )
-
-
-def test_mask_mismatch_raises(nmf_3dt_volume):
-    """fit raises when mask does not match spatial dimensions."""
-    bad_mask = xr.DataArray(np.ones((3, 3), dtype=bool), dims=["j", "i"])
-
-    with pytest.raises(
-        ValueError, match="native voxel dimensions|missing voxel dimension"
-    ):
-        NMF(mask=bad_mask).fit(nmf_3dt_volume)
