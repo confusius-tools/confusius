@@ -16,11 +16,10 @@ class FUSIConnectivityAccessor:
     Examples
     --------
     >>> import numpy as np
-    >>> import xarray as xr
-    >>> import confusius  # noqa: F401
+    >>> import confusius as cf
     >>>
-    >>> data = xr.open_zarr("recording.zarr")["power_doppler"]
-    >>> seed_masks = xr.open_zarr("seed_masks.zarr")["masks"]
+    >>> data = cf.load("recording.zarr", variable="power_doppler")
+    >>> seed_masks = cf.load("seed_masks.zarr", variable="masks")
     >>> mapper = data.fusi.connectivity.seed_map(seed_masks=seed_masks)
     """
 
@@ -71,11 +70,10 @@ class FUSIConnectivityAccessor:
         Examples
         --------
         >>> import numpy as np
-        >>> import xarray as xr
-        >>> import confusius  # noqa: F401
+        >>> import confusius as cf
         >>>
-        >>> data = xr.open_zarr("recording.zarr")["power_doppler"]
-        >>> seed_masks = xr.open_zarr("seed_masks.zarr")["masks"]
+        >>> data = cf.load("recording.zarr", variable="power_doppler")
+        >>> seed_masks = cf.load("seed_masks.zarr", variable="masks")
         >>> mapper = data.fusi.connectivity.seed_map(seed_masks=seed_masks)
         """
         from confusius.connectivity import SeedBasedMaps

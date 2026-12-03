@@ -18,9 +18,9 @@ import pandas as pd
 import scipy.linalg as spla
 import xarray as xr
 from scipy.interpolate import interp1d
+from voxeldata.coordinates import get_representative_step
 
 from confusius._utils.bids import DEFAULT_TRIAL_TYPE
-from confusius._utils.coordinates import get_representative_step
 from confusius._utils.filtering import make_cosine_drift_regressors
 from confusius._utils.stack import find_stack_level
 from confusius.glm._hrf_models import HRFModel, _hrf_kernel
@@ -47,9 +47,8 @@ def _compute_sampling_interval(
         spaced.
     uniformity_tolerance : float, default: 1e-2
         Maximum allowed per-interval relative deviation from the median consecutive
-        interval (see
-        [`get_representative_step`][confusius._utils.coordinates.get_representative_step]). Increase
-        this value to tolerate slight timestamp jitter (e.g. from acquisition clocks).
+        interval (see `voxeldata.coordinates.get_representative_step`). Increase this
+        value to tolerate slight timestamp jitter (e.g. from acquisition clocks).
 
     Returns
     -------
@@ -478,7 +477,7 @@ def _compute_condition_regressors(
     uniformity_tolerance : float, default: 1e-2
         Maximum allowed per-interval relative deviation from the median consecutive
         interval in `volume_times` (see
-        [`get_representative_step`][confusius._utils.coordinates.get_representative_step]).
+        `voxeldata.coordinates.get_representative_step`).
 
     Returns
     -------

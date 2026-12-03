@@ -4,9 +4,9 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import xarray as xr
+from voxeldata.geometry import has_voxel_to_world_index
 
 from confusius._dims import VOXEL_DIMS
-from confusius._utils.geometry import has_voxel_to_world_index
 
 if TYPE_CHECKING:
     from brainglobe_atlasapi.structure_class import StructuresDict
@@ -22,45 +22,6 @@ region meshes are required only when validating for mesh operations
 (`require_mesh_use=True`); the descriptive metadata the builder adds (`name`, `citation`,
 `species`, `orientation`) is optional.
 """
-
-
-def _validate_variable_affines(ds: xr.Dataset) -> None:
-    """Check that same-named affines agree across the Dataset's data variables.
-
-    Each data variable may carry an `attrs["affines"]` dict mapping a name (e.g.
-    `world_to_sform`) to a matrix. Two variables that both define an affine of a given
-    name describe the same grid, so those matrices must be equal; a mismatch means the
-    variables are not on a common world frame and the atlas is invalid.
-
-    Parameters
-    ----------
-    ds : xarray.Dataset
-        Atlas Dataset whose data variables' `affines` attrs are cross-checked.
-
-    Raises
-    ------
-    ValueError
-        If two data variables hold different matrices for the same affine name.
-    """
-    seen: dict[str, tuple[str, np.ndarray]] = {}
-    for var_name in ds.data_vars:
-        affines = ds[var_name].attrs.get("affines")
-        if not isinstance(affines, dict):
-            continue
-        for affine_name, matrix in affines.items():
-            matrix = np.asarray(matrix, dtype=np.float64)
-            if affine_name not in seen:
-                seen[affine_name] = (str(var_name), matrix)
-                continue
-            first_var, first_matrix = seen[affine_name]
-            if first_matrix.shape != matrix.shape or not np.allclose(
-                first_matrix, matrix
-            ):
-                raise ValueError(
-                    f"Atlas variables disagree on affine '{affine_name}': "
-                    f"'{first_var}' and '{var_name}' hold different matrices, so they are "
-                    "not on a common world frame."
-                )
 
 
 def _validate_meshes_available(structures: "StructuresDict") -> None:
@@ -110,12 +71,10 @@ def validate_atlas(ds: xr.Dataset, *, require_mesh_use: bool = False) -> None:
     5. **Attributes**: `attrs["structures"]` is present and is a brainglobe
        `StructuresDict`. The descriptive metadata the builder adds (`name`, `citation`,
        `species`, `orientation`) is not required.
-    6. **Affines**: where two data variables both define an affine of the same name (in
-       `attrs["affines"]`), the matrices must be equal — a mismatch means the variables
-       are not on a common world frame.
-    7. **Mesh use** (only when `require_mesh_use` is set): `attrs["world_to_base"]` — the
+    6. **Mesh use** (only when `require_mesh_use` is set): `attrs["world_to_base"]` — the
        pull mesh transform get_meshes needs — is present, and at least one structure
-       references a mesh file that exists on disk.
+       references a mesh file. The file need not exist on disk yet: BrainGlobe fetches
+       meshes lazily on first access.
 
     Parameters
     ----------
@@ -123,7 +82,8 @@ def validate_atlas(ds: xr.Dataset, *, require_mesh_use: bool = False) -> None:
         Dataset to validate as an atlas.
     require_mesh_use : bool, default: False
         Whether to also require the machinery `get_meshes` needs: the `world_to_base`
-        transform attribute and at least one existing region mesh file.
+        transform attribute and at least one structure referencing a region mesh file,
+        which need not exist on disk yet.
 
     Raises
     ------
@@ -134,8 +94,8 @@ def validate_atlas(ds: xr.Dataset, *, require_mesh_use: bool = False) -> None:
         If any required data variable or attribute is missing, if the variables do not
         share dimensions that are a subset of `(k, j, i)`, if a variable lacks a
         `VoxelToWorldIndex`, if `attrs["structures"]` is not a brainglobe
-        `StructuresDict`, or if `require_mesh_use` is set and `world_to_base` or usable
-        region meshes are absent.
+        `StructuresDict`, or if `require_mesh_use` is set and `world_to_base` is absent
+        or no structure references a mesh file.
 
     Examples
     --------
@@ -189,8 +149,6 @@ def validate_atlas(ds: xr.Dataset, *, require_mesh_use: bool = False) -> None:
             "xarray drops attrs on many operations by default; run atlas pipelines "
             "under xarray.set_options(keep_attrs=True)."
         )
-
-    _validate_variable_affines(ds)
 
     # In memory the structures ride as a BrainGlobe StructuresDict (serialized to JSON
     # only inside the Zarr store); fetch_brainglobe_atlas and load_atlas both produce

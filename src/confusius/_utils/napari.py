@@ -2,6 +2,7 @@
 
 import warnings
 from collections import defaultdict
+from pathlib import Path
 from typing import Any, Literal, cast
 
 import numpy as np
@@ -15,8 +16,54 @@ from napari.utils.notifications import show_warning
 
 from confusius._dims import POSE_DIM, TIME_DIM
 from confusius._utils.atlas import build_atlas_cmap_and_norm
-from confusius._utils.coordinates import get_coordinate_spacings_best_effort
+from confusius._utils.coordinates import (
+    get_coordinate_origins,
+    get_coordinate_spacings_best_effort,
+)
 from confusius._utils.stack import find_stack_level
+
+
+def load_voxeldata_arrays(path: str | Path) -> dict[str, xr.DataArray]:
+    """Load every VoxelData array a file holds, keyed by layer name.
+
+    Most files hold one array, named after the file. A Zarr store holding several
+    VoxelData variables, such as an atlas, gives one array per variable, named
+    `"<file> [<variable>]"`, with images before label maps.
+
+    Parameters
+    ----------
+    path : str or pathlib.Path
+        File or Zarr store to load with [`confusius.load`][confusius.load].
+
+    Returns
+    -------
+    dict[str, xarray.DataArray]
+        Loaded arrays keyed by the name to give their napari layers.
+    """
+    from confusius.io import load
+
+    path = Path(path)
+    name = path.name
+    if name.endswith(".zarr"):
+        with xr.open_zarr(path) as stored:
+            dtypes = {
+                str(variable): data.dtype
+                for variable, data in stored.data_vars.items()
+                if "voxel_to_world" in data.attrs
+            }
+        # Images first, so that label maps such as an atlas annotation are added
+        # last and drawn on top of them.
+        variables = sorted(
+            dtypes, key=lambda variable: infer_layer_type(dtypes[variable]) == "labels"
+        )
+        if len(variables) > 1:
+            return {
+                f"{name} [{variable}]": load(path, variable=variable)
+                for variable in variables
+            }
+        if variables:
+            return {name: load(path, variable=variables[0])}
+    return {name: load(path)}
 
 
 def infer_layer_type(dtype: npt.DTypeLike) -> Literal["image", "labels"]:
@@ -89,9 +136,9 @@ def get_napari_layer_geometry(
     """Return napari layer geometry metadata for `data`.
 
     `data` must carry a voxel-to-world index: `build_napari_layer_data` validates
-    this before reaching this point. Spacing is read from `.fusi.spacing`, falling back to
+    this before reaching this point. Spacing is read from `.vd.spacing`, falling back to
     the plain-coordinate best-effort median only for irregularly spaced coordinates
-    (`.fusi.spacing` returns `None` there).
+    (`.vd.spacing` returns `None` there).
 
     Parameters
     ----------
@@ -118,12 +165,12 @@ def get_napari_layer_geometry(
     all_dims = [str(dim) for dim in data.dims]
 
     coordinate_spacing, non_uniform = get_coordinate_spacings_best_effort(data)
-    fusi_spacing = data.fusi.spacing
+    fusi_spacing = data.vd.spacing
     spacing = {
         dim: fusi_spacing[dim] if fusi_spacing.get(dim) is not None else fallback
         for dim, fallback in coordinate_spacing.items()
     }
-    origin = data.fusi.origin
+    origin = {**get_coordinate_origins(data), **data.vd.origin}
     world_dim = {"k": "z", "j": "y", "i": "x"}
     scale: list[float] = []
     translate: list[float] = []
@@ -132,10 +179,7 @@ def get_napari_layer_geometry(
     for dim in all_dims:
         coord_name = world_dim.get(dim, dim)
         coord = data.coords.get(coord_name)
-        # `origin` (`.fusi.origin`) always has an entry for every dim -- spatial
-        # dims via the voxel-to-world index, others defaulting to 0.0 -- so it's a
-        # safe fallback translate whenever `coord` isn't itself 1-D numeric world
-        # geometry for `dim`.
+        # Spatial origins come from geometry; other axes use their own labels.
         is_world_coord = (
             coord is not None
             and coord.dims == (dim,)
@@ -224,9 +268,9 @@ def build_napari_layer_data(
         resample_to_axis_aligned_world_grid,
         sort_coords_for_plot,
     )
-    from confusius.validation import ensure_voxeldata
+    from confusius.validation import canonicalize_voxeldata
 
-    data = ensure_voxeldata(data)
+    data = canonicalize_voxeldata(data)
     resolved_layer_type = layer_type
     if resolved_layer_type == "auto":
         resolved_layer_type = infer_layer_type(data.dtype)

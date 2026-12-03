@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -17,13 +18,13 @@ from typing import (
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
-
-from confusius._dims import WORLD_DIMS
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     get_voxel_to_world_affine,
     get_voxel_to_world_units,
     has_voxel_to_world_index,
 )
+
+from confusius._dims import WORLD_DIMS
 from confusius.io import load as load_dataarray
 from confusius.io import save as save_dataarray
 from confusius.validation import validate_bspline
@@ -136,8 +137,8 @@ def make_output_grid_payload(reference: xr.DataArray) -> OutputGridPayload:
     # everywhere a displacement field is built, e.g. `_compose_world_to_base_transforms`
     # and `sample_displacement_field_like`), not `reference`'s own (voxel) dims.
     dims = list(WORLD_DIMS)
-    spacing = reference.fusi.spacing
-    origin = reference.fusi.origin
+    spacing = reference.vd.spacing
+    origin = reference.vd.origin
     resolved_spacing: dict[str, float] = {}
     for dim in voxel_dims:
         dim_spacing = spacing[dim]
@@ -151,7 +152,7 @@ def make_output_grid_payload(reference: xr.DataArray) -> OutputGridPayload:
         "shape": [int(reference.sizes[dim]) for dim in voxel_dims],
         "spacing": [resolved_spacing[dim] for dim in voxel_dims],
         "origin": [float(origin[dim]) for dim in dims],
-        "direction": np.asarray(reference.fusi.direction, dtype=float).tolist(),
+        "direction": np.asarray(reference.vd.direction, dtype=float).tolist(),
         "units": [get_voxel_to_world_units(reference)] * len(dims),
     }
 
@@ -268,6 +269,7 @@ def _serialize_bspline_dataarray(transform: xr.DataArray) -> BSplineDataArrayPay
         **transform.attrs,
         "voxel_to_world": get_voxel_to_world_affine(transform).tolist(),
         "voxel_to_world_units": get_voxel_to_world_units(transform),
+        "voxel_to_world_named_affines": transform.vd.affines,
     }
     return {
         "dims": [str(dim) for dim in transform.dims],
@@ -300,6 +302,15 @@ def _deserialize_bspline_dataarray(payload: BSplineDataArrayPayload) -> xr.DataA
     attrs = dict(payload["attrs"])
     voxel_to_world = np.asarray(attrs.pop("voxel_to_world"), dtype=np.float64)
     units = cast("str", attrs.pop("voxel_to_world_units", "mm"))
+    named_affines = attrs.pop("voxel_to_world_named_affines", None)
+    if named_affines is None and "affines" in attrs:
+        warnings.warn(
+            "B-spline payload stores named affines in the legacy attrs['affines'] "
+            "format, which is no longer read: any affine initialization of the "
+            "transform is ignored. Re-run the registration to save a current "
+            "payload.",
+            stacklevel=2,
+        )
 
     transform = create_voxeldata(
         np.asarray(payload["data"], dtype=float),
@@ -307,6 +318,7 @@ def _deserialize_bspline_dataarray(payload: BSplineDataArrayPayload) -> xr.DataA
         extra_coords={"component": component},
         voxel_to_world=voxel_to_world,
         units=units,
+        affines=cast("dict[str, npt.ArrayLike] | None", named_affines),
         attrs=attrs,
     )
     validate_bspline(transform)
@@ -333,15 +345,10 @@ def _normalize_loaded_bspline_transform(transform: xr.DataArray) -> xr.DataArray
     ):
         normalized.attrs.pop(key, None)
 
-    affines = normalized.attrs.get("affines")
-    if isinstance(affines, dict):
-        normalized_affines = dict(affines)
-        for nifti_key in ("world_to_qform", "world_to_sform"):
-            normalized_affines.pop(nifti_key, None)
-        if normalized_affines:
-            normalized.attrs["affines"] = normalized_affines
-        else:
-            normalized.attrs.pop("affines", None)
+    if has_voxel_to_world_index(normalized):
+        for name in ("world_to_qform", "world_to_sform"):
+            if name in normalized.vd.affines:
+                normalized = normalized.vd.remove_affine(name)
 
     component_values = [str(v) for v in normalized.coords["component"].values]
     spatial_dims = list(normalized.dims[1:])
@@ -379,6 +386,7 @@ def _normalize_loaded_bspline_transform(transform: xr.DataArray) -> xr.DataArray
             extra_coords={"component": normalized.coords["component"].values},
             voxel_to_world=new_affine,
             units=units,
+            affines=normalized.vd.affines,
             attrs=normalized.attrs,
         )
 
@@ -703,7 +711,7 @@ def _load_bspline_transform_payload(path: str | Path) -> BSplineTransformPayload
         # a VoxelData array.
         spatial_dims = [str(dim) for dim in transform.dims[1:]]
         order = [grid["dims"].index(dim) for dim in spatial_dims]
-        direction = np.asarray(transform.fusi.direction, dtype=np.float64)
+        direction = np.asarray(transform.vd.direction, dtype=np.float64)
         spacing = np.asarray(grid["spacing"], dtype=np.float64)[order]
         origin = np.asarray(grid["origin"], dtype=np.float64)[order]
         voxel_to_world = np.eye(len(spatial_dims) + 1, dtype=np.float64)
@@ -716,6 +724,7 @@ def _load_bspline_transform_payload(path: str | Path) -> BSplineTransformPayload
             extra_coords={"component": transform.coords["component"].values},
             voxel_to_world=voxel_to_world,
             units=units,
+            affines=transform.vd.affines,
             attrs=transform.attrs,
         )
     validate_bspline(transform)

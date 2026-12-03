@@ -14,7 +14,7 @@ Use existing ConfUSIus loaders whenever possible:
 
 | Source | Entry point |
 |---|---|
-| NIfTI, Iconeus SCAN, ConfUSIus Zarr, EchoFrame DAT | `confusius.load(path)` |
+| NIfTI, Iconeus SCAN, Iconeus RAW, ConfUSIus Zarr, EchoFrame DAT | `confusius.load(path)` |
 | AUTC DAT folder | `confusius.io.convert_autc_dats_to_zarr(...)`, then `confusius.load(...)` |
 | BrainGlobe atlas | `confusius.datasets.fetch_brainglobe_atlas(name)` |
 | Saved ConfUSIus atlas | `confusius.io.load_atlas(path)` |
@@ -23,6 +23,11 @@ For EchoFrame DAT files, `confusius.load` uses the adjacent `ScanParameters.mat`
 default, or accepts an explicit `meta_path`. AUTC DAT files require conversion and
 spatial calibration. Do not infer the DAT format from its extension alone. Check
 `confusius.io` for additional loaders.
+
+Zarr atlases and per-pose recordings written before ConfUSIus 0.11 fail to load, and
+other recordings holding named frames load without them, with a warning. Do not patch
+their metadata by hand: run the metadata migration script linked from the 0.11.0
+changelog.
 
 For **custom formats** (MATLAB, NPY, HDF5, foreign Zarr, etc.), read the array with an
 appropriate library, then use `confusius.create_voxeldata`. Use `scipy.io.loadmat` for
@@ -78,8 +83,9 @@ convert the full affine instead.
 
 Spacing must be positive. Units label coordinates but do not convert them. See [geometry
 details](references/geometry.md) for affine conversions, rotations, cropping, defaults,
-and multi-pose acquisitions. A `pose` dimension requires one affine per pose and, for
-recordings, pose-dependent timestamps.
+and multi-pose acquisitions. A `pose` dimension requires one affine per pose, an
+`(npose, 4, 4)` stack, even when poses share a grid or there is a single pose. Supply
+per-pose timestamps when acquisition times differ.
 
 For example, suppose two NPY exports share a spatial grid stored in
 `(i, j, k)` order, with spacing and origin metadata in `(x, y, z)` order:
@@ -91,11 +97,11 @@ from confusius.validation import validate_voxeldata
 
 # Source calibration in (x, y, z) order, with i → x, j → y, k → z.
 spacing_xyz = (0.1, 0.05, 0.4)  # mm
-origin_xyz = (1.0, 2.0, 3.0)   # mm, first voxel center
+origin_xyz = (1.0, 2.0, 3.0)  # mm, first voxel center
 
 geometry = {
     "spacing": spacing_xyz[::-1],  # (dz, dy, dx)
-    "origin": origin_xyz[::-1],    # (z0, y0, x0)
+    "origin": origin_xyz[::-1],  # (z0, y0, x0)
     "units": "mm",
 }
 
@@ -118,8 +124,9 @@ validate_voxeldata(power)
 validate_voxeldata(seed_map)
 ```
 
-The constructor reorders dimensions to `(...extra, time, pose, k, j, i)`,
-omitting unused `time`/`pose` axes and adding missing singleton spatial axes.
+The constructor preserves leading dimension order and adds missing singleton spatial
+axes. ConfUSIus canonicalization groups extra dimensions first and preserves the
+relative order of `time` and `pose`.
 World coordinates `z/y/x` are derived from the affine, not used as dimension names.
 
 Verify array values, dimensions, timing (if present), and physical positions

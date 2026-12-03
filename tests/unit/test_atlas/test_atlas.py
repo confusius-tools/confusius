@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 import xarray as xr
 from brainglobe_atlasapi.structure_class import StructuresDict
+from voxeldata.io import load_dataset
 
 import confusius as cf
 from confusius._utils.coordinates import get_grid_info_from_dataarray
@@ -389,6 +390,31 @@ class TestGetMesh:
         np.testing.assert_array_equal(faces, [[0, 1, 2]])
         assert np.all(vertices[:, 2] >= 0.1)
 
+    @pytest.mark.parametrize("side", ["left", "right"])
+    def test_side_clipping_on_grid_with_permuted_voxel_axes(
+        self, atlas_ds: xr.Dataset, side: str
+    ) -> None:
+        """Resampling onto a grid whose voxel axes swap world z and y keeps the split.
+
+        Regression test: every vertex was kept, duplicated, for either side.
+        """
+        s = 0.05
+        reference = create_voxeldata(
+            np.zeros((6, 4, 8)),
+            dims=("k", "j", "i"),
+            voxel_to_world=[[0, s, 0, 0], [s, 0, 0, 0], [0, 0, s, 0], [0, 0, 0, 1]],
+        )
+        resampled = atlas_ds.atlas.resample_like(reference, np.eye(4))
+
+        ((vertices, faces),) = resampled.atlas.get_meshes(997, sides=side).values()
+        ((expected_vertices, expected_faces),) = atlas_ds.atlas.get_meshes(
+            997, sides=side
+        ).values()
+
+        assert len(expected_vertices) == 3
+        np.testing.assert_allclose(vertices, expected_vertices, atol=1e-6)
+        np.testing.assert_array_equal(faces, expected_faces)
+
     def test_faces_dtype_is_int32(self, atlas_ds: xr.Dataset) -> None:
         _, faces = atlas_ds.atlas.get_meshes(997)["root"]
         assert faces.dtype == np.int32
@@ -484,6 +510,16 @@ class TestIO:
         with pytest.raises(ValueError, match=".zarr"):
             load_atlas(tmp_path / "atlas")
 
+    def test_load_reports_missing_geometry_for_a_plain_zarr_store(
+        self, tmp_path
+    ) -> None:
+        """A store that never held an atlas is not mistaken for a legacy one."""
+        path = tmp_path / "plain.zarr"
+        xr.Dataset({"annotation": (("k", "j", "i"), np.zeros((2, 2, 2)))}).to_zarr(path)
+
+        with pytest.raises(ValueError, match="Missing attrs\\['voxel_to_world'\\]"):
+            load_atlas(path)
+
     def test_roundtrip_preserves_fields_bit_for_bit(
         self, atlas_ds: xr.Dataset, tmp_path
     ) -> None:
@@ -500,6 +536,20 @@ class TestIO:
         np.testing.assert_array_equal(
             loaded.atlas.hemispheres.values, atlas_ds.atlas.hemispheres.values
         )
+
+    def test_saved_store_is_a_voxeldata_dataset(
+        self, atlas_ds: xr.Dataset, tmp_path
+    ) -> None:
+        """VoxelData alone reads an atlas store, with geometry on every variable."""
+        path = tmp_path / "atlas.zarr"
+        save_atlas(atlas_ds, path)
+
+        loaded = load_dataset(path)
+
+        expected = atlas_ds["annotation"].vd.voxel_to_world
+        for name in ("template", "annotation", "hemispheres"):
+            np.testing.assert_array_equal(loaded[name].vd.voxel_to_world, expected)
+            np.testing.assert_array_equal(loaded[name].values, atlas_ds[name].values)
 
     def test_save_does_not_mutate_caller_attrs(
         self, atlas_ds: xr.Dataset, tmp_path
@@ -538,14 +588,14 @@ class TestIO:
             [[1.0, 0, 0, 0.5], [0, 1, 0, -0.2], [0, 0, 1, 0.3], [0, 0, 0, 1.0]]
         )
         reference = atlas_ds.atlas.template.copy()
-        reference.attrs = {**reference.attrs, "affines": {"world_to_sform": aff}}
+        reference = reference.vd.set_affine("world_to_sform", aff)
         resampled = atlas_ds.atlas.resample_like(reference, np.eye(4))
-        assert "affines" in resampled["template"].attrs  # guards the scenario.
+        assert bool(resampled["template"].vd.affines)  # guards the scenario.
 
         path = tmp_path / "atlas.zarr"
         save_atlas(resampled, path)
         loaded = load_atlas(path)
-        got = loaded["template"].attrs["affines"]["world_to_sform"]
+        got = loaded["template"].vd.affines["world_to_sform"]
         assert isinstance(got, np.ndarray)
         np.testing.assert_allclose(got, aff)
 
@@ -722,11 +772,7 @@ class TestNonlinearMesh:
             "confusius.atlas._world_to_base_transform.sample_displacement_field_like",
             lambda transform, ref: field,
         )
-        bspline = xr.DataArray(
-            np.zeros((2, 2, 2, 3)),
-            dims=["cz", "cy", "cx", "comp"],
-            attrs={"type": "bspline_transform"},
-        )
+        bspline = xr.zeros_like(field).assign_attrs(type="bspline_transform", order=3)
         ds = _with_world_to_base_transform(atlas_ds, bspline)
 
         warped, _ = ds.atlas.get_meshes(997)["root"]
@@ -774,7 +820,7 @@ class TestNonlinearMesh:
             dims=["time", "k", "j", "i"],
             time=[0.0],
             dt=1.0,
-            voxel_to_world=reference.fusi.affine.voxel_to_world,
+            voxel_to_world=reference.vd.voxel_to_world,
         )
         resampled = atlas_ds.atlas.resample_like(with_time, np.eye(4))
         expected = atlas_ds.atlas.resample_like(reference, np.eye(4))
@@ -812,9 +858,9 @@ class TestNonlinearMesh:
         by_grid = atlas_ds.atlas.resample(
             np.eye(4),
             output_sizes=reference.sizes,
-            output_spacing=reference.fusi.spacing,
-            output_origin=reference.fusi.origin,
-            output_direction=reference.fusi.direction,
+            output_spacing=reference.vd.spacing,
+            output_origin=reference.vd.origin,
+            output_direction=reference.vd.direction,
         )
         for var in ["template", "annotation", "hemispheres"]:
             np.testing.assert_array_equal(by_like[var].values, by_grid[var].values)
@@ -825,13 +871,13 @@ class TestNonlinearMesh:
         result = atlas_ds.atlas.resample(
             np.eye(4),
             output_sizes=atlas_ds.atlas.template.sizes,
-            output_spacing=atlas_ds.atlas.template.fusi.spacing,
-            output_origin=atlas_ds.atlas.template.fusi.origin,
+            output_spacing=atlas_ds.atlas.template.vd.spacing,
+            output_origin=atlas_ds.atlas.template.vd.origin,
             output_direction=direction,
         )
 
         for name in ["template", "annotation", "hemispheres"]:
-            np.testing.assert_allclose(result[name].fusi.direction, direction)
+            np.testing.assert_allclose(result[name].vd.direction, direction)
 
 
 class TestTransformComposition:
@@ -909,7 +955,7 @@ class TestTransformComposition:
         field = _field_on_grid(reference, data)
         init = np.eye(4)
         init[2, 3] = 0.01  # its inverse seeds the iteration near the true pre-image
-        field.attrs["affines"] = {"bspline_initialization": init}
+        field = field.vd.set_affine("bspline_initialization", init)
         ds = _with_world_to_base_transform(atlas_ds, field)
 
         warped, _ = ds.atlas.get_meshes(997)["root"]
@@ -938,11 +984,7 @@ class TestTransformComposition:
             "confusius.atlas._world_to_base_transform.sample_displacement_field_like",
             lambda transform, ref: field,
         )
-        bspline = xr.DataArray(
-            np.zeros((2, 2, 2, 3)),
-            dims=["cz", "cy", "cx", "comp"],
-            attrs={"type": "bspline_transform"},
-        )
+        bspline = xr.zeros_like(field).assign_attrs(type="bspline_transform", order=3)
         ds = _with_world_to_base_transform(atlas_ds, bspline)
         affine = np.eye(4)
         affine[2, 3] = 0.02
@@ -975,7 +1017,7 @@ class TestTransformComposition:
         `_interpolate_displacement_field` requires a real index to derive its
         world-space sampling grid; a plain, non-indexed field DataArray (e.g. from
         a foreign/corrupted store) must raise clearly instead of failing deep in
-        `.fusi.spacing`/`.fusi.origin`.
+        `.vd.spacing`/`.vd.origin`.
         """
         reference = atlas_ds.atlas.template
         bad_field = xr.DataArray(

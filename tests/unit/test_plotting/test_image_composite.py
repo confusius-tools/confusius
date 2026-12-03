@@ -4,11 +4,11 @@ import numpy as np
 import numpy.testing as npt
 import pytest
 import xarray as xr
-
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     attach_voxel_to_world_index,
     get_voxel_to_world_affine,
 )
+
 from confusius.plotting import VolumePlotter, plot_composite
 from confusius.registration import resample_like
 from confusius.xarray import create_voxeldata

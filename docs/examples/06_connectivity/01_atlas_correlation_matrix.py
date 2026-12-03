@@ -65,7 +65,7 @@ moving
 
 # %% [markdown]
 # We don't describe the registration process here to keep the notebook focused on
-# seed-based connectivity, but the key steps are:
+# regional connectivity, but the key steps are:
 #
 # - Get an initial affine transform using napari's "Transform" tool.
 # - Use [`register_volume`][confusius.registration.register_volume] to refine the
@@ -89,7 +89,7 @@ initialization = np.linalg.inv(napari_affine)
 
 # Crop the template to a thin band around the recording's expected location to improve
 # registration speed and visualization.
-target_z = napari_affine[0, 3] + moving.fusi.origin["z"]
+target_z = napari_affine[0, 3] + moving.vd.origin["z"]
 fixed = template.sel(z=slice(target_z - 1.0, target_z + 1.0))
 
 registered, affine, diagnostics = cf.registration.register_volume(
@@ -104,7 +104,7 @@ registered, affine, diagnostics = cf.registration.register_volume(
     show_progress=False,
 )
 
-world_to_sform = template.attrs["affines"]["world_to_sform"]
+world_to_sform = template.vd.affines["world_to_sform"]
 subject_to_atlas = world_to_sform @ np.linalg.inv(affine)
 
 atlas = cf.datasets.fetch_brainglobe_atlas("allen_mouse_100um", check_latest=False)
@@ -125,7 +125,7 @@ atlas_native = atlas.atlas.resample_like(moving, subject_to_atlas)
 # sides into one mask would average left/right signals together and hide
 # bilateral FC and interhemispheric differences. `get_masks` names each layer's `mask`
 # coordinate with the acronym suffixed by `_L`/`_R`, and
-# [`extract_with_labels`][confusius.extract.extract_with_labels] carries that name
+# [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels] carries that name
 # through to the output `region` coordinate, so the two hemispheres' masks can be
 # stacked and extracted in a single call. Within each area the left hemisphere is
 # ordered lateral-to-medial and the right medial-to-lateral, so each area block reads
@@ -164,9 +164,9 @@ for area, acronyms in groups.items():
 sides = ["left"] * len(region_acronyms) + ["right"] * len(region_acronyms)
 masks = atlas_native.atlas.get_masks(region_acronyms * 2, sides=sides)
 
-signals = cf.extract.extract_with_labels(data, masks, reduction="mean")
-# extract_with_labels does not guarantee any particular region order, so reindex
-# explicitly into the left-right sweep computed above.
+signals = data.vd.extract_with_labels(masks, reduction="mean")
+# Regions come back in the order of the mask layers; reorder them into the left-right
+# sweep computed above.
 signals = signals.sel(region=region_order)
 
 signals
@@ -205,8 +205,9 @@ connectivity = cf.connectivity.ConnectivityMatrix(kind="correlation").fit_transf
 # contiguous blocks of regions with colored strips—handy here to keep track of which
 # brain area each region belongs to without cluttering the plot with per-region colors.
 # `group_colors` lets us reuse the atlas's own official colors for each area, computed
-# above from `atlas.lookup`, instead of arbitrary ones. The default diverging colormap
-# follows `bg_color`: `"coolwarm"` on a light background, `"berlin"` on a dark one.
+# above from `atlas.atlas.lookup`, instead of arbitrary ones. The default diverging
+# colormap follows `bg_color`: `"coolwarm"` on a light background, `"berlin"` on a dark
+# one.
 
 # %% tags=["thumbnail"]
 fig, ax = cf.plotting.plot_matrix(

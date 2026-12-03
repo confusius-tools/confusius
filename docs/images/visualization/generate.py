@@ -374,23 +374,21 @@ if atlas_mask_path is not None:
                     _isel_axis(mean_vol, "z", 0), vol_3d
                 )
                 atlas_mask = atlas_mask.sel(z=[target_z], method="nearest")
-                source_z = atlas_mask.fusi.origin["z"]
+                source_z = atlas_mask.vd.origin["z"]
                 atlas_mask = mean_vol.copy(data=np.asarray(atlas_mask.data))
                 console.print(
                     "  Matched atlas slice by image similarity: "
                     f"run z={float(mean_vol['z'].mean()):.3f} -> atlas z={source_z:.3f}."
                 )
             else:
-                source_z = np.asarray(
-                    atlas_mask["z"].sel(z=mean_vol["z"], method="nearest").values
-                )
-                atlas_mask = atlas_mask.sel(z=mean_vol["z"], method="nearest")
+                # `z` is a derived (k, j, i) coordinate, so select the slice nearest
+                # to the recording's elevation rather than indexing with it.
+                run_z = mean_vol.vd.origin["z"]
+                atlas_mask = atlas_mask.sel(z=[run_z], method="nearest")
+                source_z = atlas_mask.vd.origin["z"]
                 if atlas_mask.shape == mean_vol.shape:
                     atlas_mask = mean_vol.copy(data=np.asarray(atlas_mask.data))
-                console.print(
-                    "  Matched atlas z slice(s) "
-                    f"{np.unique(source_z).tolist()} to fUSI z {np.unique(np.asarray(mean_vol['z'].values)).tolist()}."
-                )
+                console.print(f"  Matched run z={run_z:.3f} to atlas z={source_z:.3f}.")
 
     atlas_mask = atlas_mask.round().astype(np.int32)
     atlas_labels = np.unique(atlas_mask.values)

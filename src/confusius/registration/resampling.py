@@ -6,14 +6,15 @@ from typing import Literal, SupportsFloat, SupportsIndex
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
-
-from confusius._dims import VOXEL_DIMS, WORLD_DIMS
-from confusius._utils.geometry import (
+from voxeldata.affine import reindex_voxels_like
+from voxeldata.geometry import (
     get_voxel_to_world_direction_matrix,
     get_voxel_to_world_units,
 )
+
+from confusius._dims import VOXEL_DIMS, WORLD_DIMS
 from confusius.registration._utils import (
-    replace_affines_attr,
+    replace_named_affines,
     set_sitk_thread_count,
     validate_fill_value,
     voxeldata_to_sitk_image,
@@ -22,8 +23,7 @@ from confusius.registration.bspline import (
     _voxeldata_to_sitk_bspline,
     _voxeldata_to_sitk_displacement_field,
 )
-from confusius.validation import ensure_voxeldata, validate_matching_spatial_units
-from confusius.xarray.affine import reindex_voxels_like
+from confusius.validation import canonicalize_voxeldata, validate_matching_spatial_units
 from confusius.xarray.create import create_voxeldata
 
 
@@ -133,7 +133,7 @@ def resample_volume(
     coordinate values, which stay unchanged across cropping or striding; it does not
     generally describe where the array's position `(0, ..., 0)` sits, or the world
     distance between consecutive positions, once the array has been cropped or
-    strided. Use `reference.fusi.spacing`/`reference.fusi.origin` (as
+    strided. Use `reference.vd.spacing`/`reference.vd.origin` (as
     [`resample_like`][confusius.registration.resample_like] does) to derive a
     position-anchored grid from an existing DataArray.
 
@@ -164,14 +164,14 @@ def resample_volume(
         `reference.sizes` can be passed directly.
     output_spacing : mapping of str to float
         World distance between consecutive voxel positions along each output voxel
-        axis, read by `k`/`j`/`i` keys. `reference.fusi.spacing` can be passed
+        axis, read by `k`/`j`/`i` keys. `reference.vd.spacing` can be passed
         directly.
     output_origin : mapping of str to float
         World location of output voxel position `(0, 0, 0)`, read by `z`/`y`/`x`
-        keys. `reference.fusi.origin` can be passed directly.
+        keys. `reference.vd.origin` can be passed directly.
     output_direction : numpy.typing.ArrayLike
         `(3, 3)` matrix whose columns are the unit world-space direction of each
-        output voxel axis, in native `k/j/i` column order. `reference.fusi.direction`
+        output voxel axis, in native `k/j/i` column order. `reference.vd.direction`
         can be passed directly.
     interpolation : {"auto", "linear", "nearest", "bspline"}, default: "auto"
         Interpolation method used during resampling. `"auto"` picks `"nearest"` when
@@ -206,7 +206,7 @@ def resample_volume(
     """
     import SimpleITK as sitk
 
-    moving = ensure_voxeldata(
+    moving = canonicalize_voxeldata(
         moving,
         require_time=False,
         allow_pose=False,
@@ -338,7 +338,7 @@ def resample_volume(
         attrs=attrs,
         name=str(moving.name) if moving.name is not None else None,
     )
-    return result.fusi.affine.set_units(get_voxel_to_world_units(moving))
+    return result.vd.set_world_units(get_voxel_to_world_units(moving))
 
 
 def resample_like(
@@ -355,7 +355,7 @@ def resample_like(
     Convenience wrapper around
     [`resample_volume`][confusius.registration.resample_volume] that extracts the
     position-anchored output grid (`sizes`, `spacing`, `origin`, `direction`) from
-    `reference`'s coordinates via the `fusi` accessor, so the grid is correct even if
+    `reference`'s geometry via the `vd` accessor, so the grid is correct even if
     `reference` has been cropped or strided from a larger DataArray.
 
     Parameters
@@ -368,21 +368,22 @@ def resample_like(
     reference : xarray.DataArray
         VoxelData array defining the output grid. Only its `k`/`j`/`i` grid
         (`sizes`/`spacing`/`origin`/`direction`) is used, so `time` or other extra
-        dimensions, if present, are ignored. When spatial coordinate `units` metadata
-        is present on both `moving` and `reference`, they must match.
+        dimensions, if present, are ignored. Its world units (`.vd.world_units`)
+        must match those of `moving`; convert one with `.vd.convert_world_units()`
+        otherwise.
     transform : (4, 4) numpy.ndarray or xarray.DataArray
         Registration transform, as returned by
         [`register_volume`][confusius.registration.register_volume]. Maps points from
         the reference world space to moving world space (pull/inverse convention).
 
         - **Affine** (`numpy.ndarray`): homogeneous matrix whose translation entries
-          are expressed in the same physical units as `moving` and `reference`.
+          are expressed in the same world units as `moving` and `reference`.
         - **B-spline** (`xarray.DataArray`): control-point DataArray.
         - **Displacement field** (`xarray.DataArray`): dense field with `attrs["type"]
           == "displacement_field_transform"`.
 
-        When `transform` is a DataArray and spatial coordinate `units` metadata is
-        present on both it and `reference`, those units must also match.
+        When `transform` is a DataArray, its world units must also match those of
+        `reference`.
 
     interpolation : {"auto", "linear", "nearest", "bspline"}, default: "auto"
         Interpolation method used during resampling. `"auto"` picks `"nearest"` when
@@ -394,7 +395,7 @@ def resample_like(
         renders out-of-FOV voxels as background regardless of intensity scale (important
         for dB data where 0 is maximum intensity).
     default_value : float, optional
-        Alias for `fill_value` kept for compatibility with older branch code. If both
+        Alias for `fill_value` kept for backward compatibility. If both
         values are provided, `fill_value` takes precedence.
     sitk_threads : int, default: -1
         Number of threads SimpleITK may use internally. Negative values resolve to
@@ -417,13 +418,13 @@ def resample_like(
     ValueError
         If `reference` does not contain the spatial dimensions `k`, `j`, and `i`.
     """
-    moving = ensure_voxeldata(
+    moving = canonicalize_voxeldata(
         moving,
         require_time=False,
         allow_pose=False,
         allow_extra_dims=True,
     )
-    reference = ensure_voxeldata(
+    reference = canonicalize_voxeldata(
         reference,
         require_time=False,
         allow_pose=False,
@@ -441,8 +442,8 @@ def resample_like(
         moving,
         transform,
         output_sizes=reference.sizes,
-        output_spacing=reference.fusi.spacing,
-        output_origin=reference.fusi.origin,
+        output_spacing=reference.vd.spacing,
+        output_origin=reference.vd.origin,
         output_direction=output_direction,
         interpolation=interpolation,
         fill_value=fill_value if fill_value is not None else default_value,
@@ -455,5 +456,5 @@ def resample_like(
     # array). Adopt reference's own labels and affine so the two are directly
     # alignable by voxel label as well as by world position.
     result = reindex_voxels_like(result, reference)
-    replace_affines_attr(result, reference)
+    replace_named_affines(result, reference)
     return result

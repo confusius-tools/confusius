@@ -9,9 +9,14 @@ import numpy.typing as npt
 import xarray as xr
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.utils.validation import check_is_fitted
+from voxeldata.extract import extract_with_mask, unmask
 
-from confusius.extract import extract_with_mask, unmask
-from confusius.validation import ensure_mask, ensure_voxeldata, validate_time_series
+from confusius._utils.frames import use_named_affines_like
+from confusius.validation import (
+    canonicalize_voxeldata,
+    ensure_mask,
+    validate_time_series,
+)
 
 
 class _BaseFUSIDecomposer(BaseEstimator, TransformerMixin):
@@ -30,7 +35,7 @@ class _BaseFUSIDecomposer(BaseEstimator, TransformerMixin):
     `VoxelToWorldIndex`). `mask` selects voxels, and reconstruction
     (`inverse_transform`, `maps_`) restores the full `(k, j, i)` grid. Decomposing an
     already-reduced signals table (e.g. the `(time, region)` output of
-    [`extract_with_labels`][confusius.extract.extract_with_labels]) is regular
+    [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels]) is regular
     tabular PCA/ICA/NMF with no spatial structure to track, so it offers nothing
     over calling scikit-learn directly on the array's values.
     """
@@ -246,7 +251,7 @@ class _BaseFUSIDecomposer(BaseEstimator, TransformerMixin):
             If `X` is not a valid VoxelData time series, or has a spatial layout
             inconsistent with the fitted estimator when `check_layout` is `True`.
         """
-        X = ensure_voxeldata(X, allow_extra_dims=True)
+        X = canonicalize_voxeldata(X, allow_extra_dims=True)
         validate_time_series(X, operation_name=operation_name)
 
         input_spatial_dims = tuple(str(dim) for dim in X.dims if dim != "time")
@@ -271,7 +276,7 @@ class _BaseFUSIDecomposer(BaseEstimator, TransformerMixin):
         mask = self.mask
         if mask is None:
             mask_template = X_ordered.isel(time=0, drop=True)
-            mask = ensure_voxeldata(
+            mask = canonicalize_voxeldata(
                 mask_template.copy(data=np.ones(mask_template.shape, dtype=bool)),
                 allow_extra_dims=True,
             )
@@ -358,7 +363,9 @@ class _BaseFUSIDecomposer(BaseEstimator, TransformerMixin):
         self._spatial_sizes_ = {
             dim: np.int64(X.sizes[dim]).item() for dim in self.spatial_dims_
         }
-        self._reconstruction_mask_ = mask
+        # unmask takes named frames from the mask; a mask built without them must
+        # not strip the frames of the fitted data from reconstructed outputs.
+        self._reconstruction_mask_ = use_named_affines_like(mask, X)
         self._fit_attrs_ = dict(X.attrs)
         self._fit_name_ = X.name
         self.n_features_in_ = np.int64(X_proc.shape[1]).item()
