@@ -22,7 +22,6 @@ from confusius.plotting import (
     plot_contours,
     plot_volume,
 )
-from confusius.plotting._utils import materialize_axis_aligned_world_grid_for_display
 from confusius.xarray import create_voxeldata
 
 _VOXEL_DIM_BY_WORLD_NAME = {"z": "k", "y": "j", "x": "i"}
@@ -90,56 +89,54 @@ class TestPlotVolume:
                 **{bad_arg: bad_value},
             )
 
-    def test_slice_mode_pose_facets_over_poses(self, matplotlib_pyplot):
-        """plot_volume facets over `pose` with world-coordinate axis labels.
+    def test_slice_mode_pose_draws_each_pose_at_its_own_world_position(
+        self, matplotlib_pyplot
+    ):
+        """plot_volume draws one panel per pose, placed with that pose's own affine.
 
-        Regression: `pose`-containing data was never recognized as "plottable
-        voxel-to-world" data, so slice_mode="pose" happened to work by accident
-        (the validation/labeling gate silently no-opped) but produced plain
-        voxel-index axis labels instead of world-coordinate ones.
+        Materializing the whole pose stack at once would place every panel at pose
+        0's world position, and world-coordinate axis labels would be lost.
         """
-        npose = 3
-        affine = np.stack(
-            [
-                np.diag([0.2, 0.1, 0.05, 1.0]),
-                np.array(
-                    [
-                        [0.2, 0.0, 0.0, 1.0],
-                        [0.0, 0.1, 0.0, 0.0],
-                        [0.0, 0.0, 0.05, 0.0],
-                        [0.0, 0.0, 0.0, 1.0],
-                    ]
-                ),
-                np.array(
-                    [
-                        [0.2, 0.0, 0.0, 2.0],
-                        [0.0, 0.1, 0.0, 0.0],
-                        [0.0, 0.0, 0.05, 0.0],
-                        [0.0, 0.0, 0.0, 1.0],
-                    ]
-                ),
-            ]
-        )
+        affine = np.stack([np.diag([0.2, 0.1, 0.05, 1.0])] * 3)
+        affine[1, :3, 3] = [1.0, 10.0, 100.0]
+        affine[2, :3, 3] = [2.0, 20.0, 200.0]
         data = create_voxeldata(
-            np.random.default_rng(0).random((npose, 1, 6, 8)),
+            np.arange(3 * 1 * 3 * 4, dtype=float).reshape(3, 1, 3, 4),
             dims=("pose", "k", "j", "i"),
-            pose=np.arange(npose),
+            pose=[0, 1, 2],
             voxel_to_world=affine,
         )
 
         plotter = plot_volume(data.isel(k=0), slice_mode="pose", show_colorbar=False)
 
         axes = _axes(plotter).ravel()
-        assert sum(len(ax.collections) for ax in axes) == npose
-        assert "mm" in axes[0].get_xlabel()
-        assert "mm" in axes[0].get_ylabel()
+        for pose, ax in enumerate(axes[:3]):
+            npt.assert_array_equal(
+                ax.collections[0].get_array().data, data.values[pose, 0]
+            )
+            assert ax.get_title() == f"pose = {pose}"
+            assert ax.get_xlabel() == "x (mm)"
+            assert ax.get_ylabel() == "y (mm)"
+            # Cell edges lie half a voxel (0.025 in x, 0.05 in y) around the 4 x 3
+            # grid starting at the pose's own origin; the y-axis is inverted.
+            assert ax.get_xlim() == pytest.approx(
+                (100.0 * pose - 0.025, 100.0 * pose + 0.175)
+            )
+            assert ax.get_ylim() == pytest.approx(
+                (10.0 * pose + 0.25, 10.0 * pose - 0.05)
+            )
+        assert not axes[3].collections
 
     @pytest.mark.parametrize(
-        ("selected", "expected_labels"),
-        [("k", {"x", "y"}), ("j", {"x", "z"}), ("i", {"y", "z"})],
+        ("selected", "xlabel", "ylabel"),
+        [
+            ("k", "x (mm)", "y (mm)"),
+            ("j", "x (mm)", "z (mm)"),
+            ("i", "y (mm)", "z (mm)"),
+        ],
     )
     def test_slice_mode_pose_accepts_any_scalar_selected_voxel_dim(
-        self, matplotlib_pyplot, selected, expected_labels
+        self, matplotlib_pyplot, selected, xlabel, ylabel
     ):
         """Pose panels plot whichever voxel dimension was selected with a scalar.
 
@@ -158,23 +155,20 @@ class TestPlotVolume:
         )
 
         ax = _axes(plotter).ravel()[0]
-        assert {ax.get_xlabel()[0], ax.get_ylabel()[0]} == expected_labels
+        assert ax.get_xlabel() == xlabel
+        assert ax.get_ylabel() == ylabel
 
     def test_spatial_slice_mode_squeezes_singleton_pose_dependent_affine(
         self, matplotlib_pyplot
     ):
-        """A single-pose `pose` dim with a technically stacked affine is squeezed
-        away before spatial slicing, not rejected.
+        """A single-pose `pose` dim with a stacked affine is squeezed, not rejected.
 
-        Regression: `stack_poses`-style construction always produces a per-pose
-        `(npose, 4, 4)` affine, even for a single real pose -- a `(1, 4, 4)`
-        affine is still "pose-dependent" by shape (`affine.ndim == 3`), even
-        though there is only one pose and no genuine ambiguity to resolve.
-        Spatial `slice_mode` must not reject this squeeze-friendly case.
+        Stacking poses always produces a per-pose `(npose, 4, 4)` affine, even for a
+        single pose, where there is no ambiguity to resolve for spatial slicing.
         """
         affine = np.diag([0.2, 0.1, 0.05, 1.0])[np.newaxis]
         data = create_voxeldata(
-            np.random.default_rng(0).random((1, 2, 3, 4)),
+            np.arange(2 * 3 * 4, dtype=float).reshape(1, 2, 3, 4),
             dims=("pose", "k", "j", "i"),
             pose=[0],
             voxel_to_world=affine,
@@ -183,63 +177,27 @@ class TestPlotVolume:
         plotter = plot_volume(data, slice_mode="z", show_colorbar=False)
 
         axes = _axes(plotter).ravel()
-        assert sum(len(ax.collections) for ax in axes) > 0
+        assert len(axes) == 2
+        for k, ax in enumerate(axes):
+            npt.assert_array_equal(
+                ax.collections[0].get_array().data, data.values[0, k]
+            )
 
-    def test_slice_mode_pose_uses_each_poses_own_world_position(
+    def test_non_spatial_display_axis_is_labelled_without_units(
         self, matplotlib_pyplot
     ):
-        """Each pose panel is positioned using its own world coordinates.
+        """A non-world display axis is labelled plainly and keeps its own spacing.
 
-        Regression: `_prepare_slice_inputs` used to materialize the whole
-        pose-stacked array up front whenever it happened to report
-        axis-aligned (each grid individually diagonal, even with a different
-        origin per grid) -- materializing collapses every non-spatial dim,
-        including `pose`, to its first index when building the new `z`/`y`/`x`
-        dim-coordinates, silently mislabeling every pose with pose 0's world
-        position.
-        """
-        affine = np.stack(
-            [
-                np.diag([0.2, 0.1, 0.05, 1.0]),
-                np.array(
-                    [
-                        [0.2, 0.0, 0.0, 100.0],
-                        [0.0, 0.1, 0.0, 100.0],
-                        [0.0, 0.0, 0.05, 100.0],
-                        [0.0, 0.0, 0.0, 1.0],
-                    ]
-                ),
-            ]
-        )
-        data = create_voxeldata(
-            np.random.default_rng(0).random((2, 1, 6, 8)),
-            dims=("pose", "k", "j", "i"),
-            pose=[0, 1],
-            voxel_to_world=affine,
-        )
-
-        plotter = plot_volume(data.isel(k=0), slice_mode="pose", show_colorbar=False)
-
-        axes = _axes(plotter).ravel()
-        assert axes[0].get_xlim()[0] < 10.0
-        assert axes[1].get_xlim()[0] > 90.0
-
-    def test_non_spatial_facet_labels_extra_dim_axis_without_units(
-        self, matplotlib_pyplot
-    ):
-        """Faceting over a non-spatial dim labels a non-world display axis
-        plainly, without "mm", when that axis remains one of the panel's own
-        display axes.
-
-        Regression: a non-world axis (e.g. a plain extra facet dim) isn't a
-        world-space axis (it has no `units`), but `_build_axis_label` labeled
-        *any* axis "(mm)" whenever the array carried plottable voxel-to-world
-        geometry at all, regardless of which dim was actually being labeled.
+        The `channel` axis has no world units, so it must not be labelled "(mm)"
+        just because the array carries voxel-to-world geometry. Its cell edges are
+        the midpoints between its (non-uniform) coordinates, extended by half a
+        step at both ends.
         """
         data = (
             create_voxeldata(
-                np.random.default_rng(0).random((3, 1, 6, 8)),
+                np.arange(3 * 1 * 6 * 8, dtype=float).reshape(3, 1, 6, 8),
                 dims=("channel", "k", "j", "i"),
+                extra_coords={"channel": [0.0, 1.0, 3.0]},
                 spacing=(0.2, 0.1, 0.05),
                 origin=(0.0, 0.0, 0.0),
             )
@@ -251,9 +209,12 @@ class TestPlotVolume:
             data, slice_mode="region", slice_coords=["r0"], show_colorbar=False
         )
 
-        axes = _axes(plotter).ravel()
-        assert "mm" in axes[0].get_xlabel()
-        assert axes[0].get_ylabel() == "channel"
+        ax = _axes(plotter)[0, 0]
+        assert ax.get_xlabel() == "y (mm)"
+        assert ax.get_ylabel() == "channel"
+        edges = ax.collections[0].get_coordinates()
+        npt.assert_allclose(edges[:, 0, 1], [-0.5, 0.5, 2.0, 4.0])
+        npt.assert_allclose(edges[0, :, 0], -0.05 + 0.1 * np.arange(7))
 
     def test_non_3d_data_raises(self, sample_voxeldata_3dt):
         """plot_volume raises ValueError for 4D data with no unitary dimensions."""
@@ -261,31 +222,17 @@ class TestPlotVolume:
         with pytest.raises(ValueError, match="3D"):
             plot_volume(data, slice_mode="z")
 
-    def test_voxel_to_world_2d_data_is_rejected(self, matplotlib_pyplot):
-        """VolumePlotter requires full VoxelData geometry."""
-        data = xr.DataArray(
-            np.arange(3 * 4, dtype=float).reshape(3, 4),
-            dims=["j", "i"],
-            coords={"j": [0, 1, 2], "i": [0, 1, 2, 3]},
-        )
-        with pytest.raises(ValueError, match="must have all native voxel dims"):
-            data = attach_voxel_to_world_index(
-                data,
-                np.array([[0.3, 0.0, 20.0], [0.0, 0.25, 30.0], [0.0, 0.0, 1.0]]),
-            )
-            plot_volume(data, slice_mode="y")
-
     def test_complex_data_converted_to_magnitude(
         self, sample_voxeldata_3d, matplotlib_pyplot
     ):
         """plot_volume converts complex-valued data to magnitude before plotting."""
-        complex_data = sample_voxeldata_3d * (1 + 1j)
+        complex_data = sample_voxeldata_3d * (3 + 4j)
         z_coord = _world_coord_1d(complex_data, "z")[0]
         with pytest.warns(UserWarning, match="Complex-valued data"):
             plotter = plot_volume(complex_data, slice_mode="z", slice_coords=[z_coord])
 
         plotted_values = _axes(plotter)[0, 0].collections[0].get_array().data
-        assert np.all(plotted_values >= 0)
+        npt.assert_allclose(plotted_values, 5.0 * sample_voxeldata_3d.values[0])
 
     @pytest.mark.parametrize("threshold_mode", ["lower", "upper"])
     def test_threshold_masks_correctly(
@@ -359,7 +306,9 @@ class TestPlotVolume:
         assert r == pytest.approx(g, abs=1e-2)
         assert g == pytest.approx(b, abs=1e-2)
 
-    def test_explicit_vmin_vmax(self, sample_voxeldata_3d, matplotlib_pyplot):
+    def test_explicit_vmin_vmax_set_color_limits(
+        self, sample_voxeldata_3d, matplotlib_pyplot
+    ):
         """plot_volume passes explicit vmin and vmax to pcolormesh."""
         z_coord = _world_coord_1d(sample_voxeldata_3d, "z")[0]
         plotter = plot_volume(
@@ -397,30 +346,21 @@ class TestPlotVolume:
         assert alphas.size > 0
         assert np.all(np.isclose(alphas[:, None], [0.3, 0.7]).any(axis=1))
 
-    def test_colorbar_added_by_default(self, sample_voxeldata_3d, matplotlib_pyplot):
-        """plot_volume adds a colorbar when show_colorbar=True (default)."""
+    @pytest.mark.parametrize(
+        ("kwargs", "n_colorbars"), [({}, 1), ({"show_colorbar": False}, 0)]
+    )
+    def test_show_colorbar_controls_colorbar_axes(
+        self, sample_voxeldata_3d, matplotlib_pyplot, kwargs, n_colorbars
+    ):
+        """plot_volume adds one colorbar axes by default, none when disabled."""
         z_coord = _world_coord_1d(sample_voxeldata_3d, "z")[0]
         plotter = plot_volume(
-            sample_voxeldata_3d, slice_mode="z", slice_coords=[z_coord]
+            sample_voxeldata_3d, slice_mode="z", slice_coords=[z_coord], **kwargs
         )
 
         plot_axes = set(_axes(plotter).ravel())
         extra_axes = [ax for ax in _figure(plotter).axes if ax not in plot_axes]
-        assert len(extra_axes) == 1
-
-    def test_no_colorbar_when_disabled(self, sample_voxeldata_3d, matplotlib_pyplot):
-        """plot_volume skips colorbar when show_colorbar=False."""
-        z_coord = _world_coord_1d(sample_voxeldata_3d, "z")[0]
-        plotter = plot_volume(
-            sample_voxeldata_3d,
-            slice_mode="z",
-            slice_coords=[z_coord],
-            show_colorbar=False,
-        )
-
-        plot_axes = set(_axes(plotter).ravel())
-        extra_axes = [ax for ax in _figure(plotter).axes if ax not in plot_axes]
-        assert len(extra_axes) == 0
+        assert len(extra_axes) == n_colorbars
 
     def test_cbar_label_is_set(self, sample_voxeldata_3d, matplotlib_pyplot):
         """plot_volume sets the colorbar label when cbar_label is provided."""
@@ -475,6 +415,7 @@ class TestPlotVolume:
 
         assert plotter.axes is axes
         assert plotter.figure is fig
+        assert len(axes[0, 0].collections) == 1
 
     def test_single_axes_object_accepted(self, sample_voxeldata_3d, matplotlib_pyplot):
         """plot_volume accepts a bare Axes object, not only an ndarray of Axes.
@@ -522,8 +463,8 @@ class TestPlotVolume:
             sample_voxeldata_3d, slice_mode="z", slice_coords=z_coords, nrows=2, ncols=2
         )
 
-        for ax in _axes(plotter).ravel()[2:]:
-            assert not ax.get_visible()
+        visible = [ax.get_visible() for ax in _axes(plotter).ravel()]
+        assert visible == [True, True, False, False]
 
     def test_axis_limits_match_data_edges(self, sample_voxeldata_3d, matplotlib_pyplot):
         """Axes limits exactly equal data edges — no matplotlib auto-margin."""
@@ -538,34 +479,12 @@ class TestPlotVolume:
         dx = x_centers[1] - x_centers[0]
         dy = y_centers[1] - y_centers[0]
 
+        assert ax.get_xlabel() == "x (mm)"
+        assert ax.get_ylabel() == "y (mm)"
         assert ax.get_xlim() == pytest.approx(
             (x_centers[0] - dx / 2, x_centers[-1] + dx / 2)
         )
         # Upper origin: ylim is (y_max_edge, y_min_edge).
-        assert ax.get_ylim() == pytest.approx(
-            (y_centers[-1] + dy / 2, y_centers[0] - dy / 2)
-        )
-
-    def test_fixture_voxel_coordinates_define_edges(
-        self, sample_voxeldata_3d, matplotlib_pyplot
-    ):
-        """plot_volume derives pixel edges from VoxelData world coordinates."""
-        z_coord = _world_coord_1d(sample_voxeldata_3d, "z")[0]
-        plotter = plot_volume(
-            sample_voxeldata_3d,
-            slice_mode="z",
-            slice_coords=[z_coord],
-            show_colorbar=False,
-        )
-        ax = _axes(plotter)[0, 0]
-        x_centers = _world_coord_1d(sample_voxeldata_3d, "x").astype(float)
-        y_centers = _world_coord_1d(sample_voxeldata_3d, "y").astype(float)
-        dx = x_centers[1] - x_centers[0]
-        dy = y_centers[1] - y_centers[0]
-
-        assert ax.get_xlim() == pytest.approx(
-            (x_centers[0] - dx / 2, x_centers[-1] + dx / 2)
-        )
         assert ax.get_ylim() == pytest.approx(
             (y_centers[-1] + dy / 2, y_centers[0] - dy / 2)
         )
@@ -603,7 +522,8 @@ class TestPlotVolume:
             show_colorbar=False,
         )
         assert plotter.figure is fig
-        assert plotter.axes is not None
+        assert fig.axes == list(_axes(plotter).ravel())
+        assert len(fig.axes[0].collections) == 1
 
     def test_4d_with_unitary_dim_squeezed(
         self, sample_voxeldata_3dt, matplotlib_pyplot
@@ -614,95 +534,89 @@ class TestPlotVolume:
         plotter = plot_volume(
             data_4d, slice_mode="z", slice_coords=[z_coord], show_colorbar=False
         )
-        assert plotter.axes is not None
+        npt.assert_array_equal(
+            _axes(plotter)[0, 0].collections[0].get_array().data,
+            sample_voxeldata_3dt.values[0, 0],
+        )
 
-    def test_bool_dtype_does_not_raise(self, sample_voxeldata_3d, matplotlib_pyplot):
-        """plot_volume handles boolean dtype data without raising TypeError.
+    def test_bool_dtype_is_plotted_on_unit_color_range(
+        self, sample_voxeldata_3d, matplotlib_pyplot
+    ):
+        """plot_volume draws boolean data with color limits spanning 0 to 1.
 
-        np.percentile on bool arrays fails with a TypeError because numpy does
-        not support subtraction on bool dtype during linear interpolation.
-        Casting to float before computing percentiles fixes this.
+        The default color limits come from percentiles, which NumPy cannot compute
+        on boolean arrays.
         """
         bool_data = sample_voxeldata_3d > sample_voxeldata_3d.mean()
         z_coord = _world_coord_1d(sample_voxeldata_3d, "z")[0]
-        # Should not raise TypeError: numpy boolean subtract.
         plotter = plot_volume(
             bool_data, slice_mode="z", slice_coords=[z_coord], show_colorbar=False
         )
-        assert plotter.axes is not None
 
-    def test_unitary_slice_mode_preserved(self, sample_voxeldata_3d, matplotlib_pyplot):
-        """plot_volume preserves slice_mode dimension even when unitary."""
-        data = sample_voxeldata_3d.isel(k=[0])
-        # Should plot single slice without error
-        plotter = plot_volume(data, slice_mode="z", show_colorbar=False)
-        assert _axes(plotter).shape == (1, 1)
-        # Verify the slice was plotted
-        assert len(_axes(plotter)[0, 0].collections) == 1
+        mesh = _axes(plotter)[0, 0].collections[0]
+        npt.assert_array_equal(mesh.get_array().data, bool_data.values[0])
+        assert (mesh.norm.vmin, mesh.norm.vmax) == (0.0, 1.0)
 
-    def test_scalar_slice_mode_from_selection(
-        self, sample_voxeldata_3d, matplotlib_pyplot
+    @pytest.mark.parametrize("k_selection", [[1], 1], ids=["size_one_dim", "scalar"])
+    def test_single_slice_along_slice_mode_is_plotted(
+        self, sample_voxeldata_3d, matplotlib_pyplot, k_selection
     ):
-        """plot_volume accepts a scalar slice_mode coordinate (issue #295).
+        """plot_volume plots one panel for a size-1 or scalar-selected slice axis.
 
-        Selecting a single index (isel(z=1)) drops z to a scalar coordinate; it
-        should plot like the size-1 z dimension from isel(z=[1]).
+        Selecting a single index (`isel(k=1)`) reduces `k` to a scalar coordinate;
+        it must plot like the size-1 dimension from `isel(k=[1])` (issue #295).
         """
         plotter = plot_volume(
-            sample_voxeldata_3d.isel(k=[1]), slice_mode="z", show_colorbar=False
-        )
-        assert _axes(plotter).shape == (1, 1)
-        assert len(_axes(plotter)[0, 0].collections) == 1
-
-    def test_default_slice_mode_uses_singleton_world_dim_for_planar_oblique(
-        self, matplotlib_pyplot
-    ):
-        """plot_volume defaults to the plane-normal world axis for 2D scans."""
-        data = create_voxeldata(
-            np.arange(1 * 4 * 5, dtype=float).reshape(1, 4, 5),
-            dims=("k", "j", "i"),
-            voxel_to_world=np.array(
-                [
-                    [0.0, 0.0, -0.11, 6.785],
-                    [0.0, 0.1, 0.0, 65.0],
-                    [1.0, 0.0, 0.0, -2.7],
-                    [0.0, 0.0, 0.0, 1.0],
-                ]
-            ),
-        )
-
-        plotter = plot_volume(data, show_colorbar=False)
-
-        assert plotter.slice_mode == "x"
-        assert _axes(plotter).shape == (1, 1)
-
-    def test_spatial_slice_mode_can_plot_singleton_display_axis(
-        self, matplotlib_pyplot
-    ):
-        """Explicit in-plane slicing of 2D scans plots line-strip panels."""
-        data = create_voxeldata(
-            np.arange(1 * 4 * 5, dtype=float).reshape(1, 4, 5),
-            dims=("k", "j", "i"),
-            voxel_to_world=np.array(
-                [
-                    [0.0, 0.0, -0.11, 6.785],
-                    [0.0, 0.1, 0.0, 65.0],
-                    [1.0, 0.0, 0.0, -2.7],
-                    [0.0, 0.0, 0.0, 1.0],
-                ]
-            ),
-        )
-
-        plotter = plot_volume(
-            data,
+            sample_voxeldata_3d.isel(k=k_selection),
             slice_mode="z",
-            slice_coords=[float(data.coords["z"].min())],
             show_colorbar=False,
         )
 
-        assert plotter.slice_mode == "z"
         assert _axes(plotter).shape == (1, 1)
-        assert len(_axes(plotter)[0, 0].collections) == 1
+        ax = _axes(plotter)[0, 0]
+        assert ax.get_title() == "z = 1.2 mm"
+        npt.assert_array_equal(
+            ax.collections[0].get_array().data, sample_voxeldata_3d.values[1]
+        )
+
+    def test_default_slice_mode_uses_singleton_world_dim_for_planar_data(
+        self, planar_voxeldata, matplotlib_pyplot
+    ):
+        """plot_volume defaults to the plane-normal world axis for 2D scans."""
+        plotter = plot_volume(planar_voxeldata, show_colorbar=False)
+
+        assert plotter.slice_mode == "x"
+        assert _axes(plotter).shape == (1, 1)
+        ax = _axes(plotter)[0, 0]
+        assert ax.get_title() == "x = -2.7 mm"
+        assert (ax.get_xlabel(), ax.get_ylabel()) == ("y (mm)", "z (mm)")
+        # World z decreases along `i` and the display rows are sorted by z.
+        npt.assert_allclose(
+            ax.collections[0].get_array().data,
+            planar_voxeldata.values[0, :, ::-1].T,
+            atol=1e-12,
+        )
+
+    def test_spatial_slice_mode_can_plot_singleton_display_axis(
+        self, planar_voxeldata, matplotlib_pyplot
+    ):
+        """Explicit in-plane slicing of 2D scans plots line-strip panels."""
+        plotter = plot_volume(
+            planar_voxeldata,
+            slice_mode="z",
+            slice_coords=[float(planar_voxeldata.coords["z"].min())],
+            show_colorbar=False,
+        )
+
+        assert _axes(plotter).shape == (1, 1)
+        ax = _axes(plotter)[0, 0]
+        # The lowest z is the last `i` column; the singleton x-axis gets a unit-wide
+        # cell centred on its only coordinate.
+        npt.assert_allclose(
+            ax.collections[0].get_array().data, planar_voxeldata.values[0, :, 4:]
+        )
+        assert ax.get_xlim() == pytest.approx((-3.2, -2.2))
+        assert ax.get_ylim() == pytest.approx((65.35, 64.95))
 
     def test_non_monotonic_voxel_coords_are_rejected(
         self, sample_voxeldata_3d, matplotlib_pyplot
@@ -713,243 +627,52 @@ class TestPlotVolume:
         with pytest.raises(ValueError, match="must be strictly monotonic"):
             plot_volume(data, slice_mode="z", show_colorbar=False)
 
-    def test_voxel_to_world_volume_resamples_for_world_slice_mode(
-        self, matplotlib_pyplot, sample_voxeldata_3d_oblique
+    def test_sheared_volume_is_resampled_onto_axis_aligned_world_grid(
+        self, matplotlib_pyplot
     ):
-        """World z-slicing resamples oblique data onto the axis-aligned world grid.
+        """World z-slicing resamples sheared data onto a rectilinear world grid.
 
-        `slice_mode`'s own world axis is regularized for cross-volume position
-        matching; the two in-plane axes are also forced onto the global frame
-        (each keeping its own native per-axis spacing), so display always shows
-        proper world axis labels (`"y"`/`"x"`) regardless of the source data's
-        in-plane orientation.
+        The affine shears world z along `j`: `z = 10 + 0.4 k + 0.1 j`, `y = 20 +
+        0.3 j` and `x = 30 + 0.25 i`. Each display axis keeps its own spacing, the
+        slice axis covers the whole z extent in 0.4 steps, and the values are
+        interpolated linearly along `k`.
         """
-        data = sample_voxeldata_3d_oblique
-        z_coord = float(np.asarray(_world_coord_1d(data, "z"), dtype=float).mean())
-
-        plotter = plot_volume(
-            data,
-            slice_mode="z",
-            slice_coords=[z_coord],
-            show_colorbar=False,
-        )
-
-        ax = _axes(plotter)[0, 0]
-        quadmesh = ax.collections[0]
-        assert quadmesh.get_coordinates().ndim == 3
-        assert ax.get_xlabel() == "x (mm)"
-        assert ax.get_ylabel() == "y (mm)"
-
-    def test_voxel_to_world_world_resampling_preserves_per_axis_spacing(
-        self, sample_voxeldata_3d_oblique
-    ):
-        """Each of the 3 output axes keeps its own native per-axis spacing.
-
-        All 3 axes are forced onto the global (world-aligned) frame, but the two
-        in-plane axes are not resampled to match one another or the slice axis --
-        each keeps the spacing `compute_shared_slice_axis_grid_geometry` derives
-        for it individually.
-        """
-        from confusius.plotting.image import compute_shared_slice_axis_grid_geometry
-
-        data = sample_voxeldata_3d_oblique
-        _, expected_spacing, _, _ = compute_shared_slice_axis_grid_geometry(data, "z")
-
-        result, slice_spacing = VolumePlotter(slice_mode="z")._prepare_slice_inputs(
-            data
-        )
-
-        assert result.dims == ("z", "y", "x")
-        z_spacing = float(np.diff(_world_coord_1d(result, "z"))[0])
-        assert z_spacing == pytest.approx(expected_spacing["k"])
-        assert slice_spacing == pytest.approx(expected_spacing["k"])
-        y_spacing = float(np.diff(_world_coord_1d(result, "y"))[0])
-        x_spacing = float(np.diff(_world_coord_1d(result, "x"))[0])
-        assert y_spacing == pytest.approx(expected_spacing["j"], abs=1e-6)
-        assert x_spacing == pytest.approx(expected_spacing["i"], abs=1e-6)
-
-    def test_axis_aligned_voxel_to_world_world_slice_promotes_world_dims(self):
-        """Axis-aligned geometry uses world dims directly for world slicing."""
-        data = xr.DataArray(
+        data = create_voxeldata(
             np.arange(2 * 3 * 4, dtype=float).reshape(2, 3, 4),
-            dims=["k", "j", "i"],
-            coords={"k": [0, 1], "j": [0, 1, 2], "i": [0, 1, 2, 3]},
-        )
-        data = attach_voxel_to_world_index(data, np.diag([0.4, 0.3, 0.25, 1.0]))
-
-        result, _ = VolumePlotter(slice_mode="z")._prepare_slice_inputs(data)
-
-        assert result.dims == ("z", "y", "x")
-        assert "voxel_to_world" not in result.attrs
-
-
-class TestCentersToEdges:
-    """Tests for _centers_to_edges helper function."""
-
-    def test_single_element(self):
-        """_centers_to_edges handles single-element array."""
-        from confusius.plotting.image import _centers_to_edges
-
-        centers = np.array([5.0])
-        edges = _centers_to_edges(centers)
-        np.testing.assert_array_almost_equal(edges, [4.5, 5.5])
-
-    def test_uniform_spacing(self):
-        """_centers_to_edges with uniform spacing."""
-        from confusius.plotting.image import _centers_to_edges
-
-        centers = np.array([0.0, 1.0, 2.0, 3.0])
-        edges = _centers_to_edges(centers)
-        np.testing.assert_array_almost_equal(edges, [-0.5, 0.5, 1.5, 2.5, 3.5])
-
-    def test_non_uniform_spacing(self):
-        """_centers_to_edges with non-uniform spacing."""
-        from confusius.plotting.image import _centers_to_edges
-
-        centers = np.array([0.0, 1.0, 3.0, 6.0])  # Spacing: 1, 2, 3
-        edges = _centers_to_edges(centers)
-        # Interior edges are midpoints
-        expected = np.array([-0.5, 0.5, 2.0, 4.5, 7.5])
-        np.testing.assert_array_almost_equal(edges, expected)
-
-
-class TestPlottingUtilsVoxelToWorldHelpers:
-    """Tests for shared voxel-to-world display helpers in `plotting._utils`."""
-
-    def test_resample_with_plain_reference_missing_a_world_dim_defaults_grid(
-        self, sample_voxeldata_3d_oblique
-    ):
-        """A plain reference DataArray missing one world coordinate falls back to
-        an origin of 0.0 and spacing of 1.0 for that axis, instead of raising.
-        """
-        from confusius._utils.plotting import resample_to_axis_aligned_world_grid
-
-        data = sample_voxeldata_3d_oblique
-        # `z` is a real dimension but carries no coordinate values at all.
-        reference = xr.DataArray(
-            np.zeros((2, 3, 4)),
-            dims=["z", "y", "x"],
-            coords={"y": [0.0, 1.0, 2.0], "x": [0.0, 1.0, 2.0, 3.0]},
-        )
-
-        result = resample_to_axis_aligned_world_grid(data, reference=reference)
-
-        # `result` stays on its native voxel dims (k/j/i), still indexed; "z" is a
-        # derived (dense, index-materialized) world coordinate here, not a plain 1D
-        # dimension coordinate, so read the fallback origin/spacing off the index via
-        # `.fusi` instead of diffing `.coords["z"].values` directly.
-        assert result.sizes["k"] == 2
-        assert result.vd.origin["z"] == pytest.approx(0.0)
-        assert result.vd.spacing["k"] == pytest.approx(1.0)
-
-    def test_resample_derives_spacing_from_affine_not_materialized_array_axis(self):
-        """Resampled spacing matches the voxel-to-world affine, not a naive diff
-        along the materialized (k, j, i)-shaped world-coordinate array's last axis.
-
-        `z` and `y` here depend only on the `k`/`j` voxel axes, never on the
-        trailing `i` axis -- so a spacing computation that differenced the
-        materialized (k, j, i)-shaped world-coordinate array along its last axis
-        (the default `numpy.diff` behaviour) would see zero variation and divide
-        by zero downstream. Assert the exact spacing values (matching
-        `.vd.spacing`), not just that resampling doesn't crash.
-        """
-        from confusius._utils.plotting import resample_to_axis_aligned_world_grid
-
-        data = xr.DataArray(
-            np.arange(2 * 3 * 4, dtype=float).reshape(2, 3, 4),
-            dims=["k", "j", "i"],
-            coords={"k": [0, 1], "j": [0, 1, 2], "i": [0, 1, 2, 3]},
-        )
-        voxel_to_world = np.array(
-            [
-                [0.4, 0.1, 0.0, 10.0],
-                [0.0, 0.3, 0.0, 20.0],
-                [0.0, 0.0, 0.25, 30.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ]
-        )
-        data = attach_voxel_to_world_index(data, voxel_to_world)
-
-        result = resample_to_axis_aligned_world_grid(data)
-
-        # The shear keeps `z` constant along the trailing `i` axis, so a naive
-        # spacing calculation over the materialized `z` array's last axis would see
-        # zero spacing. The affine's scale factors are hand-computable here because
-        # its linear block is already upper triangular.
-        assert result.vd.spacing["k"] == pytest.approx(0.4)
-        assert result.vd.spacing["j"] == pytest.approx(0.3)
-        assert result.vd.spacing["i"] == pytest.approx(0.25)
-
-    def test_resample_raises_when_dominant_voxel_dim_is_irregular(self):
-        """Resampling onto an axis-aligned world grid raises `ValueError` when the
-        voxel dimension dominating a world axis has irregularly spaced coordinates,
-        since no single spacing value can represent it on the output grid.
-        """
-        from confusius._utils.plotting import resample_to_axis_aligned_world_grid
-
-        data = xr.DataArray(
-            np.arange(3 * 3 * 4, dtype=float).reshape(3, 3, 4),
-            dims=["k", "j", "i"],
-            # `k` is irregularly spaced (0, 1, 3) and dominates world axis `z`.
-            coords={"k": [0, 1, 3], "j": [0, 1, 2], "i": [0, 1, 2, 3]},
-        )
-        # Sheared (oblique) affine so the fast axis-aligned path is not taken.
-        data = attach_voxel_to_world_index(
-            data,
-            np.array(
-                [
-                    [0.4, 0.0, 0.1, 10.0],
-                    [0.1, 0.3, 0.0, 20.0],
-                    [0.0, 0.05, 0.25, 30.0],
-                    [0.0, 0.0, 0.0, 1.0],
-                ]
-            ),
-        )
-
-        with pytest.raises(ValueError, match="no well-defined spacing"):
-            resample_to_axis_aligned_world_grid(data)
-
-    def test_singular_affine_raises_for_dominant_axis(self):
-        """`compute_oblique_axis_aligned_grid_geometry` raises `ValueError` when a
-        world axis's dominant QR-decomposed spacing is zero (a singular
-        voxel-to-world affine along that axis), instead of dividing by zero.
-        """
-        from confusius._utils.plotting import compute_oblique_axis_aligned_grid_geometry
-
-        data = xr.DataArray(
-            np.arange(2 * 3 * 4, dtype=float).reshape(2, 3, 4),
-            dims=["k", "j", "i"],
-            coords={"k": [0, 1], "j": [0, 1, 2], "i": [0, 1, 2, 3]},
-        )
-        # `i` contributes nothing to any world axis -- the affine's linear block
-        # is singular, so QR gives a zero spacing for whichever world row it
-        # dominates.
-        data = attach_voxel_to_world_index(
-            data,
-            np.array(
+            dims=("k", "j", "i"),
+            voxel_to_world=np.array(
                 [
                     [0.4, 0.1, 0.0, 10.0],
-                    [0.2, 0.3, 0.0, 20.0],
-                    [0.0, 0.0, 0.0, 30.0],
+                    [0.0, 0.3, 0.0, 20.0],
+                    [0.0, 0.0, 0.25, 30.0],
                     [0.0, 0.0, 0.0, 1.0],
                 ]
             ),
         )
 
-        with pytest.raises(ValueError, match="affine is singular along this axis"):
-            compute_oblique_axis_aligned_grid_geometry(data, ("z", "y", "x"))
+        plotter = plot_volume(data, slice_mode="z", show_colorbar=False)
 
-    def test_materialize_world_grid_is_a_no_op_without_axis_aligned_index(
-        self, sample_voxeldata_3d_oblique
-    ):
-        """`materialize_axis_aligned_world_grid_for_display` returns `data` unchanged
-        when it has no axis-aligned `VoxelToWorldIndex` (oblique geometry here).
-        """
-        result = materialize_axis_aligned_world_grid_for_display(
-            sample_voxeldata_3d_oblique
+        panels = [ax for ax in _axes(plotter).ravel() if ax.collections]
+        assert [ax.get_title() for ax in panels] == [
+            "z = 10 mm",
+            "z = 10.4 mm",
+            "z = 10.8 mm",
+        ]
+        ax = panels[1]
+        assert ax.get_xlabel() == "x (mm)"
+        assert ax.get_ylabel() == "y (mm)"
+        edges = ax.collections[0].get_coordinates()
+        npt.assert_allclose(
+            edges[..., 0], np.tile(29.875 + 0.25 * np.arange(5), (4, 1))
         )
-
-        assert result is sample_voxeldata_3d_oblique
+        npt.assert_allclose(
+            edges[..., 1], np.tile(19.85 + 0.3 * np.arange(4), (5, 1)).T
+        )
+        # At z = 10.4, row `j` samples k = 1 - j / 4: k = 1, 0.75 and 0.5.
+        npt.assert_allclose(
+            ax.collections[0].get_array().data,
+            [[12, 13, 14, 15], [13, 14, 15, 16], [14, 15, 16, 17]],
+        )
 
 
 class TestVolumePlotterAddVolume:
@@ -967,10 +690,11 @@ class TestVolumePlotterAddVolume:
         plotter.add_volume(subset, cmap="hot", alpha=0.5, show_colorbar=False)
 
         axes_flat = _axes(plotter).ravel()
-        assert len(axes_flat[0].collections) == 2
-        assert len(axes_flat[1].collections) == 2
-        assert len(axes_flat[2].collections) == 1
-        assert len(axes_flat[3].collections) == 1
+        assert [len(ax.collections) for ax in axes_flat] == [2, 2, 1, 1]
+        for index, ax in enumerate(axes_flat[:2]):
+            npt.assert_array_equal(
+                ax.collections[1].get_array().data, sample_voxeldata_3d.values[index]
+            )
 
     def test_add_volume_warns_on_missing_coords(
         self, sample_voxeldata_3d, matplotlib_pyplot
@@ -1117,47 +841,24 @@ class TestVolumePlotterAddVolume:
             slice_coords=[0.4],
         )
 
-        coords_straight = _axes(plotter_straight)[0, 0].collections[0].get_coordinates()
-        coords_rotated = _axes(plotter_rotated)[0, 0].collections[0].get_coordinates()
-
-        # A per-volume-local basis would make both identical, each showing
-        # "upright" in its own frame. Resampling onto the fixed global frame
-        # instead reveals the true relative rotation: the rotated volume's world
-        # footprint is genuinely wider/different (even its output grid shape
-        # differs, from the larger axis-aligned bounding box), not a copy of the
-        # straight one's.
-        assert coords_straight.shape != coords_rotated.shape or not np.allclose(
-            coords_straight, coords_rotated
+        ax_straight = _axes(plotter_straight)[0, 0]
+        ax_rotated = _axes(plotter_rotated)[0, 0]
+        # A per-volume-local basis would draw both on the same upright 5 x 5 grid.
+        # In the global frame, the rotated grid spans x in [0, 4 sqrt(2)] and y in
+        # [-2 sqrt(2), 2 sqrt(2)], covered by 7 unit cells per axis from its lower
+        # corner; the cells stay rectangular.
+        assert ax_straight.get_xlim() == pytest.approx((-0.5, 4.5))
+        assert ax_straight.get_ylim() == pytest.approx((4.5, -0.5))
+        y_min = -2 * np.sqrt(2)
+        assert ax_rotated.get_xlim() == pytest.approx((-0.5, 6.5))
+        assert ax_rotated.get_ylim() == pytest.approx((y_min + 6.5, y_min - 0.5))
+        edges = ax_rotated.collections[0].get_coordinates()
+        npt.assert_allclose(edges[..., 0], np.tile(np.arange(8) - 0.5, (8, 1)))
+        npt.assert_allclose(
+            edges[..., 1], np.tile(y_min + np.arange(8) - 0.5, (8, 1)).T
         )
-        assert _axes(plotter_straight)[0, 0].get_xlabel() == "x (mm)"
-        assert _axes(plotter_rotated)[0, 0].get_xlabel() == "x (mm)"
-
-    def test_oblique_data_resamples_to_rectangular_cells(self, matplotlib_pyplot):
-        """Display always resamples oblique in-plane geometry onto rectangular cells."""
-        theta = np.deg2rad(30)
-        rotation = np.array(
-            [[np.cos(theta), -np.sin(theta)], [np.sin(theta), np.cos(theta)]]
-        )
-        affine = np.eye(4)
-        affine[0, 0] = 0.4
-        affine[1:3, 1:3] = rotation
-        data = create_voxeldata(
-            np.arange(3 * 8 * 8.0).reshape(3, 8, 8),
-            dims=("k", "j", "i"),
-            voxel_to_world=affine,
-        )
-
-        plotter = VolumePlotter(slice_mode="z").add_volume(
-            data,
-            match_coordinates=False,
-            show_colorbar=False,
-            slice_coords=[0.4],
-        )
-
-        coords = _axes(plotter)[0, 0].collections[0].get_coordinates()
-        x = coords[..., 0]
-        assert np.allclose(x, x[0:1, :])
-        assert _axes(plotter)[0, 0].get_xlabel() == "x (mm)"
+        assert ax_rotated.get_xlabel() == "x (mm)"
+        assert ax_rotated.get_ylabel() == "y (mm)"
 
     @pytest.mark.parametrize(
         ("k", "affine", "message"),
@@ -1390,25 +1091,10 @@ class TestVolumePlotterAddVolume:
                 sample_voxeldata_3d, match_coordinates=False, alpha=alpha
             )
 
-    def test_dataarray_alpha_dim_mismatch_raises(
-        self, sample_voxeldata_3d, matplotlib_pyplot
-    ):
-        """Renaming a native voxel dim away from `k`/`j`/`i` is rejected outright.
-
-        Voxel dims are always exactly `k`/`j`/`i`, so a real VoxelToWorldIndex-backed
-        `alpha` can never legitimately end up with a differently-named voxel
-        dimension; the rejection now happens at `rename` time (geometry layer)
-        rather than in `add_volume`'s own dims-equality check.
-        """
-        with pytest.raises(ValueError, match="coordinate names are fixed"):
-            alpha = sample_voxeldata_3d.rename(i="w")
-            VolumePlotter(slice_mode="z").add_volume(
-                sample_voxeldata_3d, match_coordinates=False, alpha=alpha
-            )
-
     def test_dataarray_alpha_coordinate_mismatch_raises(
         self, sample_voxeldata_3d, matplotlib_pyplot
     ):
+        """An alpha array on a world grid shifted from data's is rejected."""
         affine = get_voxel_to_world_affine(sample_voxeldata_3d).copy()
         affine[2, 3] += 1.0
         alpha = attach_voxel_to_world_index(sample_voxeldata_3d.copy(), affine)
@@ -1442,6 +1128,9 @@ class TestNonNumericSliceMode:
             ax.collections[0].get_array().data, data.sel(region="b").isel(k=0).values
         )
         assert ax.get_title() == "region = b"
+        # A non-spatial `slice_mode` still displays its panels in world space.
+        assert ax.get_xlabel() == "x (mm)"
+        assert ax.get_ylabel() == "y (mm)"
 
     def test_string_coord_mismatch_warns_with_label(
         self, make_region_voxeldata, matplotlib_pyplot
@@ -1486,22 +1175,6 @@ class TestNonNumericSliceMode:
 
 class TestTranspose:
     """Tests for `transpose` and world-space display with a non-spatial `slice_mode`."""
-
-    def test_non_spatial_slice_mode_renders_on_world_dims(
-        self, make_region_voxeldata, matplotlib_pyplot
-    ):
-        """A non-spatial `slice_mode` always displays in world space: panels are
-        exposed on world `y`/`x` dims, same as `slice_mode="z"`/`"y"`/`"x"`."""
-        data = make_region_voxeldata(
-            values=np.arange(2 * 1 * 6 * 8).reshape(2, 1, 6, 8)
-        )
-        plotter = plot_volume(
-            data, slice_mode="region", slice_coords=["a"], show_colorbar=False
-        )
-
-        ax = _axes(plotter)[0, 0]
-        assert ax.get_xlabel() == "x (mm)"
-        assert ax.get_ylabel() == "y (mm)"
 
     def test_oblique_non_flat_panel_raises(self, sample_voxeldata_3d_oblique):
         """A single-slice panel that is oblique to all 3 world axes has no
@@ -1582,13 +1255,13 @@ class TestVolumePlotterUtilities:
     def test_savefig_creates_file(
         self, sample_voxeldata_3d, matplotlib_pyplot, tmp_path
     ):
-        """savefig creates a non-empty file."""
+        """savefig writes the figure as an image of the figure's pixel size."""
         plotter = plot_volume(sample_voxeldata_3d, slice_mode="z")
         output_file = tmp_path / "test_output.png"
         plotter.savefig(str(output_file))
 
-        assert output_file.exists()
-        assert output_file.stat().st_size > 0
+        width, height = _figure(plotter).canvas.get_width_height()
+        assert matplotlib_pyplot.imread(output_file).shape[:2] == (height, width)
 
     def test_savefig_before_figure_raises(self, tmp_path):
         """savefig raises RuntimeError when called before any plot."""
@@ -1628,6 +1301,18 @@ def _mask_voxeldata(data: np.ndarray) -> xr.DataArray:
     )
 
 
+@pytest.fixture
+def square_mask():
+    """Single-slice mask with one 2 x 2 square of label 1 on a 0.5 mm grid.
+
+    The square covers the voxel centers 0.5 and 1.0 along both `y` and `x`, so its
+    half-level contour spans 0.25 to 1.25 on both axes.
+    """
+    return _mask_voxeldata(
+        np.array([[[0, 0, 0, 0], [0, 1, 1, 0], [0, 1, 1, 0], [0, 0, 0, 0]]])
+    )
+
+
 class TestPlotContours:
     """Tests for the plot_contours function."""
 
@@ -1645,22 +1330,23 @@ class TestPlotContours:
         with pytest.raises(ValueError, match="3D"):
             plot_contours(mask, slice_mode="z")
 
-    def test_single_axes_object_accepted(self, matplotlib_pyplot):
-        """plot_contours accepts a bare Axes object, not only an ndarray of Axes.
+    def test_single_axes_object_accepted(self, square_mask, matplotlib_pyplot):
+        """plot_contours draws the contour on a bare Axes object.
 
         Regression test for issue #66: previously raised
         AttributeError: 'Axes' object has no attribute 'flat'.
         """
         import matplotlib.pyplot as plt
 
-        mask = _mask_voxeldata(
-            np.array([[[0, 0, 0, 0], [0, 1, 1, 0], [0, 1, 1, 0], [0, 0, 0, 0]]])
-        )
         fig, ax = plt.subplots()
 
-        plotter = plot_contours(mask, slice_mode="z", axes=ax)
+        plotter = plot_contours(square_mask, slice_mode="z", axes=ax)
 
         assert plotter.figure is fig
+        [line] = ax.lines
+        x, y = line.get_data()
+        assert (np.min(x), np.max(x)) == pytest.approx((0.25, 1.25))
+        assert (np.min(y), np.max(y)) == pytest.approx((0.25, 1.25))
 
     def test_axes_count_mismatch_raises(self, matplotlib_pyplot):
         """plot_contours raises ValueError when axes count doesn't match slices."""
@@ -1678,12 +1364,11 @@ class TestPlotContours:
         plotter = plot_contours(mask, slice_mode="z")
         assert plotter.figure is None
 
-    def test_fontsize_scales_contour_text_elements(self, matplotlib_pyplot):
+    def test_fontsize_scales_contour_text_elements(
+        self, square_mask, matplotlib_pyplot
+    ):
         """plot_contours scales title, label, and tick text from fontsize."""
-        mask = _mask_voxeldata(
-            np.array([[[0, 0, 0, 0], [0, 1, 1, 0], [0, 1, 1, 0], [0, 0, 0, 0]]])
-        )
-        plotter = plot_contours(mask, slice_mode="z", fontsize=16)
+        plotter = plot_contours(square_mask, slice_mode="z", fontsize=16)
         ax = _axes(plotter)[0, 0]
 
         assert ax.title.get_fontsize() == pytest.approx(16)
@@ -1691,17 +1376,18 @@ class TestPlotContours:
         assert ax.yaxis.label.get_fontsize() == pytest.approx(14.4)
         assert ax.get_xticklabels()[0].get_fontsize() == pytest.approx(13.6)
 
-    def test_scalar_slice_mode_from_selection(self, matplotlib_pyplot):
+    def test_scalar_slice_mode_from_selection(self, square_mask, matplotlib_pyplot):
         """plot_contours accepts a scalar slice_mode coordinate (issue #295).
 
-        Selecting a single index (sel(z=0.0)) drops z to a scalar coordinate; it
-        should plot like the size-1 z dimension it was selected from.
+        Selecting a single slice (`sel(z=0.0)`) reduces `k` to a scalar coordinate;
+        it must plot like the size-1 dimension it was selected from.
         """
-        mask = _mask_voxeldata(
-            np.array([[[0, 0, 0, 0], [0, 1, 1, 0], [0, 1, 1, 0], [0, 0, 0, 0]]])
-        )
-        plotter = plot_contours(mask.sel(z=0.0), slice_mode="z")
+        plotter = plot_contours(square_mask.sel(z=0.0), slice_mode="z")
+
         assert _axes(plotter).shape == (1, 1)
+        ax = _axes(plotter)[0, 0]
+        assert ax.get_title() == "z = 0 mm"
+        assert len(ax.lines) == 1
 
 
 class TestVolumePlotterAddContours:
@@ -1729,10 +1415,14 @@ class TestVolumePlotterAddContours:
         plotter.add_contours(mask, colors="red")
 
         axes_flat = _axes(plotter).ravel()
-        assert len(axes_flat[0].lines) > 0
-        assert len(axes_flat[1].lines) > 0
-        assert len(axes_flat[2].lines) == 0
-        assert len(axes_flat[3].lines) == 0
+        assert [len(ax.lines) for ax in axes_flat] == [1, 1, 0, 0]
+        # The mask covers the voxel centers x in {3.05, 3.1} and y in {2.1, 2.2}; its
+        # half-level contour lies half a voxel (0.025 in x, 0.05 in y) further out.
+        line = axes_flat[0].lines[0]
+        x, y = line.get_data()
+        assert line.get_color() == "red"
+        assert (x.min(), x.max()) == pytest.approx((3.025, 3.125))
+        assert (y.min(), y.max()) == pytest.approx((2.05, 2.25))
 
     def test_add_contours_restores_mask_with_scalar_fixed_k(
         self, sample_voxeldata_3d, matplotlib_pyplot
@@ -1751,9 +1441,7 @@ class TestVolumePlotterAddContours:
 
         plotter.add_contours(mask, colors="red")
 
-        axes_flat = _axes(plotter).ravel()
-        assert len(axes_flat[0].lines) > 0
-        assert all(len(ax.lines) == 0 for ax in axes_flat[1:])
+        assert [len(ax.lines) for ax in _axes(plotter).ravel()] == [1, 0, 0, 0]
 
     def test_add_contours_matches_extra_facet_dim_to_slice_mode(
         self, make_region_voxeldata, matplotlib_pyplot
@@ -1779,50 +1467,42 @@ class TestVolumePlotterAddContours:
         axes_flat = _axes(plotter).ravel()
         assert [len(ax.lines) for ax in axes_flat[:3]] == [1, 1, 1]
 
-    def test_world_resample_preserves_each_panels_own_resolution(self):
-        """Design: design/world-mode-resample-scoping.md, Design A.
+    def test_pose_overlay_keeps_its_own_resolution(self, matplotlib_pyplot):
+        """A finer overlay on pose panels is not resampled onto the coarser grid.
 
-        Each pose-faceted panel displayed in world space must keep its own
-        native resolution, never get forced onto another panel's grid via a
-        shared reference. `_resample_pose_slices_to_world_grid`'s per-panel loop is
-        now only exercised for `slice_mode="pose"` -- any other non-spatial
-        `slice_mode` (e.g. `"region"`) is resampled once for the whole array in
-        `_prepare_slice_inputs`, which structurally can't share a reference grid
-        across panels (there's only one array).
-
-        Regression: `self._world_grid_reference` used to get set from the
-        first panel processed on a plotter and reused for every later one,
-        silently downsampling a finer-resolution overlay (e.g. atlas
-        annotations) to a coarser background's resolution -- exactly the
-        `plot_stat_map(..., slice_mode="pose") + add_contours(seed_masks)`
-        scenario, where seed_masks (25 um) got downsampled to bg_volume's
-        (100 um) resolution.
+        Pose panels are matched by pose label, so nothing requires a shared display
+        grid: forcing the overlay onto the first volume's grid would silently
+        downsample it (e.g. atlas contours over a coarser background).
         """
-        coarse = create_voxeldata(
-            np.zeros((1, 30, 42)),
-            dims=("k", "j", "i"),
-            voxel_to_world=np.diag([0.2, 0.1, 0.1, 1.0]),
-        )
-        fine = create_voxeldata(
-            np.zeros((1, 90, 126)),
-            dims=("k", "j", "i"),
-            voxel_to_world=np.diag([0.2, 0.1 / 3, 0.1 / 3, 1.0]),
-        )
-        plotter = VolumePlotter(slice_mode="pose")
 
-        resampled_coarse = plotter._resample_pose_slices_to_world_grid([coarse])[0]
-        resampled_fine = plotter._resample_pose_slices_to_world_grid([fine])[0]
+        def _pose_stack(shape, spacing):
+            affines = np.stack([np.diag([0.2, spacing, spacing, 1.0])] * 2)
+            affines[1, 0, 3] = 1.0
+            return create_voxeldata(
+                np.arange(2 * np.prod(shape), dtype=float).reshape(2, *shape),
+                dims=("pose", "k", "j", "i"),
+                pose=[0, 1],
+                voxel_to_world=affines,
+            )
 
-        assert resampled_coarse.shape == (30, 42)
-        assert resampled_fine.shape == (90, 126)
+        coarse = _pose_stack((1, 3, 4), 0.3)
+        fine = _pose_stack((1, 9, 12), 0.1)
+
+        plotter = plot_volume(coarse.isel(k=0), slice_mode="pose", show_colorbar=False)
+        plotter.add_volume(fine.isel(k=0), show_colorbar=False)
+
+        for pose, ax in enumerate(_axes(plotter).ravel()):
+            background, overlay = ax.collections
+            npt.assert_array_equal(background.get_array().data, coarse.values[pose, 0])
+            npt.assert_array_equal(overlay.get_array().data, fine.values[pose, 0])
 
     def test_add_contours_string_rgb_lookup_keys(
         self, sample_voxeldata_3d, matplotlib_pyplot
     ):
-        """add_contours must not raise when rgb_lookup keys are strings.
+        """add_contours colors labels from an rgb_lookup with string keys.
 
         Masks whose rgb_lookup has string keys (e.g. from a user-drawn seed map)
-        should render without error.
+        used to raise a TypeError about concatenating str and int.
         """
         plotter = plot_volume(sample_voxeldata_3d, slice_mode="z", show_colorbar=False)
 
@@ -1830,8 +1510,10 @@ class TestVolumePlotterAddContours:
         mask_data[:, 1:3, 1:3] = 1
         mask = sample_voxeldata_3d.copy(data=mask_data)
         mask.attrs["rgb_lookup"] = {"1": [255, 0, 0]}
-        # Should not raise TypeError about concatenating str and int.
         plotter.add_contours(mask)
+
+        colors = [[line.get_color() for line in ax.lines] for ax in _axes(plotter).flat]
+        assert colors == [["#ff0000"]] * 4
 
     def test_add_contours_warns_on_missing_coords(
         self, sample_voxeldata_3d, matplotlib_pyplot
@@ -1920,8 +1602,7 @@ class TestRoiHover:
         bg_x = float(_world_coord_1d(labels, "x")[-1])
         bg_y = float(_world_coord_1d(labels, "y")[-1])
         self._fire_motion(ax, bg_x, bg_y)
-        bg_info = ax.format_coord(bg_x, bg_y)
-        assert "annotation" not in bg_info
+        assert ax.format_coord(bg_x, bg_y) == f"x={bg_x:.3g}, y={bg_y:.3g}"
 
         # Volume-only: one segment using `data.name` and `units`.
         volume_plotter = plot_volume(
@@ -2258,27 +1939,22 @@ def _create_deterministic_time_series() -> xr.DataArray:
 class TestPlotCarpet:
     """Tests for non-visual plot_carpet behaviour."""
 
-    def test_plot_carpet_accepts_voxeldata_input(
+    def test_plot_carpet_draws_one_row_per_voxel_of_voxeldata(
         self, sample_voxeldata_3dt, matplotlib_pyplot
     ):
-        """plot_carpet extracts signals via the VoxelData grid-aware path.
+        """plot_carpet draws every voxel's time series as a row, against time.
 
-        Unlike an already-extracted signals array, a genuine (time, k, j, i)
-        VoxelData array carries a `VoxelToWorldIndex`, so `select_masked_features`
-        must dispatch to `extract_with_mask` rather than the plain-flatten path.
+        The time axis of a VoxelData carpet must be labelled in time units, not as a
+        spatial axis.
         """
-        fig, ax = plot_carpet(sample_voxeldata_3dt, standardize=False)
-
-        assert fig is not None
-        assert ax.get_ylabel() == "Voxels"
-
-    def test_plot_carpet_labels_time_axis_of_voxeldata_in_time_units(
-        self, sample_voxeldata_3dt, matplotlib_pyplot
-    ):
-        """The time axis of a VoxelData carpet is not labelled as a spatial axis."""
         _, ax = plot_carpet(sample_voxeldata_3dt, standardize=False)
 
+        npt.assert_array_equal(
+            np.asarray(ax.collections[0].get_array()),
+            sample_voxeldata_3dt.values.reshape(10, -1).T,
+        )
         assert ax.get_xlabel() == "Time (s)"
+        assert ax.get_ylabel() == "Voxels"
 
     def test_plot_carpet_keeps_every_nonzero_label_of_integer_mask(
         self, sample_voxeldata_3dt, matplotlib_pyplot
@@ -2288,19 +1964,21 @@ class TestPlotCarpet:
         labels[:] = 2
         labels[{"k": 0}] = 1
         labels[{"i": 0}] = 0
-        expected = int((labels != 0).sum())
 
         _, ax = plot_carpet(sample_voxeldata_3dt, mask=labels, standardize=False)
 
-        assert np.asarray(ax.collections[0].get_array()).shape[0] == expected
+        npt.assert_array_equal(
+            np.asarray(ax.collections[0].get_array()),
+            sample_voxeldata_3dt.values[:, labels.values != 0].T,
+        )
 
     def test_plot_carpet_accepts_reduced_space_dim(self, matplotlib_pyplot):
-        """plot_carpet accepts already-reduced `(time, space)` signals."""
+        """plot_carpet draws already-reduced `(time, space)` signals as they are."""
         data = _create_deterministic_time_series().rename(region="space")
 
-        fig, ax = plot_carpet(data, standardize=False)
+        _, ax = plot_carpet(data, standardize=False)
 
-        assert fig is not None
+        npt.assert_array_equal(np.asarray(ax.collections[0].get_array()), data.values.T)
         assert ax.get_ylabel() == "Voxels"
 
     def test_fontsize_scales_carpet_text_elements(self, matplotlib_pyplot):

@@ -193,50 +193,39 @@ class TestValidation:
             ({"VolumeTiming": []}, "strictly increasing"),
             ({"VolumeTiming": [0, float("nan")]}, "finite"),
             (
-                {"VolumeTiming": [0, 1], "FrameAcquisitionDuration": 0.3, "DelayTime": 0},
+                {
+                    "VolumeTiming": [0, 1],
+                    "FrameAcquisitionDuration": 0.3,
+                    "DelayTime": 0,
+                },
                 "VolumeTiming and DelayTime are mutually exclusive",
             ),
             (
                 {"PlaneWaveAngles": [0], "VirtualSources": [[0, 0, -5]]},
                 "PlaneWaveAngles and VirtualSources are mutually exclusive",
             ),
-        ],
-    )
-    def test_invalid_metadata(self, metadata, message):
-        """Invalid values and mutually exclusive fields fail validation."""
-        with pytest.raises(ValidationError, match=message):
-            bids.validate_metadata(metadata)
-
-    def test_repetition_time_and_volume_timing_mutually_exclusive(self):
-        """Test that RepetitionTime and VolumeTiming cannot both be provided."""
-        with pytest.raises(ValidationError, match="mutually exclusive"):
-            bids.validate_metadata(
+            (
                 {
                     "RepetitionTime": 1.0,
                     "VolumeTiming": [0.0, 1.0, 2.0],
                     "FrameAcquisitionDuration": 0.5,
-                }
-            )
-
-    def test_volume_timing_requires_frame_acquisition_duration(self):
-        """Test that VolumeTiming requires FrameAcquisitionDuration without SliceTiming."""
-        with pytest.raises(
-            ValidationError, match="FrameAcquisitionDuration is REQUIRED"
-        ):
-            bids.validate_metadata({"VolumeTiming": [0.0, 1.0, 2.0]})
-
-    def test_repetition_time_forbids_frame_acquisition_duration(self):
-        """Test that RepetitionTime and FrameAcquisitionDuration cannot coexist."""
-        with pytest.raises(
-            ValidationError,
-            match="FrameAcquisitionDuration must not be provided",
-        ):
-            bids.validate_metadata(
-                {
-                    "RepetitionTime": 1.0,
-                    "FrameAcquisitionDuration": 0.5,
-                }
-            )
+                },
+                "RepetitionTime and VolumeTiming are mutually exclusive",
+            ),
+            (
+                {"VolumeTiming": [0.0, 1.0, 2.0]},
+                "FrameAcquisitionDuration is REQUIRED",
+            ),
+            (
+                {"RepetitionTime": 1.0, "FrameAcquisitionDuration": 0.5},
+                "FrameAcquisitionDuration must not be provided",
+            ),
+        ],
+    )
+    def test_invalid_metadata(self, metadata, message):
+        """Invalid values, mutually exclusive and missing timing fields fail."""
+        with pytest.raises(ValidationError, match=message):
+            bids.validate_metadata(metadata)
 
     def test_slice_timing_without_encoding_direction_warns(self):
         """Test that SliceTiming without SliceEncodingDirection warns."""
@@ -263,32 +252,30 @@ class TestValidation:
         """Test that format_validation_error produces clean messages."""
         from confusius.bids.validation import format_validation_error
 
-        try:
+        # The checks below used to sit in an `except` block, so a metadata dict that
+        # validated would have skipped them silently.
+        with pytest.raises(ValidationError) as exc_info:
             bids.validate_metadata({"VolumeTiming": [0.0, 1.0, 2.0]})
-        except ValidationError as e:
-            formatted = format_validation_error(e)
+        formatted = format_validation_error(exc_info.value)
 
-            # Should contain the error message
-            assert "FrameAcquisitionDuration is REQUIRED" in formatted
-            assert "__root__" not in formatted
-            # Should NOT contain verbose pydantic details
-            assert "type=value_error" not in formatted
-            assert "input_value=" not in formatted
-            assert "errors.pydantic.dev" not in formatted
+        assert "FrameAcquisitionDuration is REQUIRED" in formatted
+        assert "__root__" not in formatted
+        # Verbose pydantic details are stripped.
+        assert "type=value_error" not in formatted
+        assert "input_value=" not in formatted
+        assert "errors.pydantic.dev" not in formatted
 
     def test_format_validation_error_includes_field_name(self):
         """Formatted validation errors include the failing field location."""
         from confusius.bids.validation import format_validation_error
 
-        try:
+        with pytest.raises(ValidationError) as exc_info:
             bids.validate_metadata({"RepetitionTime": 1.0, "DelayAfterTrigger": -0.1})
-        except ValidationError as e:
-            formatted = format_validation_error(e)
+        formatted = format_validation_error(exc_info.value)
 
-            assert (
-                "DelayAfterTrigger: Input should be greater than or equal to 0"
-                in formatted
-            )
+        assert (
+            "DelayAfterTrigger: Input should be greater than or equal to 0" in formatted
+        )
 
 
 class TestSliceTimeCoordinate:
@@ -376,19 +363,25 @@ class TestSliceTimeCoordinate:
         np.testing.assert_array_equal(extracted_timing, slice_timing)
         assert direction == expected_direction
 
-    def test_extract_slice_timing_invalid_ndim(self):
-        """Test extraction rejects coordinates that are not 2D."""
-        coord = xr.DataArray(np.zeros(3), dims=["k"])
+    @pytest.mark.parametrize(
+        ("dims", "volume_times", "match"),
+        [
+            (("k",), [0.0], "must be 2D"),
+            (("pose", "k"), [0.0, 1.0], "must include a 'time' dimension"),
+            (("time", "phase"), [0.0, 1.0], "must have one of spatial dimensions"),
+            (("time", "k"), [[0.0], [1.0]], "volume_times must be 1D"),
+            (("time", "k"), [0.0, 1.0, 2.0], "volume_times length must match"),
+        ],
+        ids=["not-2d", "no-time", "unknown-sweep", "2d-volume-times", "length"],
+    )
+    def test_extract_slice_timing_rejects_invalid_inputs(
+        self, dims, volume_times, match
+    ):
+        """Extraction needs a (time, k/j/i) coordinate and one onset per volume."""
+        coord = xr.DataArray(np.zeros([2] * len(dims)), dims=dims)
 
-        with pytest.raises(ValueError, match="must be 2D"):
-            bids.create_bids_slice_timing_from_coordinate(coord, np.array([0.0]))
-
-    def test_extract_slice_timing_rejects_unknown_spatial_dimension(self):
-        """Test extraction rejects unknown spatial dimensions."""
-        coord = xr.DataArray(np.zeros((2, 3)), dims=["time", "phase"])
-
-        with pytest.raises(ValueError, match="must have one of spatial dimensions"):
-            bids.create_bids_slice_timing_from_coordinate(coord, np.array([0.0, 1.0]))
+        with pytest.raises(ValueError, match=match):
+            bids.create_bids_slice_timing_from_coordinate(coord, np.array(volume_times))
 
     def test_extract_slice_timing_rejects_inconsistent_relative_timings(self):
         """Extraction rejects 2D absolute slice_time when relative timing varies."""

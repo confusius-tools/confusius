@@ -90,8 +90,9 @@ class TestPlotNapari:
 
         for layer in layers:
             assert isinstance(layer, Image)
-            assert layer.contrast_limits[0] < 1.0
-            assert layer.contrast_limits[1] > 100.0
+            npt.assert_allclose(
+                layer.contrast_limits, (data.min().item(), data.max().item())
+            )
 
     @pytest.mark.parametrize("lazy", [False, True])
     def test_automatic_contrast_limits_span_data_range(
@@ -229,6 +230,89 @@ class TestPlotNapari:
         assert has_axis_aligned_voxel_to_world_index(layer.metadata["xarray"])
         viewer.close()
 
+    def test_sheared_volume_layer_spacing_comes_from_affine(self, make_napari_viewer):
+        """An oblique layer's world spacing is each world axis's affine scale.
+
+        The affine shears world z along `j`: `z = 10 + 0.4 k + 0.1 j`, `y = 20 +
+        0.3 j` and `x = 30 + 0.25 i`. World `z` and `y` are constant along the
+        trailing `i` axis, so differencing the dense world coordinates along it
+        would see zero spacing.
+        """
+        data = create_voxeldata(
+            np.arange(2 * 3 * 4, dtype=float).reshape(2, 3, 4),
+            dims=("k", "j", "i"),
+            voxel_to_world=np.array(
+                [
+                    [0.4, 0.1, 0.0, 10.0],
+                    [0.0, 0.3, 0.0, 20.0],
+                    [0.0, 0.0, 0.25, 30.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ]
+            ),
+        )
+
+        _, [layer] = plot_napari(
+            data,
+            viewer=make_napari_viewer(),
+            show_colorbar=False,
+            show_scale_bar=False,
+        )
+
+        npt.assert_allclose(layer.scale, [0.4, 0.3, 0.25])
+        npt.assert_allclose(layer.translate, [10.0, 20.0, 30.0])
+        # At z = 10.4, row `j` samples k = 1 - j / 4: k = 1, 0.75 and 0.5.
+        npt.assert_allclose(
+            np.asarray(layer.data)[1],
+            [[12, 13, 14, 15], [13, 14, 15, 16], [14, 15, 16, 17]],
+        )
+
+    @pytest.mark.parametrize(
+        ("k_labels", "voxel_to_world", "match"),
+        [
+            pytest.param(
+                [0, 1, 3],
+                [
+                    [0.4, 0.0, 0.1, 10.0],
+                    [0.1, 0.3, 0.0, 20.0],
+                    [0.0, 0.05, 0.25, 30.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ],
+                "'k' has no well-defined spacing",
+                id="irregular_dominant_voxel_dim",
+            ),
+            pytest.param(
+                [0, 1, 2],
+                [
+                    [0.4, 0.1, 0.0, 10.0],
+                    [0.2, 0.3, 0.0, 20.0],
+                    [0.0, 0.0, 0.0, 30.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ],
+                "'x' .* affine is singular along this axis",
+                id="singular_affine",
+            ),
+        ],
+    )
+    def test_oblique_volume_without_world_axis_spacing_raises(
+        self, make_napari_viewer, k_labels, voxel_to_world, match
+    ):
+        """An oblique volume whose world axis has no single spacing is rejected.
+
+        Irregular `k` labels dominating world `z` admit no single spacing, and an
+        affine that maps nothing onto world `x` has zero spacing along it.
+        """
+        data = attach_voxel_to_world_index(
+            xr.DataArray(
+                np.arange(3 * 3 * 4, dtype=float).reshape(3, 3, 4),
+                dims=["k", "j", "i"],
+                coords={"k": k_labels, "j": [0, 1, 2], "i": [0, 1, 2, 3]},
+            ),
+            np.array(voxel_to_world),
+        )
+
+        with pytest.raises(ValueError, match=match):
+            plot_napari(data, viewer=make_napari_viewer())
+
     def test_axis_aligned_voxel_to_world_uses_world_display_by_default(
         self, make_napari_viewer
     ):
@@ -261,7 +345,7 @@ class TestPlotNapari:
         """A dim without a coordinate uses scale=1.0 and translate=0.0."""
         da = sample_voxeldata_3d.expand_dims({"channel": 2})
         viewer = make_napari_viewer()
-        with pytest.warns(UserWarning):
+        with pytest.warns(UserWarning, match="'channel' has no coordinate"):
             _, [layer] = plot_napari(
                 da, viewer=viewer, show_colorbar=False, show_scale_bar=False
             )
@@ -380,6 +464,7 @@ class TestPlotNapari:
         viewer.close()
 
     def test_invalid_layer_type_raises(self, sample_voxeldata_3d) -> None:
+        """An unknown layer_type is rejected."""
         with pytest.raises(ValueError, match="Unknown layer_type"):
             plot_napari(sample_voxeldata_3d, layer_type="bogus")  # ty: ignore[invalid-argument-type]
 
@@ -403,6 +488,7 @@ class TestPlotNapari:
     def test_default_layer_type_follows_dtype(
         self, dtype, expected, api, make_napari_viewer
     ) -> None:
+        """Boolean and integer data become Labels layers, other data Image layers."""
         data = create_voxeldata(
             (np.arange(64).reshape(4, 4, 4) % 3).astype(dtype),
             dims=("k", "j", "i"),
@@ -442,7 +528,7 @@ class TestPlotNapari:
     def test_labels_colormap_from_cmap_norm_without_rgb_lookup(
         self, make_napari_viewer
     ) -> None:
-        # Without rgb_lookup, the colormap labels come from the data values.
+        """Without rgb_lookup, each label value takes its color from cmap and norm."""
         cmap = ListedColormap([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
         norm = BoundaryNorm([0.5, 1.5, 2.5], cmap.N)
         labels = create_voxeldata(
@@ -470,6 +556,7 @@ class TestPlotNapari:
     def test_non_uniform_spatial_coords_warn(
         self, sample_voxeldata_3d, make_napari_viewer
     ):
+        """Irregular voxel labels warn that napari uses their median spacing."""
         data = attach_voxel_to_world_index(
             sample_voxeldata_3d.assign_coords(j=[2, 3, 5, 6, 7, 9]),
             get_voxel_to_world_affine(sample_voxeldata_3d),
@@ -487,6 +574,7 @@ class TestPlotNapari:
     def test_image_attrs_cmap_is_forwarded(
         self, sample_voxeldata_3d, make_napari_viewer
     ):
+        """An Image layer uses the colormap named in data.attrs["cmap"]."""
         data = sample_voxeldata_3d.copy()
         data.attrs["cmap"] = "magma"
         viewer = make_napari_viewer()
@@ -503,6 +591,7 @@ class TestPlotNapari:
     def test_labels_without_viewer_create_one_and_cast_to_int(
         self, make_napari_viewer, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """Without a viewer, one is created and float labels are cast to integers."""
         # A single 2D slice: singleton `k` restored as a scalar coordinate, matching
         # what `.isel(k=0)` produces from a real 3D VoxelData array.
         labels = create_voxeldata(
@@ -523,7 +612,9 @@ class TestPlotNapari:
         )
 
         assert created_viewer is viewer
-        assert np.issubdtype(np.asarray(layer.data).dtype, np.integer)
+        layer_data = np.asarray(layer.data)
+        assert np.issubdtype(layer_data.dtype, np.integer)
+        npt.assert_array_equal(layer_data, [[[0, 1], [2, 0]]])
         viewer.close()
 
     def test_complex_data_warns_and_plots_magnitude(
@@ -575,9 +666,6 @@ class TestPlotNapari:
         assert np.all(np.diff(_world_coord_1d(result_da, "y")) > 0)
         assert np.all(np.diff(_world_coord_1d(result_da, "x")) > 0)
         viewer.close()
-
-    # Image comparison tests with pytest-mpl
-    # These generate baseline images for visual regression testing
 
     def test_napari_labels_hover_shows_roi_name(self, make_napari_viewer):
         """`plot_napari(layer_type='labels')` makes napari's status bar show ROI names.
@@ -804,6 +892,7 @@ class TestExtractLabelsFromLayer:
             extract_labels_from_layer(layer, sample_voxeldata_3d)
 
     def test_no_labels_raises(self, sample_voxeldata_3d, make_napari_viewer) -> None:
+        """An unpainted labels layer has no label map to extract."""
         viewer = make_napari_viewer()
         _, labels_layer = draw_napari_labels(
             sample_voxeldata_3d,
@@ -842,6 +931,7 @@ class TestExtractLabelsFromLayer:
     def test_preserves_spatial_coordinates(
         self, sample_roi_labels, make_napari_viewer
     ) -> None:
+        """The extracted label map has the reference's index-backed world coordinates."""
         viewer = make_napari_viewer()
         _, [labels_layer] = plot_napari(
             sample_roi_labels,

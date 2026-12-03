@@ -10,13 +10,28 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-CLI_PATH = REPO_ROOT / "tools" / "build_gallery.py"
 
 
-@pytest.mark.slow
-def test_cli_runs_to_completion_when_examples_dir_exists(tmp_path: Path) -> None:
-    """Running the CLI directly via `python tools/build_gallery.py` succeeds."""
-    # Build a sandboxed mini-project so we don't pollute the repo's cache.
+def _make_sandbox(tmp_path: Path, title: str = "Hello") -> tuple[Path, Path]:
+    """Build a mini-project with one example and a copy of the gallery tools.
+
+    The builder resolves its paths from its own location, so running the copied
+    script keeps every output and the cache inside `tmp_path`.
+
+    Parameters
+    ----------
+    tmp_path : pathlib.Path
+        Directory in which to create the sandbox.
+    title : str, default: "Hello"
+        Markdown title of the example.
+
+    Returns
+    -------
+    sandbox : pathlib.Path
+        Root of the mini-project.
+    examples : pathlib.Path
+        Its `docs/examples` directory.
+    """
     sandbox = tmp_path / "sandbox"
     examples = sandbox / "docs" / "examples"
     (examples / "_assets").mkdir(parents=True)
@@ -24,16 +39,19 @@ def test_cli_runs_to_completion_when_examples_dir_exists(tmp_path: Path) -> None
     (examples / "io").mkdir()
     (examples / "io" / "_section.md").write_text("## Input/Output\n\nIO.\n")
     (examples / "io" / "hello.py").write_text(
-        "# %% [markdown]\n# # Hello ┏\n\n# %%\nprint('hi')\n",
-        encoding="utf-8",
+        f"# %% [markdown]\n# # {title}\n\n# %%\nprint('hi')\n", encoding="utf-8"
     )
-
-    # Copy the CLI + tools/gallery into the sandbox so REPO_ROOT inside the
-    # script resolves to the sandbox.
     shutil.copytree(REPO_ROOT / "tools", sandbox / "tools")
-    # uv.lock is needed for the deps fingerprint helper but its content is
-    # irrelevant to this test; an empty one would also work.
+    # The deps fingerprint reads `uv.lock`, whose content is irrelevant here.
     (sandbox / "uv.lock").write_text("# placeholder\n")
+    return sandbox, examples
+
+
+@pytest.mark.slow
+def test_cli_runs_to_completion_when_examples_dir_exists(tmp_path: Path) -> None:
+    """Running the CLI directly via `python tools/build_gallery.py` succeeds."""
+    # A non-ASCII title checks that pages are read and written as UTF-8.
+    sandbox, examples = _make_sandbox(tmp_path, title="Hello ┏")
 
     proc = subprocess.run(
         [sys.executable, str(sandbox / "tools" / "build_gallery.py")],
@@ -47,22 +65,6 @@ def test_cli_runs_to_completion_when_examples_dir_exists(tmp_path: Path) -> None
     markdown = (examples / "_built" / "io" / "hello.md").read_text(encoding="utf-8")
     assert "# Hello ┏" in markdown
     assert (examples / "index.md").is_file()
-
-
-def _make_sandbox(tmp_path: Path) -> tuple[Path, Path]:
-    """Return a mini-project with one example and the CLI copied in."""
-    sandbox = tmp_path / "sandbox"
-    examples = sandbox / "docs" / "examples"
-    (examples / "_assets").mkdir(parents=True)
-    (examples / "_assets" / "default_thumb.png").write_bytes(b"\x89PNG\r\n")
-    (examples / "io").mkdir()
-    (examples / "io" / "_section.md").write_text("## Input/Output\n\nIO.\n")
-    (examples / "io" / "hello.py").write_text(
-        "# %% [markdown]\n# # Hello\n\n# %%\nprint('hi')\n", encoding="utf-8"
-    )
-    shutil.copytree(REPO_ROOT / "tools", sandbox / "tools")
-    (sandbox / "uv.lock").write_text("# placeholder\n")
-    return sandbox, examples
 
 
 def test_cli_no_run_renders_every_example_without_executing(tmp_path: Path) -> None:

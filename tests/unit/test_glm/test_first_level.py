@@ -1,14 +1,97 @@
 """Tests for confusius.glm.first_level."""
 
+from typing import Literal
+
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 import pytest
 import xarray as xr
+from nilearn.glm.contrasts import compute_contrast as nilearn_compute_contrast
+from nilearn.glm.contrasts import compute_fixed_effect_contrast
+from nilearn.glm.regression import ARModel as NilearnARModel
+from nilearn.glm.regression import OLSModel as NilearnOLSModel
+from nilearn.glm.regression import RegressionResults as NilearnRegressionResults
 from numpy.testing import assert_allclose
+from scipy.linalg import solve_toeplitz
 
 from confusius.glm import FirstLevelModel, make_first_level_design_matrix
-from confusius.glm._models import OLSModel
 from confusius.spatial import smooth_volume
+
+OutputType = Literal["zscore", "statistic", "pvalue", "effect", "variance"]
+"""Statistical map names accepted by `compute_contrast`."""
+
+
+def _fit_with_nilearn(
+    signals: npt.NDArray[np.floating], design: npt.NDArray[np.floating], ar_order: int
+) -> tuple[npt.NDArray[np.int_], dict[int, NilearnRegressionResults]]:
+    """Fit every voxel separately with nilearn's regression models.
+
+    `nilearn.glm.first_level.run_glm` is not used for AR models: it estimates the
+    autocovariance with the unbiased `1 / (n - lag)` normalization and then bins the
+    coefficients, while ConfUSIus uses the biased Yule-Walker estimate without
+    binning. The AR coefficients are therefore estimated here with a naive per-voxel
+    Yule-Walker solve, and only the whitened fit is delegated to nilearn.
+
+    Parameters
+    ----------
+    signals : (n_volumes, n_voxels) numpy.ndarray
+        Voxel time series.
+    design : (n_volumes, n_regressors) numpy.ndarray
+        Design matrix.
+    ar_order : int
+        AR order of the noise model; `0` fits plain OLS.
+
+    Returns
+    -------
+    labels : (n_voxels,) numpy.ndarray
+        Voxel indices, used as nilearn result labels.
+    results : dict[int, nilearn.glm.regression.RegressionResults]
+        One-voxel nilearn results, keyed by voxel index.
+    """
+    n_volumes, n_voxels = signals.shape
+    residuals = signals - design @ np.linalg.lstsq(design, signals, rcond=None)[0]
+    residuals -= residuals.mean(axis=0)
+    results = {}
+    for voxel in range(n_voxels):
+        if ar_order == 0:
+            model = NilearnOLSModel(design)
+        else:
+            series = residuals[:, voxel]
+            autocovariance = np.array(
+                [
+                    series[: n_volumes - lag] @ series[lag:] / n_volumes
+                    for lag in range(ar_order + 1)
+                ]
+            )
+            rho = solve_toeplitz(autocovariance[:-1], autocovariance[1:])
+            model = NilearnARModel(design, rho)
+        results[voxel] = model.fit(signals[:, [voxel]])
+    return np.arange(n_voxels), results
+
+
+def _gather_nilearn_results(
+    results: dict[int, NilearnRegressionResults], attribute: str
+) -> npt.NDArray[np.floating]:
+    """Concatenate an attribute of one-voxel nilearn results along the voxel axis.
+
+    Parameters
+    ----------
+    results : dict[int, nilearn.glm.regression.RegressionResults]
+        One-voxel results, keyed by voxel index in voxel order.
+    attribute : str
+        Name of the per-voxel result attribute, whose last axis is the voxel axis.
+
+    Returns
+    -------
+    numpy.ndarray
+        Attribute values of all voxels.
+    """
+    return np.concatenate(
+        [np.asarray(getattr(result, attribute)) for result in results.values()],
+        axis=-1,
+    )
+
 
 # -----------------------------------------------------------------------------
 # FirstLevelModel: fitting
@@ -38,20 +121,30 @@ class TestFirstLevelModelFit:
 
         assert ("Fitting runs" in capsys.readouterr().out) is show_progress
 
-    def test_fit_2d_spatial(self, fusi_data_2d, events):
-        """Fitting a singleton-k `(time, k, j, i)` array yields a contrast map with
-        the same spatial dims and shape."""
+    def test_fit_2d_spatial_matches_nilearn(self, fusi_data_2d, events):
+        """A `(time, j, i)` array gains a singleton `k` and keeps nilearn's z-scores."""
         model = FirstLevelModel(noise_model="ols")
         model.fit(fusi_data_2d, events=events)
+        design = model.design_matrices_[0]
         z_map = model.compute_contrast("A - B")
+
+        labels, results = _fit_with_nilearn(
+            fusi_data_2d.values.reshape(fusi_data_2d.sizes["time"], -1),
+            design.to_numpy(),
+            ar_order=0,
+        )
+        contrast = (design.columns == "A").astype(float) - (design.columns == "B")
+        expected = nilearn_compute_contrast(labels, results, contrast, "t").z_score()
+
         assert z_map.dims == ("k", "j", "i")
-        assert z_map.shape == (1, 5, 6)
+        assert_allclose(z_map.values, expected.reshape(1, 5, 6), rtol=1e-10)
 
     def test_minimize_memory_strips_diagnostic_fields(self, fusi_data, events):
         """minimize_memory=True drops Y/whitened_Y/whitened_residuals/model post-fit.
 
-        Contrast-relevant fields (theta, cov, dispersion, df_residuals) must
-        survive so contrasts still work; diagnostic accessors raise.
+        Contrast-relevant fields are kept (see
+        `test_perfectly_fitted_voxels_keep_finite_statistics` for the contrast maps);
+        diagnostic accessors raise.
         """
         model = FirstLevelModel(noise_model="ols", minimize_memory=True)
         model.fit(fusi_data, events=events)
@@ -60,10 +153,6 @@ class TestFirstLevelModelFit:
         assert results.whitened_Y is None
         assert results.whitened_residuals is None
         assert results.model is None
-        assert results.theta is not None
-        # Contrast still works after stripping.
-        z_map = model.compute_contrast("A - B")
-        assert np.all(np.isfinite(z_map.values))
         # Diagnostic accessors raise an informative error.
         with pytest.raises(RuntimeError, match="minimize_memory"):
             _ = results.residuals
@@ -72,15 +161,39 @@ class TestFirstLevelModelFit:
         with pytest.raises(RuntimeError, match="minimize_memory"):
             _ = results.sse
 
-    def test_minimize_memory_false_keeps_fields(self, fusi_data, events):
-        """minimize_memory=False keeps the full RegressionResults."""
-        model = FirstLevelModel(noise_model="ols", minimize_memory=False)
+    @pytest.mark.parametrize(("noise_model", "ar_order"), [("ols", 0), ("ar1", 1)])
+    def test_regression_results_match_nilearn(
+        self, fusi_data, events, noise_model, ar_order
+    ):
+        """With minimize_memory=False, every fitted quantity matches nilearn's fit."""
+        model = FirstLevelModel(noise_model=noise_model, minimize_memory=False)
         model.fit(fusi_data, events=events)
         results = model.results_[0]
-        assert results.Y is not None
-        assert results.whitened_residuals is not None
-        # Diagnostic accessors work.
-        assert np.all(np.isfinite(results.residuals))
+        design = model.design_matrices_[0].to_numpy()
+        signals = fusi_data.values.reshape(fusi_data.sizes["time"], -1)
+        _, expected = _fit_with_nilearn(signals, design, ar_order)
+
+        assert results.df_model == design.shape[1]
+        assert results.df_residuals == fusi_data.sizes["time"] - design.shape[1]
+        # nilearn predicts with the whitened design; ConfUSIus predicts in signal
+        # space, so predictions and residuals are rebuilt from nilearn's parameters.
+        predicted = design @ _gather_nilearn_results(expected, "theta")
+        assert_allclose(results.predicted, predicted, rtol=1e-10, atol=1e-12)
+        assert_allclose(results.residuals, signals - predicted, rtol=1e-10, atol=1e-12)
+        for name, nilearn_name in [
+            ("theta", "theta"),
+            ("whitened_residuals", "whitened_residuals"),
+            ("dispersion", "dispersion"),
+            ("sse", "SSE"),
+            ("mse", "MSE"),
+        ]:
+            assert_allclose(
+                getattr(results, name),
+                _gather_nilearn_results(expected, nilearn_name),
+                rtol=1e-10,
+                atol=1e-12,
+                err_msg=name,
+            )
 
     @pytest.mark.parametrize("noise_model", ["ols", "ar1"])
     def test_perfectly_fitted_voxels_keep_finite_statistics(
@@ -210,17 +323,41 @@ class TestFirstLevelModelFit:
         assert_allclose(z_map.coords["y"].values, fusi_data.coords["y"].values)
         assert_allclose(z_map.coords["x"].values, fusi_data.coords["x"].values)
 
-    def test_fit_with_mask_sets_outside_voxels_to_zero(self, fusi_data, events):
-        """Mask limits fitted voxels and keeps full output geometry."""
+    @pytest.mark.parametrize(
+        ("contrast", "stat_type", "output_type"),
+        [
+            ("A", "t", "zscore"),
+            (np.eye(2), "F", "effect"),
+        ],
+        ids=["t-zscore", "F-effect"],
+    )
+    def test_masked_fit_matches_unmasked_inside_and_is_zero_outside(
+        self, fusi_data, events, contrast, stat_type, output_type
+    ):
+        """Masked maps keep the full geometry, including F effects' `contrast_dim`.
+
+        OLS fits voxels independently, so masked voxels match the unmasked fit.
+        """
         mask = xr.zeros_like(fusi_data.isel(time=0, drop=True), dtype=bool)
-        mask.values[0, :, :] = True
+        mask.values[:, 0, :] = True
+        mask.values[1, 1, 2] = True
 
-        model = FirstLevelModel(noise_model="ols", mask=mask)
-        model.fit(fusi_data, events=events)
-        z_map = model.compute_contrast("A")
+        maps = []
+        for model_mask in (mask, None):
+            model = FirstLevelModel(noise_model="ols", mask=model_mask)
+            model.fit(fusi_data, events=events)
+            maps.append(
+                model.compute_contrast(
+                    contrast, stat_type=stat_type, output_type=output_type
+                )
+            )
+        masked, unmasked = maps
 
-        outside = z_map.where(~mask, other=np.nan)
-        np.testing.assert_array_equal(np.nan_to_num(outside.values), 0.0)
+        assert masked.dims == unmasked.dims
+        assert_allclose(
+            masked.where(mask).values, unmasked.where(mask).values, rtol=1e-12
+        )
+        np.testing.assert_array_equal(masked.where(~mask, 0.0).values, 0.0)
 
     def test_fit_with_frameless_mask_keeps_data_named_affines(self, fusi_data, events):
         """Contrast maps keep the data's named frames when the mask carries none."""
@@ -236,26 +373,6 @@ class TestFirstLevelModelFit:
 
         assert list(z_map.vd.affines) == ["world_to_brain"]
         assert_allclose(z_map.vd.affines["world_to_brain"], frame)
-
-    def test_masked_f_contrast_effect_keeps_contrast_dim(self, fusi_data, events):
-        """Masked F-contrast effect maps keep `contrast_dim` and zero-fill outside mask."""
-        mask = xr.zeros_like(fusi_data.isel(time=0, drop=True), dtype=bool)
-        mask.values[:, 0, :] = True
-
-        model = FirstLevelModel(noise_model="ols", mask=mask)
-        model.fit(fusi_data, events=events)
-        dm = model.design_matrices_[0]
-        a_idx = list(dm.columns).index("A")
-        b_idx = list(dm.columns).index("B")
-        c = np.zeros((2, len(dm.columns)))
-        c[0, a_idx] = 1.0
-        c[1, b_idx] = 1.0
-
-        e_map = model.compute_contrast(c, stat_type="F", output_type="effect")
-
-        assert e_map.dims == ("contrast_dim", "k", "j", "i")
-        outside = e_map.where(~mask, other=np.nan)
-        np.testing.assert_array_equal(np.nan_to_num(outside.values), 0.0)
 
     def test_intersect_attrs_propagated_across_runs(self, fusi_data, events):
         """Attributes equal across all runs propagate to the contrast map."""
@@ -319,13 +436,24 @@ class TestFirstLevelModelContrast:
         assert_allclose(z_string.values, z_array.values, rtol=1e-12)
         assert z_string.dims == ("k", "j", "i")
 
-    def test_output_type_pvalue_in_unit_interval(self):
-        p_map = self.model.compute_contrast("A", output_type="pvalue")
-        assert np.all((p_map.values >= 0) & (p_map.values <= 1))
+    def test_invalid_contrast_expression_raises(self):
+        """Expressions naming a column absent from the design are rejected."""
+        with pytest.raises(ValueError, match="Could not evaluate"):
+            self.model.compute_contrast("A - missing")
 
-    def test_output_type_variance_non_negative(self):
-        v_map = self.model.compute_contrast("A", output_type="variance")
-        assert np.all(v_map.values >= 0)
+    def test_single_row_matrix_t_contrast_matches_vector(self):
+        """A `(1, n_regressors)` t-contrast gives the same map as the 1D vector."""
+        vector = np.array([1.0, -1.0])
+        assert_allclose(
+            self.model.compute_contrast(vector[np.newaxis, :]).values,
+            self.model.compute_contrast(vector).values,
+            rtol=1e-12,
+        )
+
+    def test_multi_row_t_contrast_raises(self):
+        """A t-contrast must have a single row."""
+        with pytest.raises(ValueError, match="single row"):
+            self.model.compute_contrast(np.eye(2), stat_type="t")
 
     def test_short_contrast_vector_is_zero_padded(self):
         """A 1D contrast shorter than the design is zero-padded; the result
@@ -346,40 +474,88 @@ class TestFirstLevelModelContrast:
             self.model.compute_contrast("A", output_type="invalid")  # ty: ignore[invalid-argument-type]
 
 
+@pytest.mark.parametrize(
+    ("expression", "columns", "expected"),
+    [
+        ("stim_A", ["stim_A", "stim_B", "constant"], [1.0, 0.0, 0.0]),
+        ("stim_A - stim_B", ["stim_A", "stim_B", "constant"], [1.0, -1.0, 0.0]),
+        ("stim_A + stim_B", ["stim_A", "stim_B", "constant"], [1.0, 1.0, 0.0]),
+        # Mixed weighting and grouping (mirrors nilearn's parametrized case).
+        (
+            "face / 10 + (window - face) * 2 - house",
+            ["a", "face", "xy_z", "house", "window"],
+            [0.0, -1.9, 0.0, -1.0, 2.0],
+        ),
+        ("column_1", ["column_1"], [1.0]),
+    ],
+)
+def test_contrast_expression_matches_numeric_vector(
+    fusi_data, rng, expression, columns, expected
+):
+    """An expression over design columns gives the effect of its numeric vector.
+
+    The effect is linear in the contrast, and the random design makes the fitted
+    parameters full rank, so equal effect maps imply equal contrast vectors.
+    """
+    design = pd.DataFrame(
+        rng.standard_normal((fusi_data.sizes["time"], len(columns))), columns=columns
+    )
+    model = FirstLevelModel(noise_model="ols").fit(fusi_data, design_matrices=design)
+
+    assert_allclose(
+        model.compute_contrast(expression, output_type="effect").values,
+        model.compute_contrast(np.array(expected), output_type="effect").values,
+        rtol=1e-12,
+        atol=1e-15,
+    )
+
+
 class TestFirstLevelModelContrastMultiRun:
     """Test fixed-effects contrast combination across runs."""
 
-    def test_multi_run_effect_is_pooled_average(
-        self, rng, frame_times, events, make_glm_test_dataarray
+    def test_multi_run_contrast_matches_nilearn_fixed_effects(
+        self, rng, fusi_data, events
     ):
-        """Multi-run effect_size is the pooled fixed-effects average, not the sum.
+        """Multi-run maps match nilearn's fixed-effects contrast.
 
-        Subjects with more runs would contribute proportionally larger
-        effect/variance maps to second-level inputs if `compute_contrast` did
-        not divide by `n_runs` after summing.
+        The effect is the average of the runs, not their sum: subjects with more runs
+        would otherwise contribute proportionally larger effect and variance maps to
+        second-level inputs.
         """
-        data1 = make_glm_test_dataarray(
-            rng.standard_normal((200, 2, 3, 4)),
-            ("time", "k", "j", "i"),
-            time=frame_times,
-        )
-        data2 = make_glm_test_dataarray(
-            rng.standard_normal((200, 2, 3, 4)),
-            ("time", "k", "j", "i"),
-            time=frame_times,
-        )
-        single = FirstLevelModel(noise_model="ols")
-        single.fit(data1, events=events)
-        e_single = single.compute_contrast("A - B", output_type="effect").values
+        runs = [fusi_data, fusi_data.copy(data=rng.standard_normal(fusi_data.shape))]
+        model = FirstLevelModel(noise_model="ols")
+        model.fit(runs, events=[events, events])
+        design = model.design_matrices_[0]
+        contrast = (design.columns == "A").astype(float) - (design.columns == "B")
 
-        multi = FirstLevelModel(noise_model="ols")
-        multi.fit([data1, data2], events=[events, events])
-        e_multi = multi.compute_contrast("A - B", output_type="effect").values
+        fits = [
+            _fit_with_nilearn(
+                run.values.reshape(run.sizes["time"], -1),
+                design.to_numpy(),
+                ar_order=0,
+            )
+            for run in runs
+        ]
+        expected = compute_fixed_effect_contrast(
+            [labels for labels, _ in fits],
+            [results for _, results in fits],
+            [contrast, contrast],
+            "t",
+        )
 
-        # Without averaging the multi-run effect would be roughly twice as
-        # large as a single-run effect; with averaging it stays on the same
-        # scale (mean of two unbiased estimates).
-        assert np.median(np.abs(e_multi)) < 1.5 * np.median(np.abs(e_single))
+        expected_maps: list[tuple[OutputType, npt.ArrayLike]] = [
+            ("effect", expected.effect_size()),
+            ("variance", expected.effect_variance()),
+            ("statistic", expected.stat()),
+            ("zscore", expected.z_score()),
+        ]
+        for output_type, expected_map in expected_maps:
+            assert_allclose(
+                model.compute_contrast("A - B", output_type=output_type).values,
+                np.reshape(expected_map, fusi_data.shape[1:]),
+                rtol=1e-10,
+                err_msg=output_type,
+            )
 
     def test_multi_run_per_run_confounds_pass_through(
         self, rng, frame_times, events, make_glm_test_dataarray
@@ -444,20 +620,6 @@ class TestFirstLevelModelFContrast:
         self.model = FirstLevelModel(noise_model="ols")
         self.model.fit(fusi_data, events=events)
 
-    def test_f_contrast_effect_has_contrast_dim_axis(self):
-        """F-contrast `output_type="effect"` returns a `(contrast_dim, *spatial)`
-        array, not a scalar effect — the components must remain accessible
-        for downstream inspection."""
-        dm = self.model.design_matrices_[0]
-        a_idx = list(dm.columns).index("A")
-        b_idx = list(dm.columns).index("B")
-        c = np.zeros((2, len(dm.columns)))
-        c[0, a_idx] = 1.0
-        c[1, b_idx] = 1.0
-        e_map = self.model.compute_contrast(c, stat_type="F", output_type="effect")
-        assert e_map.dims == ("contrast_dim", "k", "j", "i")
-        assert e_map.shape == (2, 2, 3, 4)
-
     def test_2d_contrast_is_zero_padded(self):
         """A 2D contrast narrower than the design is zero-padded; the result
         must equal the manually-padded contrast, not just match in shape."""
@@ -471,78 +633,161 @@ class TestFirstLevelModelFContrast:
 
         assert_allclose(z_short, z_padded, rtol=1e-12, atol=1e-12)
 
-    def test_f_contrast_matches_underlying_quadratic_form(self):
-        """F-contrast statistic matches the proper quadratic form.
-
-        Regression test: an earlier implementation reduced the per-voxel
-        contrast covariance to the mean of its diagonal, which only happens
-        to be correct for orthogonal designs. A non-axis-aligned contrast on
-        non-orthogonal columns exposes the bug.
-        """
-        dm = self.model.design_matrices_[0]
-        a = list(dm.columns).index("A")
-        b = list(dm.columns).index("B")
-        # Non-axis-aligned 2-row contrast — rows are not orthogonal in design space.
-        c = np.zeros((2, len(dm.columns)))
-        c[0, a] = 1.0
-        c[0, b] = 1.0
-        c[1, a] = 1.0
-        c[1, b] = -1.0
-
-        stat_map = self.model.compute_contrast(
-            c, stat_type="F", output_type="statistic"
-        )
-
-        # Independent reference: pull theta/cov/dispersion from the fitted
-        # results and compute F = ctheta' · invcov · ctheta / (q · dispersion)
-        # voxelwise without going through the contrast wrapper.
-        results = self.model.results_[0]
-        ctheta = c @ results.theta  # (q, V)
-        cov_q = c @ results.cov @ c.T  # (q, q)
-        invcov = np.linalg.inv(cov_q)
-        f_expected = np.einsum("qv,qp,pv->v", ctheta, invcov, ctheta) / (
-            2 * results.dispersion
-        )
-        assert_allclose(stat_map.values.ravel(), f_expected, rtol=1e-10, atol=1e-12)
-
 
 # -----------------------------------------------------------------------------
-# FirstLevelModel: reference check against manual computation
+# FirstLevelModel: reference check against nilearn
 # -----------------------------------------------------------------------------
 
 
 class TestFirstLevelModelReference:
-    """Verify FirstLevelModel produces the same results as manual low-level usage."""
+    """Verify FirstLevelModel against nilearn's GLM."""
 
-    def test_matches_manual_ols(self, fusi_data, events, frame_times):
-        # Fit via FirstLevelModel.
-        model = FirstLevelModel(noise_model="ols", drift_model="cosine")
+    @pytest.mark.parametrize(
+        ("noise_model", "ar_order"), [("ols", 0), ("ar1", 1), ("AR2", 2)]
+    )
+    @pytest.mark.parametrize("stat_type", ["t", "F"])
+    def test_contrast_maps_match_nilearn(
+        self, fusi_data, events, noise_model, ar_order, stat_type
+    ):
+        """Effect, variance, statistic, z-score and p-value maps match nilearn.
+
+        The F contrast's rows are not orthogonal in design space: an earlier
+        implementation reduced the contrast covariance to the mean of its diagonal,
+        which is only correct for orthogonal designs. The noise model name is
+        case-insensitive.
+        """
+        model = FirstLevelModel(noise_model=noise_model)
         model.fit(fusi_data, events=events)
-        z_map_auto = model.compute_contrast("A - B")
+        design = model.design_matrices_[0]
+        a = (design.columns == "A").astype(float)
+        b = (design.columns == "B").astype(float)
+        contrast = a - b if stat_type == "t" else np.stack([a + b, a - b])
 
-        # Manual computation.
-        dm = make_first_level_design_matrix(
-            frame_times, events=events, drift_model="cosine"
+        labels, results = _fit_with_nilearn(
+            fusi_data.values.reshape(fusi_data.sizes["time"], -1),
+            design.to_numpy(),
+            ar_order,
         )
-        spatial_dims = tuple(str(d) for d in fusi_data.dims if d != "time")
-        flat = fusi_data.stack(space=spatial_dims).transpose("time", "space").values
-        ols = OLSModel(dm.to_numpy(dtype=np.float64))
-        results = ols.fit(flat)
+        expected = nilearn_compute_contrast(labels, results, contrast, stat_type)
+        spatial_shape = fusi_data.shape[1:]
 
-        from confusius.glm._contrasts import Contrast
-        from confusius.glm._utils import expression_to_contrast_vector
+        expected_maps: list[tuple[OutputType, npt.ArrayLike]] = [
+            ("variance", expected.effect_variance()),
+            ("statistic", expected.stat()),
+            ("zscore", expected.z_score()),
+            ("pvalue", expected.p_value()),
+        ]
+        for output_type, expected_map in expected_maps:
+            actual = model.compute_contrast(
+                contrast, stat_type=stat_type, output_type=output_type
+            )
+            assert actual.dims == ("k", "j", "i")
+            assert_allclose(
+                actual.values,
+                np.reshape(expected_map, spatial_shape),
+                rtol=1e-10,
+                err_msg=output_type,
+            )
 
-        cvec = expression_to_contrast_vector("A - B", list(dm.columns))
-        t_res = results.compute_t_contrast(cvec)
-        contrast = Contrast.from_estimate(
-            effect=np.atleast_1d(t_res["effect"]),
-            variance=np.atleast_1d(t_res["sd"]) ** 2,
-            dof=float(t_res["df_den"]),
-            stat_type="t",
+        effect = model.compute_contrast(
+            contrast, stat_type=stat_type, output_type="effect"
         )
-        z_manual = contrast.zscore.reshape(2, 3, 4)
+        if stat_type == "t":
+            assert effect.dims == ("k", "j", "i")
+            assert_allclose(
+                effect.values, expected.effect_size().reshape(spatial_shape), rtol=1e-10
+            )
+        else:
+            # The F effect is whitened by a square root of the inverse contrast
+            # covariance (Cholesky here, `sqrtm` in nilearn), so only its norm is
+            # defined.
+            assert effect.dims == ("contrast_dim", "k", "j", "i")
+            assert_allclose(
+                (effect**2).sum("contrast_dim").values,
+                (expected.effect_size() ** 2).sum(axis=0).reshape(spatial_shape),
+                rtol=1e-10,
+            )
 
-        assert_allclose(z_map_auto.values, z_manual, rtol=1e-10)
+    @pytest.mark.parametrize(("noise_model", "ar_order"), [("ols", 0), ("ar1", 1)])
+    def test_rank_deficient_design_uses_rank_degrees_of_freedom(
+        self, fusi_data, frame_times, events, noise_model, ar_order
+    ):
+        """A collinear regressor reduces the model rank, and the residual variance of
+        estimable contrasts is normalized by `n_volumes - rank`.
+
+        nilearn's parameters and their covariance are the reference, but its
+        dispersion divides by `n_volumes - n_regressors` even for rank-deficient
+        designs, so the variance is rebuilt from its residual sum of squares.
+        """
+        design = make_first_level_design_matrix(frame_times, events=events)
+        design.insert(2, "A_plus_B", design["A"] + design["B"])
+        model = FirstLevelModel(noise_model=noise_model)
+        model.fit(fusi_data, design_matrices=design)
+
+        _, results = _fit_with_nilearn(
+            fusi_data.values.reshape(fusi_data.sizes["time"], -1),
+            design.to_numpy(),
+            ar_order,
+        )
+        contrast = (design.columns == "A").astype(float) - (design.columns == "B")
+        df_residuals = fusi_data.sizes["time"] - (design.shape[1] - 1)
+        effect = np.array(
+            [contrast @ result.theta[:, 0] for result in results.values()]
+        )
+        variance = np.array(
+            [
+                contrast @ result.cov @ contrast * result.SSE[0] / df_residuals
+                for result in results.values()
+            ]
+        )
+
+        assert model.results_[0].df_residuals == df_residuals
+        spatial_shape = fusi_data.shape[1:]
+        expected_maps: list[tuple[OutputType, npt.ArrayLike]] = [
+            ("effect", effect),
+            ("variance", variance),
+            ("statistic", effect / np.sqrt(variance)),
+        ]
+        for output_type, expected in expected_maps:
+            assert_allclose(
+                model.compute_contrast("A - B", output_type=output_type).values,
+                np.reshape(expected, spatial_shape),
+                rtol=1e-9,
+                err_msg=output_type,
+            )
+
+    @pytest.mark.parametrize("noise_model", ["ols", "ar1"])
+    def test_saturated_design_has_undefined_variance(
+        self, rng, make_glm_test_dataarray, noise_model
+    ):
+        """A design with one regressor per volume leaves no residual degrees of
+        freedom: effects are the exact solution, variance-based maps are NaN."""
+        n_volumes = 6
+        data = make_glm_test_dataarray(
+            rng.standard_normal((n_volumes, 2, 3, 4)),
+            ("time", "k", "j", "i"),
+            time=np.arange(n_volumes) * 0.5,
+        )
+        design = pd.DataFrame(
+            rng.standard_normal((n_volumes, n_volumes)),
+            columns=[f"regressor_{index}" for index in range(n_volumes)],
+        )
+        model = FirstLevelModel(noise_model=noise_model).fit(
+            data, design_matrices=design
+        )
+        contrast = np.eye(n_volumes)[0]
+
+        assert model.results_[0].df_residuals == 0
+        exact = np.linalg.solve(design.to_numpy(), data.values.reshape(n_volumes, -1))
+        assert_allclose(
+            model.compute_contrast(contrast, output_type="effect").values,
+            exact[0].reshape(2, 3, 4),
+            rtol=1e-8,
+        )
+        for output_type in ("variance", "statistic", "zscore", "pvalue"):
+            assert np.all(
+                np.isnan(model.compute_contrast(contrast, output_type=output_type))
+            )
 
     def test_multipose_matches_per_pose_fit(self, fusi_data_pose, events):
         """Fitting `(time, pose, k, j, i)` data matches fitting each pose slice
@@ -581,11 +826,6 @@ class TestFirstLevelModelErrors:
         model = FirstLevelModel(noise_model="ols")
         with pytest.raises(ValueError, match="not fitted"):
             model.compute_contrast("A")
-
-    def test_invalid_noise_model_raises(self, fusi_data, events):
-        model = FirstLevelModel(noise_model="invalid")
-        with pytest.raises(ValueError, match="noise_model"):
-            model.fit(fusi_data, events=events)
 
     def test_mismatched_run_count_raises(self, fusi_data, events):
         model = FirstLevelModel(noise_model="ols")
@@ -768,17 +1008,6 @@ class TestFirstLevelModelErrors:
 # -----------------------------------------------------------------------------
 # FirstLevelModel: noise model public validation
 # -----------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("noise_model", ["ar2", "AR1"])
-def test_ar_noise_models_fit_and_contrast(noise_model, fusi_data, events):
-    """Supported AR noise models work through the public fit/contrast seam."""
-    model = FirstLevelModel(noise_model=noise_model)
-
-    model.fit(fusi_data, events=events)
-    z_map = model.compute_contrast("A - B")
-
-    assert np.all(np.isfinite(z_map.values))
 
 
 @pytest.mark.parametrize("noise_model", ["invalid", "arfoo", "garch", "ar0"])

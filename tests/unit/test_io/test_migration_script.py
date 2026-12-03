@@ -14,7 +14,10 @@ from confusius.io import load_atlas, save_atlas
 from confusius.io.loadsave import load, save
 
 SCRIPT = Path(__file__).parents[3] / "docs" / "downloads" / "migrate_voxeldata_zarr.py"
+"""Migration script linked from the changelog for users to download."""
+
 FRAME = np.diag([2.0, 2.0, 2.0, 1.0])
+"""Named frame written in the legacy `attrs["affines"]` layout."""
 
 
 def downgrade(path: Path, frame_owner: str, *, atlas: bool = False) -> None:

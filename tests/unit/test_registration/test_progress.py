@@ -4,64 +4,72 @@ import builtins
 import sys
 import types
 
-import matplotlib
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 import SimpleITK as sitk
+from numpy.testing import assert_allclose, assert_array_equal
 
-matplotlib.use("Agg")
+from confusius.registration.progress import MatplotlibRegistrationProgressPlotter
+from confusius.registration.volume import register_volume
 
-from confusius.registration.progress import (
-    MatplotlibRegistrationProgressPlotter,
-)
 
-# ---------------------------------------------------------------------------
-# Helper fixtures
-# ---------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def _close_figures():
+    """Close the figures each test opens, so they do not accumulate."""
+    yield
+    plt.close("all")
+
+
+def _make_image(arr: np.ndarray) -> sitk.Image:
+    """Wrap `arr` as a SimpleITK image whose first index axis is `arr`'s first axis.
+
+    Parameters
+    ----------
+    arr : numpy.ndarray
+        3D array; its first axis is the composite's slice axis.
+
+    Returns
+    -------
+    SimpleITK.Image
+        Image with unit spacing.
+    """
+    return sitk.GetImageFromArray(arr.astype(np.float32).T)
 
 
 @pytest.fixture
-def fixed_img_3d():
-    """Small 3D SimpleITK image with a bright cube."""
+def fixed_arr_3d():
+    """Small 3D array with a bright 2-voxel cube in slices 3 and 4."""
     arr = np.zeros((8, 8, 8), dtype=np.float32)
     arr[3:5, 3:5, 3:5] = 1.0
-    img = sitk.GetImageFromArray(arr.T)
-    img.SetSpacing((1.0, 1.0, 1.0))
-    return img
+    return arr
 
 
 @pytest.fixture
-def moving_img_3d(fixed_img_3d):
-    """Same 3D image shifted by one voxel."""
-    arr = sitk.GetArrayFromImage(fixed_img_3d).T
-    shifted = np.roll(arr, 1, axis=0).astype(np.float32)
-    img = sitk.GetImageFromArray(shifted.T)
-    img.SetSpacing(fixed_img_3d.GetSpacing())
-    return img
+def fixed_img_3d(fixed_arr_3d):
+    """SimpleITK image of `fixed_arr_3d`."""
+    return _make_image(fixed_arr_3d)
 
 
 @pytest.fixture
-def fixed_img_many_slices():
-    """3D SimpleITK image with more slices (20) than the default plotting cap."""
-    arr = np.zeros((20, 4, 4), dtype=np.float32)
-    arr[:, 1:3, 1:3] = 1.0
-    img = sitk.GetImageFromArray(arr.T)
-    img.SetSpacing((1.0, 1.0, 1.0))
-    return img
+def moving_img_3d(fixed_arr_3d):
+    """`fixed_img_3d` shifted by one slice."""
+    return _make_image(np.roll(fixed_arr_3d, 1, axis=0))
 
 
-@pytest.fixture
-def moving_img_many_slices(fixed_img_many_slices):
-    """Same many-slice image shifted by one voxel."""
-    arr = sitk.GetArrayFromImage(fixed_img_many_slices).T
-    shifted = np.roll(arr, 1, axis=0).astype(np.float32)
-    img = sitk.GetImageFromArray(shifted.T)
-    img.SetSpacing(fixed_img_many_slices.GetSpacing())
-    return img
+def _make_registration_method(offset=(0.0, 0.0, 0.0)):
+    """Return a minimally configured ImageRegistrationMethod.
 
+    Parameters
+    ----------
+    offset : tuple of float, default: (0.0, 0.0, 0.0)
+        Offset of the initial translation, in SimpleITK index-axis order.
 
-def _make_registration_method():
-    """Return a minimally configured ImageRegistrationMethod."""
+    Returns
+    -------
+    SimpleITK.ImageRegistrationMethod
+        Translation registration with correlation metric.
+    """
     reg = sitk.ImageRegistrationMethod()
     reg.SetMetricAsCorrelation()
     reg.SetInterpolator(sitk.sitkLinear)
@@ -74,26 +82,58 @@ def _make_registration_method():
     reg.SetShrinkFactorsPerLevel(shrinkFactors=[1])
     reg.SetSmoothingSigmasPerLevel(smoothingSigmas=[0])
     reg.SmoothingSigmasAreSpecifiedInPhysicalUnitsOff()
-    reg.SetInitialTransform(sitk.TranslationTransform(3), inPlace=True)
+    transform = sitk.TranslationTransform(3)
+    transform.SetOffset(offset)
+    reg.SetInitialTransform(transform, inPlace=True)
     return reg
 
 
-# ---------------------------------------------------------------------------
-# MatplotlibRegistrationProgressPlotter
-# ---------------------------------------------------------------------------
+def _get_composite(plotter: MatplotlibRegistrationProgressPlotter) -> np.ndarray:
+    """Return the RGB composite currently drawn by `plotter`.
+
+    Parameters
+    ----------
+    plotter : confusius.registration.MatplotlibRegistrationProgressPlotter
+        Plotter that has been updated at least once with a composite panel.
+
+    Returns
+    -------
+    (H, W, 3) numpy.ndarray
+        Composite image data.
+    """
+    (image,) = [image for ax in plotter.figure.axes for image in ax.images]
+    return np.asarray(image.get_array())
 
 
-class TestMatplotlibRegistrationProgressPlotterInstantiation:
-    """Smoke tests for plotter construction."""
+class TestMatplotlibRegistrationProgressPlotterDisplay:
+    """Figure layout and display backends."""
 
-    def test_importerror_from_ipython_detection_falls_back_to_script_mode(
-        self,
-        fixed_img_3d,
-        moving_img_3d,
-        monkeypatch
+    @pytest.mark.parametrize(
+        ("plot_metric", "plot_composite"), [(True, False), (False, True), (True, True)]
+    )
+    def test_panels_follow_plot_flags(
+        self, fixed_img_3d, moving_img_3d, plot_metric, plot_composite
     ):
-        """Missing IPython support falls back cleanly to non-notebook mode."""
-        reg = _make_registration_method()
+        """Only the requested panels are drawn and updated."""
+        plotter = MatplotlibRegistrationProgressPlotter(
+            _make_registration_method(),
+            fixed_img_3d,
+            moving_img_3d,
+            plot_metric=plot_metric,
+            plot_composite=plot_composite,
+        )
+
+        plotter.update()
+
+        assert len(plotter.figure.axes) == plot_metric + plot_composite
+        assert len(plotter.metric_values) == int(plot_metric)
+        n_images = sum(len(ax.images) for ax in plotter.figure.axes)
+        assert n_images == int(plot_composite)
+
+    def test_without_ipython_renders_in_a_window_kept_open(
+        self, fixed_img_3d, moving_img_3d, monkeypatch
+    ):
+        """Without IPython, the figure is drawn in a window that stays open on close."""
         original_import = builtins.__import__
 
         def _guarded_import(name, *args, **kwargs):
@@ -103,79 +143,22 @@ class TestMatplotlibRegistrationProgressPlotterInstantiation:
 
         monkeypatch.setattr(builtins, "__import__", _guarded_import)
 
-        plotter = MatplotlibRegistrationProgressPlotter(
-            reg,
-            fixed_img_3d,
-            moving_img_3d,
-            plot_metric=True,
-            plot_composite=False,
-        )
+        with pytest.warns(UserWarning, match="non-interactive"):
+            plotter = MatplotlibRegistrationProgressPlotter(
+                _make_registration_method(),
+                fixed_img_3d,
+                moving_img_3d,
+                plot_metric=True,
+                plot_composite=False,
+            )
+        plotter.close()
 
-        assert plotter._notebook is False
-        plotter.figure.clf()
-
-    def test_metric_only(
-        self,
-        fixed_img_3d,
-        moving_img_3d
-    ):
-        """Plotter with only metric panel is created without error."""
-        reg = _make_registration_method()
-        plotter = MatplotlibRegistrationProgressPlotter(
-            reg,
-            fixed_img_3d,
-            moving_img_3d,
-            plot_metric=True,
-            plot_composite=False,
-        )
-        plotter.figure.clf()
-
-    def test_composite_only(
-        self,
-        fixed_img_3d,
-        moving_img_3d
-    ):
-        """Plotter with only composite panel is created without error."""
-        reg = _make_registration_method()
-        plotter = MatplotlibRegistrationProgressPlotter(
-            reg,
-            fixed_img_3d,
-            moving_img_3d,
-            plot_metric=False,
-            plot_composite=True,
-        )
-        plotter.figure.clf()
-
-    def test_both_panels(
-        self,
-        fixed_img_3d,
-        moving_img_3d
-    ):
-        """Plotter with both panels is created without error."""
-        reg = _make_registration_method()
-        plotter = MatplotlibRegistrationProgressPlotter(
-            reg,
-            fixed_img_3d,
-            moving_img_3d,
-            plot_metric=True,
-            plot_composite=True,
-        )
-        plotter.figure.clf()
-
-
-class TestMatplotlibRegistrationProgressPlotterUpdate:
-    """Tests for metric_values population and composite rendering."""
+        assert plt.fignum_exists(plotter.figure.number)
 
     def test_notebook_mode_uses_display_and_closes_figure(
-        self,
-        fixed_img_3d,
-        moving_img_3d,
-        monkeypatch
+        self, fixed_img_3d, moving_img_3d, monkeypatch
     ):
         """Notebook mode renders via IPython display and closes on finish."""
-        import matplotlib.pyplot as plt
-
-        reg = _make_registration_method()
         display_calls: list[tuple[object, bool]] = []
         closed_figures: list[object] = []
 
@@ -194,7 +177,7 @@ class TestMatplotlibRegistrationProgressPlotterUpdate:
         monkeypatch.setattr(plt, "close", lambda fig: closed_figures.append(fig))
 
         plotter = MatplotlibRegistrationProgressPlotter(
-            reg,
+            _make_registration_method(),
             fixed_img_3d,
             moving_img_3d,
             plot_metric=False,
@@ -209,143 +192,84 @@ class TestMatplotlibRegistrationProgressPlotterUpdate:
         assert display_calls[-1][1] is True
         assert closed_figures == [plotter.figure]
 
-    def test_metric_values_populated_after_registration(
-        self,
-        fixed_img_3d,
-        moving_img_3d
-    ):
-        """metric_values contains one entry per iteration after registration."""
+
+class TestMatplotlibRegistrationProgressPlotterUpdate:
+    """Metric trace and composite rendering during registration."""
+
+    def test_metric_values_match_optimizer_trace(self, fixed_img_3d, moving_img_3d):
+        """metric_values and the metric curve hold the metric of every iteration."""
         reg = _make_registration_method()
         plotter = MatplotlibRegistrationProgressPlotter(
-            reg,
-            fixed_img_3d,
-            moving_img_3d,
-            plot_metric=True,
-            plot_composite=False,
+            reg, fixed_img_3d, moving_img_3d, plot_metric=True, plot_composite=False
+        )
+        trace: list[float] = []
+        reg.AddCommand(
+            sitk.sitkIterationEvent, lambda: trace.append(reg.GetMetricValue())
         )
         reg.AddCommand(sitk.sitkIterationEvent, plotter.update)
         reg.AddCommand(sitk.sitkEndEvent, plotter.close)
-        reg.Execute(
-            sitk.Cast(fixed_img_3d, sitk.sitkFloat32),
-            sitk.Cast(moving_img_3d, sitk.sitkFloat32),
-        )
-        assert len(plotter.metric_values) > 0
-        plotter.figure.clf()
 
-    def test_metric_values_are_floats(
-        self,
-        fixed_img_3d,
-        moving_img_3d
-    ):
-        """All recorded metric values are finite floats."""
+        reg.Execute(fixed_img_3d, moving_img_3d)
+
+        assert len(trace) > 1
+        assert plotter.metric_values == trace
+        (line,) = plotter.figure.axes[0].lines
+        assert_array_equal(line.get_ydata(), trace)
+
+    def test_composite_tracks_the_current_transform(self, fixed_img_3d, moving_img_3d):
+        """After registration, the composite shows the final transform.
+
+        The composite drawn over the iterations must equal one rendered from scratch
+        with the final transform.
+        """
         reg = _make_registration_method()
         plotter = MatplotlibRegistrationProgressPlotter(
-            reg,
-            fixed_img_3d,
-            moving_img_3d,
-            plot_metric=True,
-            plot_composite=False,
+            reg, fixed_img_3d, moving_img_3d, plot_metric=False, plot_composite=True
         )
         reg.AddCommand(sitk.sitkIterationEvent, plotter.update)
         reg.AddCommand(sitk.sitkEndEvent, plotter.close)
-        reg.Execute(
-            sitk.Cast(fixed_img_3d, sitk.sitkFloat32),
-            sitk.Cast(moving_img_3d, sitk.sitkFloat32),
-        )
-        assert all(np.isfinite(v) for v in plotter.metric_values)
-        plotter.figure.clf()
 
-    def test_composite_panel_rendered_after_registration(
-        self,
-        fixed_img_3d,
-        moving_img_3d
-    ):
-        """Composite panel renders without error after at least one iteration."""
-        reg = _make_registration_method()
-        plotter = MatplotlibRegistrationProgressPlotter(
-            reg,
+        reg.Execute(fixed_img_3d, moving_img_3d)
+
+        final_offset = reg.GetInitialTransform().GetParameters()
+        assert np.linalg.norm(final_offset) > 0.1
+        fresh = MatplotlibRegistrationProgressPlotter(
+            _make_registration_method(final_offset),
             fixed_img_3d,
             moving_img_3d,
             plot_metric=False,
             plot_composite=True,
         )
-        reg.AddCommand(sitk.sitkIterationEvent, plotter.update)
-        reg.AddCommand(sitk.sitkEndEvent, plotter.close)
-        reg.Execute(
-            sitk.Cast(fixed_img_3d, sitk.sitkFloat32),
-            sitk.Cast(moving_img_3d, sitk.sitkFloat32),
-        )
-        plotter.figure.clf()
-
-    def test_3d_composite_panel_rendered(
-        self,
-        fixed_img_3d,
-        moving_img_3d
-    ):
-        """Composite mosaic renders for 3D images without error."""
-        reg = sitk.ImageRegistrationMethod()
-        reg.SetMetricAsCorrelation()
-        reg.SetInterpolator(sitk.sitkLinear)
-        reg.SetOptimizerAsGradientDescent(
-            learningRate=0.5,
-            numberOfIterations=5,
-            convergenceMinimumValue=1e-7,
-            convergenceWindowSize=3,
-        )
-        reg.SetShrinkFactorsPerLevel(shrinkFactors=[1])
-        reg.SetSmoothingSigmasPerLevel(smoothingSigmas=[0])
-        reg.SmoothingSigmasAreSpecifiedInPhysicalUnitsOff()
-        reg.SetInitialTransform(sitk.TranslationTransform(3), inPlace=True)
-
-        plotter = MatplotlibRegistrationProgressPlotter(
-            reg,
-            fixed_img_3d,
-            moving_img_3d,
-            plot_metric=False,
-            plot_composite=True,
-        )
-        reg.AddCommand(sitk.sitkIterationEvent, plotter.update)
-        reg.AddCommand(sitk.sitkEndEvent, plotter.close)
-        reg.Execute(
-            sitk.Cast(fixed_img_3d, sitk.sitkFloat32),
-            sitk.Cast(moving_img_3d, sitk.sitkFloat32),
-        )
-        plotter.figure.clf()
+        fresh.update()
+        assert_allclose(_get_composite(plotter), _get_composite(fresh))
 
 
 class TestMatplotlibRegistrationProgressPlotterResampleKwargs:
-    """Tests for intermediate-resample settings."""
+    """Intermediate-resample settings."""
 
-    def test_none_interpolation_falls_back_to_linear(
-        self,
-        fixed_img_3d,
-        moving_img_3d
-    ):
-        """A `None` interpolation override falls back to linear at render time."""
-        reg = _make_registration_method()
-        plotter = MatplotlibRegistrationProgressPlotter(
-            reg,
-            fixed_img_3d,
-            moving_img_3d,
-            plot_metric=False,
-            plot_composite=True,
-            resample_kwargs={"interpolation": None},
-        )
+    def test_interpolation_defaults_to_linear(self, fixed_img_3d, moving_img_3d):
+        """A missing or `None` interpolation resamples linearly, not as nearest."""
+        composites = {}
+        for interpolation in (None, "linear", "nearest"):
+            plotter = MatplotlibRegistrationProgressPlotter(
+                # A half-voxel offset makes the interpolators disagree.
+                _make_registration_method((0.5, 0.0, 0.0)),
+                fixed_img_3d,
+                moving_img_3d,
+                plot_metric=False,
+                plot_composite=True,
+                resample_kwargs={"interpolation": interpolation},
+            )
+            plotter.update()
+            composites[interpolation] = _get_composite(plotter)
 
-        plotter.update()
+        assert_array_equal(composites[None], composites["linear"])
+        assert not np.array_equal(composites["linear"], composites["nearest"])
 
-        assert plotter._composite_im is not None
-        plotter.figure.clf()
-
-    def test_invalid_interpolation_raises_on_update(
-        self,
-        fixed_img_3d,
-        moving_img_3d
-    ):
+    def test_invalid_interpolation_raises_on_update(self, fixed_img_3d, moving_img_3d):
         """Unknown interpolation names raise a clear ValueError during rendering."""
-        reg = _make_registration_method()
         plotter = MatplotlibRegistrationProgressPlotter(
-            reg,
+            _make_registration_method(),
             fixed_img_3d,
             moving_img_3d,
             plot_metric=False,
@@ -356,181 +280,151 @@ class TestMatplotlibRegistrationProgressPlotterResampleKwargs:
         with pytest.raises(ValueError, match="Invalid `interpolation`"):
             plotter.update()
 
-        plotter.figure.clf()
-
-    def test_default_fill_value_is_moving_min(
-        self,
-        fixed_img_3d,
-        moving_img_3d
+    @pytest.mark.parametrize(
+        ("resample_kwargs", "expected_first_tile"),
+        [
+            ({}, np.zeros((8, 8))),
+            (
+                {"fill_value": -60.0},
+                np.repeat([[1.0] * 5 + [0.0] * 3], 8, axis=0),
+            ),
+        ],
+        ids=["moving_min", "explicit"],
+    )
+    def test_fill_value_sets_out_of_fov_intensity(
+        self, fixed_arr_3d, resample_kwargs, expected_first_tile
     ):
-        """When resample_kwargs omits fill_value, it defaults to moving_img.min()."""
-        reg = _make_registration_method()
-        plotter = MatplotlibRegistrationProgressPlotter(
-            reg, fixed_img_3d, moving_img_3d, plot_metric=False, plot_composite=True
-        )
-        expected = float(sitk.GetArrayFromImage(moving_img_3d).min())
-        assert plotter._fill_value == pytest.approx(expected)
-        plotter.figure.clf()
+        """Out-of-FOV voxels take `fill_value`, defaulting to the moving minimum.
 
-    def test_explicit_fill_value_is_respected(
-        self,
-        fixed_img_3d,
-        moving_img_3d
-    ):
-        """Explicit fill_value in resample_kwargs overrides the auto-default."""
-        reg = _make_registration_method()
+        `moving` is `fixed` plus 5. Shifting it by 3 voxels along the last axis
+        leaves the last 3 columns of each tile outside its field of view. The first
+        slice is otherwise uniform: a fill equal to its value leaves the min-max
+        scaled tile flat, while -60 makes the in-FOV voxels the brightest.
+        """
         plotter = MatplotlibRegistrationProgressPlotter(
-            reg,
-            fixed_img_3d,
-            moving_img_3d,
+            _make_registration_method((0.0, 0.0, 3.0)),
+            _make_image(fixed_arr_3d),
+            _make_image(fixed_arr_3d + 5.0),
             plot_metric=False,
             plot_composite=True,
-            resample_kwargs={"fill_value": -60.0},
+            resample_kwargs=resample_kwargs,
         )
-        assert plotter._fill_value == pytest.approx(-60.0)
-        plotter.figure.clf()
 
-    def test_explicit_interpolation_is_stored(
-        self,
-        fixed_img_3d,
-        moving_img_3d
+        plotter.update()
+
+        cyan = _get_composite(plotter)[:8, :8, 1]
+        assert_allclose(cyan, expected_first_tile)
+
+
+class TestMatplotlibRegistrationProgressPlotterMaxCompositeSlices:
+    """The composite mosaic's slice-count cap."""
+
+    @pytest.mark.parametrize(
+        ("n_slices", "max_composite_slices", "expected_slices"),
+        [
+            (20, 9, [0, 2, 5, 7, 10, 12, 14, 17, 19]),
+            (20, 5, [0, 5, 10, 14, 19]),
+            (20, None, list(range(20))),
+            (8, 9, list(range(8))),
+        ],
+        ids=["default_cap", "custom_cap", "no_cap", "fewer_slices_than_cap"],
+    )
+    def test_mosaic_shows_evenly_spaced_slices(
+        self, n_slices, max_composite_slices, expected_slices
     ):
-        """interpolation key in resample_kwargs is stored and later used."""
-        reg = _make_registration_method()
+        """The mosaic tiles evenly spaced slices, fixed in red and moving in cyan."""
+        # Each slice has a single bright voxel at a slice-specific position.
+        fixed = np.zeros((n_slices, 4, 5), dtype=np.float32)
+        for index in range(n_slices):
+            fixed[index, index % 4, index % 5] = 1.0
+        moving = fixed[:, ::-1, ::-1]
         plotter = MatplotlibRegistrationProgressPlotter(
-            reg,
-            fixed_img_3d,
-            moving_img_3d,
+            _make_registration_method(),
+            _make_image(fixed),
+            _make_image(moving),
             plot_metric=False,
             plot_composite=True,
-            resample_kwargs={"interpolation": "nearest"},
+            max_composite_slices=max_composite_slices,
         )
-        assert plotter._interpolation == "nearest"
-        plotter.figure.clf()
+
+        plotter.update()
+
+        composite = _get_composite(plotter)
+        n_cols = int(np.ceil(np.sqrt(len(expected_slices))))
+        n_rows = int(np.ceil(len(expected_slices) / n_cols))
+        assert composite.shape == (n_rows * 4, n_cols * 5, 3)
+        for position, index in enumerate(expected_slices):
+            row, col = divmod(position, n_cols)
+            tile = composite[row * 4 : (row + 1) * 4, col * 5 : (col + 1) * 5]
+            assert_array_equal(tile[..., 0], fixed[index])
+            assert_array_equal(tile[..., 1], moving[index])
+            assert_array_equal(tile[..., 2], moving[index])
 
 
 class TestRegisterVolumeShowProgress:
-    """Integration: show_progress=True wires correctly through register_volume."""
+    """show_progress=True wires the progress plotter into register_volume."""
 
-    def test_show_progress_true_does_not_raise(self, singleton_registration_volume):
-        """register_volume with show_progress=True completes without error."""
-        from confusius.registration.volume import register_volume
+    def test_progress_plotter_receives_optimizer_trace(
+        self, singleton_registration_volume
+    ):
+        """A custom plotter gets the resample settings and every iteration's metric."""
+        plotters = []
+        factory_kwargs = []
 
-        result, _, _ = register_volume(
+        def factory(*args, **kwargs):
+            factory_kwargs.append(kwargs)
+            plotters.append(MatplotlibRegistrationProgressPlotter(*args, **kwargs))
+            return plotters[-1]
+
+        shift = np.eye(4)
+        shift[1, 3] = 0.1
+        _, _, diagnostics = register_volume(
+            singleton_registration_volume,
+            singleton_registration_volume.vd.apply(shift),
+            transform_type="translation",
+            fill_value=-1.0,
+            sitk_threads=1,
+            show_progress=True,
+            max_composite_slices=4,
+            progress_plotter=factory,
+        )
+
+        (plotter,) = plotters
+        assert factory_kwargs == [
+            {
+                "plot_metric": True,
+                "plot_composite": True,
+                "resample_kwargs": {
+                    "interpolation": "linear",
+                    "fill_value": -1.0,
+                    "sitk_threads": 1,
+                },
+                "max_composite_slices": 4,
+            }
+        ]
+        assert diagnostics.n_iterations > 0
+        assert_allclose(plotter.metric_values, diagnostics.metric_values)
+
+    def test_show_progress_does_not_change_the_result(
+        self, singleton_registration_volume
+    ):
+        """The default plotter opens a figure and leaves the registration unchanged."""
+        n_figures = len(plt.get_fignums())
+
+        with_progress = register_volume(
             singleton_registration_volume,
             singleton_registration_volume,
             transform_type="translation",
             show_progress=True,
-            plot_metric=True,
             plot_composite=False,
         )
-        assert result.shape == singleton_registration_volume.shape
-
-
-class TestMatplotlibRegistrationProgressPlotterMaxCompositeSlices:
-    """Tests for the composite mosaic's slice-count cap."""
-
-    @staticmethod
-    def _mosaic_grid_shape(n_slices: int) -> tuple[int, int]:
-        """Return the (n_rows, n_cols) mosaic grid `make_mosaic` builds for n_slices."""
-        n_cols = int(np.ceil(np.sqrt(n_slices)))
-        n_rows = int(np.ceil(n_slices / n_cols))
-        return n_rows, n_cols
-
-    def test_default_cap_subsets_slices(
-        self, fixed_img_many_slices, moving_img_many_slices
-    ):
-        """With the default cap, the mosaic grid matches 9 slices, not all 20."""
-        reg = _make_registration_method()
-        plotter = MatplotlibRegistrationProgressPlotter(
-            reg,
-            fixed_img_many_slices,
-            moving_img_many_slices,
-            plot_metric=False,
-            plot_composite=True,
+        without_progress = register_volume(
+            singleton_registration_volume,
+            singleton_registration_volume,
+            transform_type="translation",
+            show_progress=False,
         )
-        plotter.update()
 
-        h = w = 4  # Slice size set by the fixed_img_many_slices fixture.
-        n_rows, n_cols = self._mosaic_grid_shape(9)
-        assert plotter._composite_im is not None
-        assert plotter._composite_im.get_array().shape == (
-            n_rows * h,
-            n_cols * w,
-            3,
-        )
-        plotter.figure.clf()
-
-    def test_max_composite_slices_none_plots_every_slice(
-        self, fixed_img_many_slices, moving_img_many_slices
-    ):
-        """`max_composite_slices=None` disables the cap and plots all 20 slices."""
-        reg = _make_registration_method()
-        plotter = MatplotlibRegistrationProgressPlotter(
-            reg,
-            fixed_img_many_slices,
-            moving_img_many_slices,
-            plot_metric=False,
-            plot_composite=True,
-            max_composite_slices=None,
-        )
-        plotter.update()
-
-        h = w = 4
-        n_rows, n_cols = self._mosaic_grid_shape(20)
-        assert plotter._composite_im is not None
-        assert plotter._composite_im.get_array().shape == (
-            n_rows * h,
-            n_cols * w,
-            3,
-        )
-        plotter.figure.clf()
-
-    def test_custom_max_composite_slices_is_respected(
-        self, fixed_img_many_slices, moving_img_many_slices
-    ):
-        """A custom `max_composite_slices` caps the mosaic at that many slices."""
-        reg = _make_registration_method()
-        plotter = MatplotlibRegistrationProgressPlotter(
-            reg,
-            fixed_img_many_slices,
-            moving_img_many_slices,
-            plot_metric=False,
-            plot_composite=True,
-            max_composite_slices=5,
-        )
-        plotter.update()
-
-        h = w = 4
-        n_rows, n_cols = self._mosaic_grid_shape(5)
-        assert plotter._composite_im is not None
-        assert plotter._composite_im.get_array().shape == (
-            n_rows * h,
-            n_cols * w,
-            3,
-        )
-        plotter.figure.clf()
-
-    def test_cap_larger_than_slice_count_plots_all_slices(
-        self, fixed_img_3d, moving_img_3d
-    ):
-        """The default cap does not truncate volumes with fewer slices than the cap."""
-        reg = _make_registration_method()
-        plotter = MatplotlibRegistrationProgressPlotter(
-            reg,
-            fixed_img_3d,
-            moving_img_3d,
-            plot_metric=False,
-            plot_composite=True,
-        )
-        plotter.update()
-
-        h = w = 8  # Slice size set by the fixed_img_3d fixture.
-        n_rows, n_cols = self._mosaic_grid_shape(8)
-        assert plotter._composite_im is not None
-        assert plotter._composite_im.get_array().shape == (
-            n_rows * h,
-            n_cols * w,
-            3,
-        )
-        plotter.figure.clf()
+        assert len(plt.get_fignums()) == n_figures + 1
+        assert_array_equal(with_progress[0].values, without_progress[0].values)
+        assert_array_equal(with_progress[1], without_progress[1])

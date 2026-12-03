@@ -1,11 +1,9 @@
 """Coordinate spacing and origin helpers shared across modules."""
 
 import warnings
-from collections.abc import Mapping, Sequence
-from typing import TypedDict
+from collections.abc import Mapping
 
 import numpy as np
-import numpy.typing as npt
 import xarray as xr
 from voxeldata.coordinates import get_coordinate_spacing_info
 from voxeldata.geometry import get_voxel_to_world_spatial_dims
@@ -130,112 +128,6 @@ def get_dim_keyed_origin(data: xr.DataArray) -> dict[str, float]:
             for voxel_dim, world_name in zip(voxel_dims, WORLD_DIMS, strict=True)
         },
     }
-
-
-class GridKwargs(TypedDict):
-    """Output grid specification for SimpleITK-based resampling.
-
-    Bundles the keyword arguments (`shape`, `spacing`, `origin`, `dims`) that
-    resampling helpers accept, each a list in DataArray dimension order.
-    """
-
-    shape: list[int]
-    spacing: list[float]
-    origin: list[float]
-    dims: list[str]
-
-
-def get_grid_info_from_dataarray(
-    data: xr.DataArray,
-    dims: Sequence[str] | None = None,
-    *,
-    error_prefix: str = "Cannot build grid kwargs because spacing is undefined",
-) -> GridKwargs:
-    """Return the resampling grid specification extracted from a VoxelData array.
-
-    Bundles the `shape`, `spacing`, `origin`, and `dims` that a VoxelData array
-    defines into one `dims`-ordered specification, reconciling
-    [`data.vd.spacing`][voxeldata.accessors.VoxelDataAccessor.spacing] (keyed by
-    native voxel dimension name) with
-    [`data.vd.origin`][voxeldata.accessors.VoxelDataAccessor.origin] (keyed by
-    world coordinate name) into a single triple per dimension. Nonspatial
-    origins and spacing are read from their coordinate labels.
-    Each requested dimension must have defined spacing; a singleton non-spatial
-    dimension has no defined spacing.
-
-    Parameters
-    ----------
-    data : xarray.DataArray
-        VoxelData array.
-    dims : sequence[str], optional
-        Dimensions to extract, in the desired output order. Must be a subset of
-        `data`'s dimensions. If not provided, all of `data`'s dimensions are used.
-    error_prefix : str, default: "Cannot build grid kwargs because spacing is undefined"
-        Start of the error message raised when spacing is undefined for any of the
-        requested dimensions, stating what could not be built.
-
-    Returns
-    -------
-    GridKwargs
-        Dictionary with `shape`, `spacing`, `origin`, and `dims` keys, each a list in
-        the requested dimension order.
-
-    Raises
-    ------
-    ValueError
-        If `data` is not a valid VoxelData array, or if spacing is undefined for any
-        requested dimension.
-    """
-    from confusius.validation.voxeldata import canonicalize_voxeldata
-
-    data = canonicalize_voxeldata(data)
-    dims = [str(dim) for dim in data.dims] if dims is None else list(dims)
-
-    spacings = data.vd.spacing
-    spacings.update(
-        {
-            dim: get_coordinate_spacing_info(dim, data, 1e-2).value
-            for dim in dims
-            if dim not in spacings
-        }
-    )
-    origin = get_dim_keyed_origin(data)
-    missing_spacing = [dim for dim in dims if spacings[dim] is None]
-    if missing_spacing:
-        raise ValueError(
-            f"{error_prefix} for dimensions {missing_spacing!r}. Provide regular "
-            "(2+ point, uniformly sampled) coordinates for these dimensions."
-        )
-    return {
-        "shape": [int(data.sizes[dim]) for dim in dims],
-        "spacing": [float(spacings[dim]) for dim in dims],
-        "origin": [float(origin[dim]) for dim in dims],
-        "dims": dims,
-    }
-
-
-def get_axis_aligned_affine(
-    translation: npt.NDArray[np.floating],
-    zoom: npt.NDArray[np.floating],
-) -> npt.NDArray[np.float64]:
-    """Build the axis-aligned homogeneous affine `[[diag(zoom), translation]]`.
-
-    Parameters
-    ----------
-    translation : (3,) numpy.ndarray
-        Translation vector placed in the last column.
-    zoom : (3,) numpy.ndarray
-        Per-axis scaling.
-
-    Returns
-    -------
-    (4, 4) numpy.ndarray
-        Homogeneous affine with `diag(zoom)` and `translation` as its last column.
-    """
-    affine = np.eye(4)
-    affine[:3, :3] = np.diag(np.asarray(zoom, dtype=np.float64))
-    affine[:3, 3] = np.asarray(translation, dtype=np.float64)
-    return affine
 
 
 def get_probe_surface_origin(

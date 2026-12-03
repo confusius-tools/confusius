@@ -1,7 +1,11 @@
 """Tests for confound regression functions."""
 
+import warnings
+
 import dask.array as da
+import nilearn.signal
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 import pytest
 import xarray as xr
@@ -10,133 +14,76 @@ from numpy.testing import assert_allclose
 from confusius.signal import compute_compcor_confounds, regress_confounds
 
 
-def test_regress_confounds_basic(make_sample_timeseries):
-    """Test basic confound regression removes confound effects."""
-    signals = make_sample_timeseries(n_time=100, n_voxels=50)
+def _regress_with_nilearn(
+    signals: npt.NDArray[np.floating],
+    confounds: npt.NDArray[np.floating],
+    standardize_confounds: bool = True,
+) -> npt.NDArray[np.floating]:
+    """Regress confounds out of `(time, ...)` signals with `nilearn.signal.clean`.
 
-    # Create a simple confound (linear trend)
-    confound = xr.DataArray(
-        np.linspace(-1, 1, 100),
-        dims=["time"],
+    Parameters
+    ----------
+    signals : (time, ...) numpy.ndarray
+        Signals, with time along the first axis.
+    confounds : (time,) or (time, n_confounds) numpy.ndarray
+        Confound regressors.
+    standardize_confounds : bool, default: True
+        Whether to z-score confounds before regression.
+
+    Returns
+    -------
+    (time, ...) numpy.ndarray
+        Residuals, shaped like `signals`.
+    """
+    with warnings.catch_warnings():
+        # Nilearn warns when confounds are neither detrended nor standardized.
+        warnings.simplefilter("ignore")
+        residuals = nilearn.signal.clean(
+            signals.reshape(signals.shape[0], -1),
+            confounds=confounds,
+            detrend=False,
+            standardize=None,
+            standardize_confounds=standardize_confounds,
+        )
+    return residuals.reshape(signals.shape)
+
+
+@pytest.mark.parametrize("standardize_confounds", [True, False])
+@pytest.mark.parametrize(
+    "make_confounds",
+    [
+        lambda time, rng: rng.standard_normal((time.size, 3)),
+        lambda time, rng: np.linspace(-1, 1, time.size) ** 2,
+        # Standardizing zeroes the constant column; without it, the mean goes too.
+        lambda time, rng: np.column_stack([np.ones(time.size), time]),
+        lambda time, rng: np.outer(time, [1.0, 2.0, 3.0]),
+    ],
+    ids=["random", "single_1d", "with_constant", "collinear"],
+)
+def test_regress_confounds_matches_nilearn(
+    make_sample_timeseries, rng, make_confounds, standardize_confounds
+):
+    """Residuals match `nilearn.signal.clean`, including degenerate confounds."""
+    signals = make_sample_timeseries(n_time=50, n_voxels=10)
+    values = make_confounds(signals.coords["time"].values, rng)
+    confounds = xr.DataArray(
+        values,
+        dims=["time", "confound"][: values.ndim],
         coords={"time": signals.coords["time"]},
     )
 
-    # Add confound to signals
-    signals_with_confound = signals + confound.values[:, np.newaxis] * 2
-
-    # Remove confound
-    cleaned = regress_confounds(signals_with_confound, confound)
-
-    # Check shape and coordinates preserved
-    assert cleaned.dims == signals.dims
-    assert cleaned.shape == signals.shape
-    assert_allclose(cleaned.coords["time"].values, signals.coords["time"].values)
-
-    # After regression, the linear trend should be removed
-    # (signals should be uncorrelated with confound)
-    for i in range(signals.sizes["space"]):
-        corr = np.corrcoef(cleaned.values[:, i], confound.values)[0, 1]
-        assert abs(corr) < 0.1  # Should be close to 0
-
-
-def test_regress_confounds_multiple_confounds(make_sample_timeseries):
-    """Test regression with multiple confounds."""
-    signals = make_sample_timeseries(n_time=100, n_voxels=50)
-
-    # Create multiple confounds (without constant to avoid issues)
-    time = np.arange(100)
-    confounds = xr.DataArray(
-        np.column_stack(
-            [
-                time,  # linear
-                time**2,  # quadratic
-                np.sin(time * 0.1),  # sinusoidal
-            ]
-        ),
-        dims=["time", "confound"],
-        coords={"time": signals.coords["time"]},
+    cleaned = regress_confounds(
+        signals, confounds, standardize_confounds=standardize_confounds
     )
 
-    # Add confounds to signals
-    coeffs = np.random.randn(3, 50)
-    signals_with_confounds = signals + confounds.values @ coeffs
-
-    # Remove confounds
-    cleaned = regress_confounds(signals_with_confounds, confounds)
-
-    # Check cleaned signals have no remaining linear dependence on centered confounds.
-    confounds_centered = confounds.values - confounds.values.mean(axis=0)
-    for j in range(signals.sizes["space"]):
-        coeffs = np.linalg.lstsq(confounds_centered, cleaned.values[:, j], rcond=None)[
-            0
-        ]
-        assert_allclose(coeffs, 0.0, atol=1e-10)
-
-
-def test_regress_confounds_orthogonalization():
-    """Test that regression properly orthogonalizes signals from confounds."""
-    n_time = 50
-    n_voxels = 10
-
-    confound = xr.DataArray(
-        np.sin(np.linspace(0, 4 * np.pi, n_time)),
-        dims=["time"],
-        coords={"time": np.arange(n_time) * 0.1},
+    assert_allclose(
+        cleaned.values,
+        _regress_with_nilearn(signals.values, values, standardize_confounds),
+        atol=1e-12,
     )
-
-    rng = np.random.default_rng(42)
-    noise = rng.normal(0, 0.1, size=(n_time, n_voxels))
-    signals_data = confound.values[:, np.newaxis] * rng.normal(5, 1, n_voxels) + noise
-
-    signals = xr.DataArray(
-        signals_data,
-        dims=["time", "space"],
-        coords={"time": np.arange(n_time) * 0.1},
+    xr.testing.assert_identical(
+        cleaned.coords.to_dataset(), signals.coords.to_dataset()
     )
-
-    cleaned = regress_confounds(signals, confound)
-
-    for i in range(n_voxels):
-        coeff = np.linalg.lstsq(
-            confound.values[:, None], cleaned.values[:, i], rcond=None
-        )[0]
-        assert_allclose(coeff, 0.0, atol=1e-10)
-
-
-def test_regress_confounds_without_standardization_preserves_constant():
-    """Unstandardized confound regression preserves constant confounds."""
-    n_time = 50
-    n_voxels = 10
-
-    rng = np.random.default_rng(42)
-    signals_data = rng.normal(size=(n_time, n_voxels))
-
-    # Include constant confound
-    confounds = xr.DataArray(
-        np.column_stack(
-            [
-                np.ones(n_time),  # constant
-                np.linspace(-1, 1, n_time),  # linear
-            ]
-        ),
-        dims=["time", "confound"],
-        coords={"time": np.arange(n_time) * 0.1},
-    )
-
-    signals = xr.DataArray(
-        signals_data,
-        dims=["time", "space"],
-        coords={"time": np.arange(n_time) * 0.1},
-    )
-
-    # Should work without error and remove both confounds.
-    cleaned = regress_confounds(signals, confounds, standardize_confounds=False)
-
-    # Cleaned signals should be orthogonal to both confounds
-    for i in range(confounds.shape[1]):
-        for j in range(n_voxels):
-            dot_product = np.dot(cleaned.values[:, j], confounds.values[:, i])
-            assert abs(dot_product) < 1e-10
 
 
 def test_regress_confounds_standardizes_confounds_by_default():
@@ -161,82 +108,72 @@ def test_regress_confounds_standardizes_confounds_by_default():
     assert_allclose(cleaned.std("time"), 0.0, atol=1e-10)
 
 
-def test_regress_confounds_rank_deficient():
-    """Test handling of rank-deficient confound matrix (collinear confounds)."""
-    n_time = 50
-    n_voxels = 10
+def test_regress_confounds_voxeldata_matches_nilearn(
+    sample_voxeldata_3dt, make_sample_confounds
+):
+    """A `(time, k, j, i)` array is regressed voxel by voxel, coordinates untouched."""
+    confounds = make_sample_confounds(sample_voxeldata_3dt, n_confounds=3)
 
-    rng = np.random.default_rng(42)
-    signals_data = rng.normal(size=(n_time, n_voxels))
+    cleaned = regress_confounds(sample_voxeldata_3dt, confounds)
 
-    # Create collinear confounds (second is multiple of first)
-    confound1 = np.linspace(-1, 1, n_time)
-    confounds = xr.DataArray(
-        np.column_stack([confound1, confound1 * 2, confound1 * 3]),
-        dims=["time", "confound"],
-        coords={"time": np.arange(n_time) * 0.1},
+    assert_allclose(
+        cleaned.values,
+        _regress_with_nilearn(sample_voxeldata_3dt.values, confounds.values),
+        atol=1e-12,
+    )
+    xr.testing.assert_identical(
+        cleaned.coords.to_dataset(), sample_voxeldata_3dt.coords.to_dataset()
     )
 
-    signals = xr.DataArray(
-        signals_data,
-        dims=["time", "space"],
-        coords={"time": np.arange(n_time) * 0.1},
-    )
 
-    # Should not raise error, should handle rank deficiency
-    cleaned = regress_confounds(signals, confounds)
+def test_regress_confounds_nonleading_time_axis(
+    make_sample_timeseries, make_sample_confounds
+):
+    """Test confound regression when time is not the leading axis."""
+    signals = make_sample_timeseries(n_time=100, n_voxels=20)
+    confounds = make_sample_confounds(signals, n_confounds=3)
 
-    # Result should still be orthogonal to the confound direction
-    for i in range(n_voxels):
-        dot_product = np.dot(cleaned.values[:, i], confound1)
-        assert abs(dot_product) < 1e-10
+    expected = regress_confounds(signals, confounds)
+    transposed = signals.transpose("space", "time")
+    result = regress_confounds(transposed, confounds).transpose("time", "space")
 
-
-def test_regress_confounds_invalid_time_dimension(make_sample_timeseries):
-    """Test error when signals have no time dimension."""
-    signals = xr.DataArray(
-        np.random.randn(50, 10),
-        dims=["space", "sample"],
-    )
-    confounds = xr.DataArray(
-        np.random.randn(50, 3),
-        dims=["time", "confound"],
-        coords={"time": np.arange(50) * 0.1},
-    )
-
-    with pytest.raises(ValueError, match="must have a 'time' dimension"):
-        regress_confounds(signals, confounds)
+    assert_allclose(result.values, expected.values)
 
 
-def test_regress_confounds_mismatched_time(make_sample_timeseries):
-    """Test error when confounds time dimension doesn't match."""
+def test_regress_confounds_dask_stays_lazy_and_matches_eager(
+    make_sample_timeseries, make_sample_confounds
+):
+    """Dask-backed signals stay lazy and give the eager result once computed."""
     signals = make_sample_timeseries(n_time=100, n_voxels=50)
-    confounds = xr.DataArray(
-        np.random.randn(50, 3),
-        dims=["time", "confound"],
-        coords={"time": np.arange(50) * 0.1},
+    confounds = make_sample_confounds(signals, n_confounds=6)
+
+    cleaned = regress_confounds(signals.chunk({"time": -1, "space": 25}), confounds)
+
+    assert isinstance(cleaned.data, da.Array)
+    assert_allclose(cleaned.compute().values, regress_confounds(signals, confounds))
+
+
+def test_regress_confounds_accepts_small_time_coordinate_drift(
+    make_sample_timeseries, make_sample_confounds
+):
+    """Small numeric drift in time coordinates is tolerated."""
+    signals = make_sample_timeseries(n_time=100, n_voxels=50)
+    confounds = make_sample_confounds(signals, n_confounds=3)
+
+    cleaned = regress_confounds(
+        signals, confounds.assign_coords(time=confounds.coords["time"] + 1e-10)
     )
 
-    with pytest.raises(ValueError, match="time coordinates do not match"):
-        regress_confounds(signals, confounds)
+    xr.testing.assert_identical(cleaned, regress_confounds(signals, confounds))
 
 
-@pytest.mark.parametrize("confounds", ["invalid", [0.0] * 100])
-def test_regress_confounds_invalid_type(make_sample_timeseries, confounds):
-    """Test error when confounds is not a DataArray, NumPy array, or DataFrame."""
-    signals = make_sample_timeseries()
-
-    with pytest.raises(TypeError, match="must be an xarray.DataArray, numpy.ndarray"):
-        regress_confounds(signals, confounds)
-
-
-def test_regress_confounds_dataframe_matches_dataarray(make_sample_timeseries, rng):
+def test_regress_confounds_dataframe_matches_dataarray(
+    make_sample_timeseries, make_sample_confounds
+):
     """Test DataFrame confounds with a time column match the DataArray result."""
     signals = make_sample_timeseries(n_time=100, n_voxels=50)
-    values = rng.standard_normal((100, 2))
-    confounds = xr.DataArray(
-        values, dims=["time", "confound"], coords={"time": signals.coords["time"]}
-    )
+    confounds = make_sample_confounds(signals)
+    values = confounds.values
     frame = pd.DataFrame(
         {
             "time": signals.coords["time"].values,
@@ -321,7 +258,8 @@ def test_regress_confounds_multipose_regresses_every_pose_with_same_confounds(
 
 @pytest.mark.parametrize("order", [("time", "pose"), ("pose", "time")])
 def test_regress_confounds_multipose_aligns_with_whole_volume_time(
-    sample_voxeldata_3dt_pose, order,
+    sample_voxeldata_3dt_pose,
+    order,
 ):
     """Test per-volume confounds carry the whole-volume time: CompCor output is
     accepted without an alignment warning, first-pose timestamps are rejected."""
@@ -350,15 +288,11 @@ def test_regress_confounds_multipose_aligns_with_whole_volume_time(
 
 
 def test_regress_confounds_dataarray_without_time_coordinates_warns(
-    make_sample_timeseries, rng
+    make_sample_timeseries, make_sample_confounds
 ):
     """Test coordinate-less DataArray confounds warn and match the aligned result."""
     signals = make_sample_timeseries(n_time=100, n_voxels=50)
-    confounds = xr.DataArray(
-        rng.standard_normal((100, 2)),
-        dims=["time", "confound"],
-        coords={"time": signals.coords["time"]},
-    )
+    confounds = make_sample_confounds(signals)
     expected = regress_confounds(signals, confounds)
 
     with pytest.warns(UserWarning, match="cannot be verified"):
@@ -387,295 +321,101 @@ def test_regress_confounds_numpy_matches_dataarray(
     xr.testing.assert_allclose(result, expected)
 
 
-def test_regress_confounds_numpy_rejects_3d(make_sample_timeseries):
-    """Test NumPy confounds must be 1D or 2D."""
-    signals = make_sample_timeseries(n_time=100)
-
-    with pytest.raises(ValueError, match="confounds must be 1D or 2D"):
-        regress_confounds(signals, np.zeros((100, 2, 2)))
-
-
-def test_regress_confounds_confounds_missing_time_dimension(make_sample_timeseries):
-    """Test error when confounds have no time dimension."""
-    signals = make_sample_timeseries()
-    confounds = xr.DataArray(np.random.randn(10, 3), dims=["sample", "confound"])
-
-    with pytest.raises(ValueError, match="must have a 'time' dimension"):
-        regress_confounds(signals, confounds)
-
-
-def test_regress_confounds_wrong_dimensions(make_sample_timeseries):
-    """Test error when confounds have wrong number of dimensions."""
-    signals = make_sample_timeseries(n_time=100, n_voxels=50)
-    confounds = xr.DataArray(
-        np.random.randn(100, 3, 2),
-        dims=["time", "confound", "extra"],
-        coords={"time": signals.coords["time"]},
-    )
-
-    with pytest.raises(ValueError, match="must be 1D or 2D"):
-        regress_confounds(signals, confounds)
-
-
-def test_regress_confounds_single_confound_1d(make_sample_timeseries):
-    """Test with 1D confound array."""
-    signals = make_sample_timeseries(n_time=100, n_voxels=50)
-    confound = xr.DataArray(
-        np.random.randn(100),
-        dims=["time"],
-        coords={"time": signals.coords["time"]},
-    )
-
-    # Should work and be treated as single confound
-    cleaned = regress_confounds(signals, confound)
-    assert cleaned.shape == signals.shape
-
-
-def test_regress_confounds_mismatched_time_length_without_coordinates(
-    make_sample_timeseries,
-):
-    """Test shape mismatch path when confounds have no time coordinates."""
-    signals = make_sample_timeseries(n_time=100, n_voxels=50)
-    confounds = xr.DataArray(np.random.randn(50, 3), dims=["time", "confound"])
-
-    with pytest.raises(ValueError, match=r"confounds length \(50\) must match"):
-        regress_confounds(signals, confounds)
-
-
-def test_regress_confounds_xarray_confounds(make_sample_timeseries):
-    """Test with xarray DataArray confounds."""
-    signals = make_sample_timeseries(n_time=100, n_voxels=50)
-
-    # Create confounds as xarray DataArray
-    confounds = xr.DataArray(
-        np.random.randn(100, 3),
-        dims=["time", "confound"],
-        coords={"time": signals.coords["time"].values},
-    )
-
-    # Should work
-    cleaned = regress_confounds(signals, confounds)
-    assert cleaned.shape == signals.shape
-
-
-def test_regress_confounds_accepts_small_time_coordinate_drift(make_sample_timeseries):
-    """Small numeric drift in time coordinates is tolerated."""
-    signals = make_sample_timeseries(n_time=100, n_voxels=50)
-    confounds = xr.DataArray(
-        np.random.randn(100, 3),
-        dims=["time", "confound"],
-        coords={"time": signals.coords["time"].values + 1e-10},
-    )
-
-    cleaned = regress_confounds(signals, confounds)
-
-    assert cleaned.shape == signals.shape
-
-
-def test_regress_confounds_xarray_time_mismatch(make_sample_timeseries):
-    """Test error when xarray confounds time coordinates mismatch signals."""
-    signals = make_sample_timeseries(n_time=100, n_voxels=50)
-
-    confounds = xr.DataArray(
-        np.random.randn(100, 3),
-        dims=["time", "confound"],
-        coords={"time": signals.coords["time"].values + 1.0},
-    )
-
-    with pytest.raises(ValueError, match="time coordinates do not match"):
-        regress_confounds(signals, confounds)
-
-
-def test_regress_confounds_4d_imaging(sample_voxeldata_3dt):
-    """Test on 4D imaging data (time, z, y, x)."""
-    # Create confounds matching time dimension
-    n_time = sample_voxeldata_3dt.sizes["time"]
-    confounds = xr.DataArray(
-        np.random.randn(n_time, 6),
-        dims=["time", "confound"],
-        coords={"time": sample_voxeldata_3dt.coords["time"]},
-    )
-
-    # Should work on 4D data
-    cleaned = regress_confounds(sample_voxeldata_3dt, confounds)
-
-    # Check shape preserved
-    assert cleaned.dims == sample_voxeldata_3dt.dims
-    assert cleaned.shape == sample_voxeldata_3dt.shape
-
-    # Check coordinates preserved
-    for dim in sample_voxeldata_3dt.dims:
-        assert_allclose(
-            cleaned.coords[dim].values,
-            sample_voxeldata_3dt.coords[dim].values,
-        )
-
-
-def test_regress_confounds_nonleading_time_axis(make_sample_timeseries):
-    """Test confound regression when time is not the leading axis."""
-    signals = make_sample_timeseries(n_time=100, n_voxels=20)
-    confounds = xr.DataArray(
-        np.random.randn(100, 3),
-        dims=["time", "confound"],
-        coords={"time": signals.coords["time"]},
-    )
-
-    expected = regress_confounds(signals, confounds)
-    transposed = signals.transpose("space", "time")
-    result = regress_confounds(transposed, confounds).transpose("time", "space")
-
-    assert_allclose(result.values, expected.values)
-
-
-def test_regress_confounds_dask_compatibility(make_sample_timeseries):
-    """Test confound regression works with Dask-backed arrays."""
-    signals = make_sample_timeseries(n_time=100, n_voxels=50)
-
-    # Convert to Dask
-    dask_data = da.from_array(signals.values, chunks=(100, 25))  # type: ignore[arg-type]
-    signals_dask = xr.DataArray(
-        dask_data,
-        dims=signals.dims,
-        coords=signals.coords,
-    )
-
-    confounds = xr.DataArray(
-        np.random.randn(100, 6),
-        dims=["time", "confound"],
-        coords={"time": signals.coords["time"]},
-    )
-
-    # Should work without computing
-    cleaned = regress_confounds(signals_dask, confounds)
-
-    # Result should still be Dask-backed
-    assert isinstance(cleaned.data, da.Array)
-
-    # Compute and verify shape
-    cleaned_computed = cleaned.compute()
-    assert cleaned_computed.shape == signals.shape
-
-
-def test_regress_confounds_dask_chunked_time(make_sample_timeseries):
-    """Test error when time dimension is chunked."""
-    signals = make_sample_timeseries(n_time=100, n_voxels=50)
-
-    # Chunk along time (which is invalid)
-    dask_data = da.from_array(signals.values, chunks=(50, 25))  # type: ignore[arg-type]
-    signals_dask = xr.DataArray(
-        dask_data,
-        dims=signals.dims,
-        coords=signals.coords,
-    )
-
-    confounds = xr.DataArray(
-        np.random.randn(100, 6),
-        dims=["time", "confound"],
-        coords={"time": signals.coords["time"]},
-    )
-
-    with pytest.raises(ValueError, match="chunked along the 'time' dimension"):
-        regress_confounds(signals_dask, confounds)
-
-
-def test_regress_confounds_single_timepoint():
-    """Test error raised for single timepoint."""
-    signals = xr.DataArray(
-        np.random.randn(1, 10),
-        dims=["time", "space"],
-        coords={"time": [0.0]},
-    )
-    confounds = xr.DataArray(
-        np.random.randn(1, 3),
-        dims=["time", "confound"],
-        coords={"time": [0.0]},
-    )
-
-    with pytest.raises(ValueError, match="more than 1 timepoint"):
-        regress_confounds(signals, confounds)
-
-
-def test_regress_confounds_orthogonal_to_confound():
-    """Test that cleaned signals are orthogonal to confounds."""
-    n_time = 100
-    n_voxels = 10
-
-    rng = np.random.default_rng(42)
-
-    # Random signals
-    signals_data = rng.normal(size=(n_time, n_voxels))
-
-    # Random confound
-    confound = xr.DataArray(
-        np.sin(np.linspace(0, 20 * np.pi, n_time)),
-        dims=["time"],
-        coords={"time": np.arange(n_time) * 0.1},
-    )
-
-    signals = xr.DataArray(
-        signals_data,
-        dims=["time", "space"],
-        coords={"time": np.arange(n_time) * 0.1},
-    )
-
-    # Regress
-    cleaned = regress_confounds(signals, confound)
-
-    # Cleaned signals should be orthogonal to confound (dot product ≈ 0)
-    for i in range(n_voxels):
-        dot_product = np.dot(cleaned.values[:, i], confound.values)
-        assert abs(dot_product) < 1e-10
-
-
-def test_regress_confounds_zero_variance_confounds():
-    """Test handling of constant (zero-variance) confounds."""
-    n_time = 50
-    n_voxels = 10
-
-    rng = np.random.default_rng(42)
-    signals_data = rng.normal(size=(n_time, n_voxels))
-
-    # Include a constant confound
-    confounds = xr.DataArray(
-        np.column_stack(
-            [
-                np.ones(n_time),  # constant
-                np.linspace(-1, 1, n_time),  # linear
-            ]
+@pytest.mark.parametrize(
+    ("make_confounds", "error", "message"),
+    [
+        (
+            lambda time: "invalid",
+            TypeError,
+            "must be an xarray.DataArray, numpy.ndarray",
         ),
-        dims=["time", "confound"],
-        coords={"time": np.arange(n_time) * 0.1},
-    )
+        (
+            lambda time: [0.0] * 100,
+            TypeError,
+            "must be an xarray.DataArray, numpy.ndarray",
+        ),
+        (
+            lambda time: xr.DataArray(
+                np.zeros((50, 3)),
+                dims=["time", "confound"],
+                coords={"time": np.arange(50) * 0.1},
+            ),
+            ValueError,
+            "time coordinates do not match",
+        ),
+        (
+            lambda time: xr.DataArray(
+                np.zeros((100, 3)),
+                dims=["time", "confound"],
+                coords={"time": time + 1.0},
+            ),
+            ValueError,
+            "time coordinates do not match",
+        ),
+        (
+            lambda time: xr.DataArray(np.zeros((50, 3)), dims=["time", "confound"]),
+            ValueError,
+            r"confounds length \(50\) must match",
+        ),
+        (
+            lambda time: xr.DataArray(np.zeros((10, 3)), dims=["sample", "confound"]),
+            ValueError,
+            "must have a 'time' dimension",
+        ),
+        (
+            lambda time: xr.DataArray(
+                np.zeros((100, 3, 2)),
+                dims=["time", "confound", "extra"],
+                coords={"time": time},
+            ),
+            ValueError,
+            "must be 1D or 2D",
+        ),
+        (lambda time: np.zeros((100, 2, 2)), ValueError, "confounds must be 1D or 2D"),
+    ],
+    ids=[
+        "string",
+        "list",
+        "shorter_time_coordinate",
+        "shifted_time_coordinate",
+        "wrong_length_without_coordinates",
+        "no_time_dimension",
+        "3d_dataarray",
+        "3d_numpy",
+    ],
+)
+def test_regress_confounds_rejects_invalid_confounds(
+    make_sample_timeseries, make_confounds, error, message
+):
+    """Confounds of the wrong type, dimensions, length, or time grid are rejected."""
+    signals = make_sample_timeseries(n_time=100, n_voxels=50)
 
-    signals = xr.DataArray(
-        signals_data,
-        dims=["time", "space"],
-        coords={"time": np.arange(n_time) * 0.1},
-    )
-
-    # Should handle constant confound without error
-    cleaned = regress_confounds(signals, confounds)
-    assert cleaned.shape == signals.shape
+    with pytest.raises(error, match=message):
+        regress_confounds(signals, make_confounds(signals.coords["time"].values))
 
 
-def test_regress_confounds_reference_implementation(make_sample_timeseries):
-    """Compare against naive OLS implementation without standardization."""
+@pytest.mark.parametrize(
+    ("make_invalid", "message"),
+    [
+        (lambda signals: signals.rename(time="sample"), "must have a 'time' dimension"),
+        (lambda signals: signals.isel(time=[0]), "more than 1 timepoint"),
+        (
+            lambda signals: signals.chunk({"time": 50}),
+            "chunked along the 'time' dimension",
+        ),
+    ],
+    ids=["no_time_dimension", "single_timepoint", "chunked_time"],
+)
+def test_regress_confounds_rejects_invalid_signals(
+    make_sample_timeseries, make_invalid, message
+):
+    """Signals without a usable, unchunked time series are rejected."""
     signals = make_sample_timeseries(n_time=100, n_voxels=50)
     confounds = xr.DataArray(
-        np.random.randn(100, 6),
+        np.zeros((100, 3)),
         dims=["time", "confound"],
         coords={"time": signals.coords["time"]},
     )
 
-    # Our implementation without standardization
-    cleaned = regress_confounds(signals, confounds, standardize_confounds=False)
-
-    # Naive OLS: residuals = signals - X @ (X^+ @ signals)
-    # where X^+ is pseudoinverse
-    X = confounds.values
-    signals_2d = signals.values.reshape(signals.sizes["time"], -1)
-    coeffs = np.linalg.pinv(X) @ signals_2d
-    expected_residuals = signals_2d - X @ coeffs
-    expected = expected_residuals.reshape(signals.shape)
-
-    assert_allclose(cleaned.values, expected, rtol=1e-7)
+    with pytest.raises(ValueError, match=message):
+        regress_confounds(make_invalid(signals), confounds)

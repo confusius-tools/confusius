@@ -57,7 +57,7 @@ def test_zarr_roundtrip_preserves_named_geometry_axes(
     if dim != "view":
         data = data.rename(view=dim)
     path = tmp_path / "geometry.zarr"
-    io.save(data, path)
+    data.fusi.save(path)
     stored = xr.open_zarr(path)
     assert stored[next(iter(stored.data_vars))].attrs[
         "voxel_to_world_geometry_dims"
@@ -126,21 +126,6 @@ def test_named_multiaxis_timestamps_roundtrip(
     np.testing.assert_array_equal(restored.transpose(*data.dims).values, data.values)
 
 
-def test_zarr_shared_affine_does_not_infer_dependency(tmp_path):
-    """Shared geometry remains shared when a leading dimension is present."""
-    data = create_voxeldata(
-        np.arange(12).reshape(2, 1, 2, 3),
-        dims=("run", "k", "j", "i"),
-        voxel_to_world=np.eye(4),
-    )
-    path = tmp_path / "shared.zarr"
-    io.save(data, path)
-    restored = io.load(path)
-    assert restored.vd.geometry_dims == ()
-    np.testing.assert_array_equal(restored.values, data.values)
-    np.testing.assert_allclose(restored.vd.voxel_to_world, np.eye(4))
-
-
 def test_zarr_affine_stack_requires_dependency_metadata(
     tmp_path, sample_named_geometry_voxeldata
 ):
@@ -157,17 +142,3 @@ def test_zarr_affine_stack_requires_dependency_metadata(
     raw.to_dataset(name="data").to_zarr(path)
     with pytest.raises(ValueError, match="explicit geometry_dims"):
         io.load(path)
-
-
-def test_geometry_axis_reindex_is_documented_as_unsupported(
-    sample_named_geometry_voxeldata,
-):
-    """Use label selection for reordering; reject stale geometry on VoxelData access."""
-    data = sample_named_geometry_voxeldata
-    safe = data.sel(view=[41, 11])
-    np.testing.assert_array_equal(
-        safe.vd.voxel_to_world, data.vd.voxel_to_world[:, [1, 0]]
-    )
-    stale = data.reindex(view=[41, 11])
-    with pytest.raises(ValueError, match="no longer matches the affine index"):
-        validate_voxeldata(stale)

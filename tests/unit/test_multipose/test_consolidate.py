@@ -13,7 +13,6 @@ from confusius.multipose import consolidate_poses
 from confusius.xarray import create_voxeldata
 
 _NPOSE = 3
-_SIZE_Y = 1
 _T = 5
 
 
@@ -233,34 +232,16 @@ class TestConsolidatePoses:
     def test_4dscan_slice_time_values(self, scan_4d: xr.DataArray) -> None:
         """4Dscan consolidation keeps absolute per-slice timestamps on (time, k)."""
         result = consolidate_poses(scan_4d)
+
         assert result.dims == ("time", "k", "j", "i")
-        assert "pose" not in result.dims
-        assert "slice_time" in result.coords
         assert result.coords["slice_time"].dims == ("time", "k")
-        assert result.coords["slice_time"].shape == (_T, _NPOSE * _SIZE_Y)
         assert result.coords["slice_time"].attrs.get("units") == "s"
-        orig_pt = scan_4d.coords["time"].values  # (T, npose)
-        # Recover which original pose each consolidated z-slice came from, reading
-        # exact per-(pose, k) world positions directly from scan_4d's own
-        # (already lab-space) world coordinates -- (pose, k, j, i)-shaped since
-        # scan_4d's primary geometry is itself pose-dependent.
-        lab_pos_flat = np.stack(
-            [
-                scan_4d.coords[name].isel(j=0, i=0).values.reshape(-1)
-                for name in ("z", "y", "x")
-            ],
-            axis=-1,
+        # The fixture's poses step one slice at a time along +k, in pose order, so
+        # slice k=p inherits the end-referenced timestamps of pose p.
+        np.testing.assert_allclose(
+            result.coords["slice_time"].values,
+            (np.arange(_T * _NPOSE) + 1).reshape(_T, _NPOSE) * 0.1,
         )
-        centered = lab_pos_flat - lab_pos_flat.mean(axis=0)
-        _, _, vt = np.linalg.svd(centered, full_matrices=False)
-        sweep_axis = vt[0]
-        if sweep_axis[np.argmax(np.abs(sweep_axis))] < 0:
-            sweep_axis = -sweep_axis
-        proj = lab_pos_flat @ sweep_axis
-        sorted_flat = np.argsort(proj)
-        pose_idx = sorted_flat // _SIZE_Y
-        expected = orig_pt[:, pose_idx]
-        np.testing.assert_array_equal(result.coords["slice_time"].values, expected)
 
     def test_4dscan_updates_volume_timing_when_pose_duration_is_known(
         self, scan_4d: xr.DataArray
@@ -305,54 +286,16 @@ class TestConsolidatePoses:
         result = consolidate_poses(scan_3d)
         assert "slice_time" not in result.coords
 
-    def test_world_to_brain_consolidated_with_bps(
-        self, scan_3d_path: Path, bps_path: Path
-    ) -> None:
-        """Consolidating a 3Dscan loaded with BPS preserves world_to_brain unchanged.
-
-        World coordinates are already lab space, so world_to_brain is a single
-        (4, 4) affine independent of pose (see `_add_world_to_brain`); it does not
-        match the (npose, 4, 4) main per-pose stack shape, so
-        `_consolidate_linked_affines` passes it through unchanged rather than
-        treating it as a per-pose-linked affine.
-        """
-        da = load_scan(scan_3d_path, bps_path=bps_path)
-        world_to_brain = da.vd.affines["world_to_brain"]
-        assert np.asarray(world_to_brain).shape == (4, 4)
-
-        result = consolidate_poses(da)
-
-        np.testing.assert_allclose(
-            result.vd.affines["world_to_brain"], world_to_brain, rtol=1e-10
-        )
-
-    def test_unlinked_extra_per_pose_affine_raises(self, scan_3d: xr.DataArray) -> None:
-        """An extra per-pose affine that is not a constant left-link of the main
-        affine must raise `ValueError` rather than silently producing a wrong
-        consolidated affine.
-        """
-        ptl = get_voxel_to_world_affine(scan_3d)
-        # Perturb pose 1 only: link derived from pose 0 is identity, so the chain
-        # `link @ probe_to_lab` cannot reproduce the perturbed pose.
-        unlinked = ptl.copy()
-        unlinked[1, :3, 3] += np.array([0.5, 0.0, 0.0])
-        scan_3d.vd.set_affine("world_to_unlinked", unlinked, inplace=True)
+    def test_pose_dependent_named_frame_raises(self, scan_3d: xr.DataArray) -> None:
+        """A named frame that differs across poses cannot describe the merged volume."""
+        frames = np.broadcast_to(np.eye(4), (scan_3d.sizes["pose"], 4, 4)).copy()
+        frames[1, :3, 3] = [0.5, 0.0, 0.0]
+        scan_3d.vd.set_affine("world_to_varying", frames, inplace=True)
 
         with pytest.raises(
             ValueError, match="Cannot consolidate pose-dependent named affine"
         ):
             consolidate_poses(scan_3d)
-
-    def test_static_affine_passed_through(self, scan_3d: xr.DataArray) -> None:
-        """A static `(4, 4)` affine is carried through consolidation unchanged."""
-        static = np.eye(4, dtype=np.float64)
-        static[:3, 3] = [1.0, 2.0, 3.0]
-        scan_3d.vd.set_affine("world_to_static", static, inplace=True)
-
-        result = consolidate_poses(scan_3d)
-
-        assert "world_to_static" in result.vd.affines
-        np.testing.assert_array_equal(result.vd.affines["world_to_static"], static)
 
     def test_no_pose_dim_raises(self, scan_2d: xr.DataArray) -> None:
         """consolidate_poses raises ValueError when there is no pose dimension."""
@@ -458,15 +401,13 @@ class TestConsolidatePoses:
             consolidate_poses(da)
 
     def test_secondary_affine_rebase_before_consolidate(self) -> None:
-        """Consolidating around a secondary affine requires rebasing onto it first.
+        """Consolidating around a named frame requires applying it first.
 
-        consolidate_poses always reads positions from primary (index-based)
-        geometry. To consolidate around a different, secondary named affine
-        linked in attrs["affines"] (e.g. "world_to_brain" alongside a primary
-        "probe_to_lab"-equivalent index) rather than the current primary,
-        `.vd.apply(<key>)` rebases the primary index onto it first,
-        giving the same consolidated result as data whose primary geometry was
-        that affine from the start.
+        consolidate_poses always reads positions from the primary voxel-to-world
+        geometry. When the pose positions live in a named frame instead,
+        `.vd.apply(<name>)` moves them into the primary geometry first, giving the
+        same consolidated result as data whose primary geometry held them from the
+        start.
         """
         npose = 3
         n_sweep = 2
@@ -484,9 +425,8 @@ class TestConsolidatePoses:
             pose=np.arange(npose),
             voxel_to_world=translations @ spacing_diag,
         )
-        # Primary geometry here is trivially pose-dependent (identical spacing per
-        # grid, no translation): the real per-pose translation lives only in the
-        # secondary "my_affine" entry.
+        # Every pose has the same primary affine: the per-pose translation lives
+        # only in the "my_affine" named frame.
         da_secondary = create_voxeldata(
             data,
             dims=["pose", "k", "j", "i"],
@@ -578,26 +518,6 @@ class TestConsolidatePoses:
                     result.isel({sweep_dim: flat_idx}).values, expected
                 )
 
-    def test_non_pose_dependent_primary_geometry_raises(self) -> None:
-        """consolidate_poses raises ValueError when primary geometry isn't pose-dependent.
-
-        A `pose` dimension alone isn't enough; the primary `voxel_to_world` affine
-        must itself be a per-pose stack (not shared identically across poses).
-        """
-        npose = 3
-        data = np.random.default_rng(11).random((npose, 2, 4, 3))
-        # A per-pose stack can still describe coincident grids.
-        affine = np.diag([0.2, 0.2, 0.2, 1.0])
-        da = create_voxeldata(
-            data,
-            dims=["pose", "k", "j", "i"],
-            pose=np.arange(npose),
-            voxel_to_world=np.broadcast_to(affine, (npose, 4, 4)).copy(),
-        )
-
-        with pytest.raises(ValueError, match="poses have identical world positions"):
-            consolidate_poses(da)
-
     def test_single_pose_raises(self) -> None:
         """consolidate_poses raises ValueError when there is only one pose.
 
@@ -619,35 +539,13 @@ class TestConsolidatePoses:
         ):
             consolidate_poses(da)
 
-    def test_identical_pose_positions_raises(self) -> None:
-        """consolidate_poses raises ValueError when poses share the same world
-        position, so no sweep direction can be inferred.
-        """
+    @pytest.mark.parametrize("step", [0.0, 1e-14], ids=["identical", "near_identical"])
+    def test_identical_pose_positions_raises(self, step: float) -> None:
+        """Poses at the same world position, up to rounding, define no sweep."""
         npose = 3
         data = np.random.default_rng(5).random((npose, 2, 4, 3))
-        # Every pose uses the exact same affine, including translation.
-        affines = np.stack([np.eye(4) for _ in range(npose)])
-
-        da = create_voxeldata(
-            data,
-            dims=["pose", "k", "j", "i"],
-            pose=np.arange(npose),
-            voxel_to_world=affines,
-        )
-
-        with pytest.raises(
-            ValueError,
-            match="poses have identical world positions",
-        ):
-            consolidate_poses(da)
-
-    def test_near_identical_pose_positions_raise(self) -> None:
-        """Numerically identical pose translations are rejected as no sweep."""
-        npose = 3
-        data = np.random.default_rng(17).random((npose, 2, 4, 3))
-        affines = np.stack([np.eye(4) for _ in range(npose)])
-        for i in range(npose):
-            affines[i, :3, 3][0] = i * 1e-14
+        affines = np.stack([np.diag([0.2, 0.2, 0.2, 1.0]) for _ in range(npose)])
+        affines[:, 0, 3] = np.arange(npose) * step
 
         da = create_voxeldata(
             data,

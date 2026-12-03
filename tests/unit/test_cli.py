@@ -10,33 +10,27 @@ import pytest
 class TestBuildParser:
     """The default parser accepts zero, one, or many positional paths."""
 
-    def test_no_path(self) -> None:
+    @pytest.mark.parametrize(
+        "paths",
+        [
+            [],
+            ["fixed.nii"],
+            ["fixed.nii", "moving.nii"],
+            ["a.nii", "b.nii.gz", "c.scan"],
+        ],
+        ids=["none", "one", "two", "three"],
+    )
+    def test_paths_parsed_in_order(self, paths: list[str]) -> None:
+        """Positional paths are parsed in order, without lazy loading or video."""
         from confusius._cli import build_parser
 
-        ns = build_parser().parse_args([])
-        assert ns.path == []
+        ns = build_parser().parse_args(paths)
+        assert ns.path == [Path(path) for path in paths]
         assert ns.lazy is False
         assert ns.video is None
 
-    def test_one_path(self) -> None:
-        from confusius._cli import build_parser
-
-        ns = build_parser().parse_args(["fixed.nii"])
-        assert ns.path == [Path("fixed.nii")]
-
-    def test_two_paths(self) -> None:
-        from confusius._cli import build_parser
-
-        ns = build_parser().parse_args(["fixed.nii", "moving.nii"])
-        assert ns.path == [Path("fixed.nii"), Path("moving.nii")]
-
-    def test_three_paths_with_various_extensions(self) -> None:
-        from confusius._cli import build_parser
-
-        ns = build_parser().parse_args(["a.nii", "b.nii.gz", "c.scan"])
-        assert ns.path == [Path("a.nii"), Path("b.nii.gz"), Path("c.scan")]
-
     def test_lazy_and_video(self) -> None:
+        """`--lazy` and `--video` set their options."""
         from confusius._cli import build_parser
 
         ns = build_parser().parse_args(["fixed.nii", "--lazy", "--video", "v.mp4"])
@@ -44,9 +38,8 @@ class TestBuildParser:
         assert ns.video == Path("v.mp4")
 
     def test_version_flag(self, capsys) -> None:
+        """`--version` prints the installed version and exits successfully."""
         from importlib import metadata
-
-        import pytest
 
         from confusius._cli import build_parser
 
@@ -59,19 +52,16 @@ class TestBuildParser:
 class TestDatasetsNamespace:
     """The `datasets` namespace parses `--list` and dispatches to `list_datasets`."""
 
-    def test_list_flag_parsed(self) -> None:
+    @pytest.mark.parametrize(("args", "expected"), [(["--list"], True), ([], False)])
+    def test_list_flag_parsed(self, args: list[str], expected: bool) -> None:
+        """`--list` is off unless given."""
         from confusius._cli import build_datasets_parser
 
-        ns = build_datasets_parser().parse_args(["--list"])
-        assert ns.list is True
-
-    def test_list_defaults_false(self) -> None:
-        from confusius._cli import build_datasets_parser
-
-        ns = build_datasets_parser().parse_args([])
-        assert ns.list is False
+        ns = build_datasets_parser().parse_args(args)
+        assert ns.list is expected
 
     def test_run_datasets_list_calls_list_datasets(self, monkeypatch) -> None:
+        """`datasets --list` calls `list_datasets`."""
         import confusius.datasets
         from confusius._cli import build_datasets_parser, run_datasets
 
@@ -86,6 +76,7 @@ class TestDatasetsNamespace:
         assert called
 
     def test_main_dispatches_to_datasets(self, monkeypatch) -> None:
+        """`confusius datasets ...` is routed to `run_datasets` with parsed options."""
         import confusius._cli as cli
 
         seen = {}
@@ -103,24 +94,13 @@ class TestRun:
     """`run` opens each requested file as a layer named after the file."""
 
     def test_no_path_adds_nothing(self, make_napari_viewer) -> None:
+        """Without paths, the viewer opens empty."""
         from confusius._cli import build_parser, run
 
         args = build_parser().parse_args([])
         viewer = make_napari_viewer()
         run(args, viewer=viewer)
         assert len(viewer.layers) == 0
-
-    def test_one_path_adds_one_layer(
-        self, make_napari_viewer, scan_2d_path: Path
-    ) -> None:
-        from confusius._cli import build_parser, run
-
-        args = build_parser().parse_args([str(scan_2d_path)])
-        viewer = make_napari_viewer()
-        run(args, viewer=viewer)
-
-        assert len(viewer.layers) == 1
-        assert viewer.layers[scan_2d_path.name].name == scan_2d_path.name
 
     def test_multipose_path_adds_positioned_layers(
         self, make_napari_viewer, monkeypatch, sample_voxeldata_3dt_pose
@@ -147,6 +127,7 @@ class TestRun:
     def test_two_paths_adds_two_layers_in_order(
         self, make_napari_viewer, tmp_path: Path, scan_2d_path: Path
     ) -> None:
+        """Each path becomes one layer named after its file, in argument order."""
         from confusius._cli import build_parser, run
 
         # Make a second file via copy so the two paths have distinct basenames.
@@ -173,6 +154,7 @@ class TestRun:
         monkeypatch,
         with_scan: bool,
     ) -> None:
+        """`--video` opens the video in the video viewer, with or without data paths."""
         import numpy as np
 
         import confusius._napari._video._video_panel as panel_module
@@ -205,30 +187,21 @@ class TestRun:
         finally:
             panel._video_viewer.close()
 
-    def test_integer_nifti_opens_as_labels_layer(
-        self, make_napari_viewer, integer_nifti_path: Path
+    @pytest.mark.parametrize(
+        ("path_fixture", "layer_type"),
+        [("integer_nifti_path", "Labels"), ("float_nifti_path", "Image")],
+    )
+    def test_nifti_layer_type_follows_dtype(
+        self, make_napari_viewer, request, path_fixture: str, layer_type: str
     ) -> None:
-        from napari.layers import Labels
+        """Integer NIfTI files open as Labels layers and float ones as Image layers."""
+        import napari.layers
 
         from confusius._cli import build_parser, run
 
-        args = build_parser().parse_args([str(integer_nifti_path)])
+        path: Path = request.getfixturevalue(path_fixture)
+        args = build_parser().parse_args([str(path)])
         viewer = make_napari_viewer()
         run(args, viewer=viewer)
 
-        layer = viewer.layers[integer_nifti_path.name]
-        assert isinstance(layer, Labels)
-
-    def test_float_nifti_opens_as_image_layer(
-        self, make_napari_viewer, float_nifti_path: Path
-    ) -> None:
-        from napari.layers import Image
-
-        from confusius._cli import build_parser, run
-
-        args = build_parser().parse_args([str(float_nifti_path)])
-        viewer = make_napari_viewer()
-        run(args, viewer=viewer)
-
-        layer = viewer.layers[float_nifti_path.name]
-        assert isinstance(layer, Image)
+        assert isinstance(viewer.layers[path.name], getattr(napari.layers, layer_type))

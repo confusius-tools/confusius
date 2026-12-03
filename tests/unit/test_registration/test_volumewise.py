@@ -44,6 +44,8 @@ def _create_shifted_frames_data(volume: xr.DataArray) -> xr.DataArray:
 
 
 class _FakeVolumewiseProgressReporter:
+    """Progress reporter recording completed frames and whether it was closed."""
+
     def __init__(self) -> None:
         self.completed_frames: list[int] = []
         self.closed = False
@@ -54,9 +56,11 @@ class _FakeVolumewiseProgressReporter:
         registered_frame: xr.DataArray,
         diagnostics: RegistrationDiagnostics,
     ) -> None:
+        """Record that `frame_index` completed."""
         self.completed_frames.append(frame_index)
 
     def close(self) -> None:
+        """Record that the reporter was closed."""
         self.closed = True
 
 
@@ -89,10 +93,28 @@ class TestRegisterVolumewise:
                 sample_voxeldata_2dt_registration, fixed_intensity_scaling="db"
             )
 
-    def test_float_intensity_scaling_is_forwarded_to_register_volume(
-        self, sample_voxeldata_2dt_registration, monkeypatch
+    @pytest.mark.parametrize(
+        ("use_fixed", "kwargs", "expected"),
+        [
+            (False, {"moving_intensity_scaling": 2.0}, (2.0, 2.0)),
+            (
+                True,
+                {"fixed_intensity_scaling": "db", "moving_intensity_scaling": 2.0},
+                ("db", 2.0),
+            ),
+            (True, {"moving_intensity_scaling": "sqrt"}, ("sqrt", "sqrt")),
+        ],
+        ids=["reference_frame", "fixed_with_own_scaling", "fixed_default_scaling"],
+    )
+    def test_intensity_scaling_is_forwarded_to_register_volume(
+        self,
+        sample_voxeldata_2dt_registration,
+        monkeypatch,
+        use_fixed,
+        kwargs,
+        expected,
     ):
-        """moving_intensity_scaling is forwarded as both fixed and moving scaling."""
+        """The reference gets `fixed_intensity_scaling`, else the moving scaling."""
         import confusius.registration.volumewise as volumewise_module
 
         calls: list[tuple[float | str, float | str]] = []
@@ -113,51 +135,19 @@ class TestRegisterVolumewise:
             )
 
         monkeypatch.setattr(volumewise_module, "register_volume", spy_register_volume)
+        if use_fixed:
+            kwargs = {**kwargs, "fixed": sample_voxeldata_2dt_registration.mean("time")}
 
         register_volumewise(
             sample_voxeldata_2dt_registration,
             n_jobs=1,
             transform="translation",
-            moving_intensity_scaling=2.0,
-        )
-
-        assert calls and all(scaling == (2.0, 2.0) for scaling in calls)
-
-    def test_fixed_intensity_scaling_is_forwarded_to_register_volume(
-        self, sample_voxeldata_2dt_registration, monkeypatch
-    ):
-        """With `fixed`, each side gets its own scaling."""
-        import confusius.registration.volumewise as volumewise_module
-
-        calls: list[tuple[float | str, float | str]] = []
-        original_register_volume = volumewise_module.register_volume
-
-        def spy_register_volume(
-            *args,
-            fixed_intensity_scaling="none",
-            moving_intensity_scaling="none",
+            number_of_iterations=1,
+            show_progress=False,
             **kwargs,
-        ):
-            calls.append((fixed_intensity_scaling, moving_intensity_scaling))
-            return original_register_volume(
-                *args,
-                fixed_intensity_scaling=fixed_intensity_scaling,
-                moving_intensity_scaling=moving_intensity_scaling,
-                **kwargs,
-            )
-
-        monkeypatch.setattr(volumewise_module, "register_volume", spy_register_volume)
-
-        register_volumewise(
-            sample_voxeldata_2dt_registration,
-            n_jobs=1,
-            transform="translation",
-            fixed=sample_voxeldata_2dt_registration.mean("time"),
-            fixed_intensity_scaling="db",
-            moving_intensity_scaling=2.0,
         )
 
-        assert calls and all(scaling == ("db", 2.0) for scaling in calls)
+        assert calls == [expected] * sample_voxeldata_2dt_registration.sizes["time"]
 
     def test_h5py_backed_raises_with_parallel_jobs(self, scan_2d):
         """h5py-backed DataArray (from a .scan file) raises TypeError when n_jobs != 1."""
@@ -165,27 +155,34 @@ class TestRegisterVolumewise:
             register_volumewise(scan_2d, n_jobs=2)
 
     def test_h5py_backed_works_with_n_jobs_1(self, scan_2d):
-        """h5py-backed DataArray (from a .scan file) with n_jobs=1 does not raise."""
-        # n_jobs=1 (serial) should not raise for h5py-backed data.
-        result = register_volumewise(scan_2d, n_jobs=1, transform="translation")
-        assert result.shape == scan_2d.shape
+        """h5py-backed data registers serially like its in-memory copy."""
+        result = register_volumewise(
+            scan_2d, n_jobs=1, transform="translation", show_progress=False
+        )
 
-    def test_non_h5py_dask_backed_does_not_raise(
+        expected = register_volumewise(
+            scan_2d.compute(), n_jobs=1, transform="translation", show_progress=False
+        )
+        assert_allclose(result.values, expected.values)
+
+    def test_non_h5py_dask_backed_registers_in_parallel(
         self, sample_voxeldata_2dt_registration
     ):
-        """Dask-backed (non-h5py) DataArray with n_jobs != 1 does not raise TypeError."""
-        import dask.array as da
-
-        # Build a dask-backed DataArray that is NOT backed by h5py; is_h5py_backed
-        # should return False and registration should proceed normally.
-        dask_data = xr.DataArray(
-            da.from_array(sample_voxeldata_2dt_registration.values),
-            dims=sample_voxeldata_2dt_registration.dims,
-            coords=sample_voxeldata_2dt_registration.coords,
-            attrs=sample_voxeldata_2dt_registration.attrs,
+        """Dask-backed (non-h5py) data registers in parallel like in-memory data."""
+        result = register_volumewise(
+            sample_voxeldata_2dt_registration.chunk({"time": 2}),
+            n_jobs=2,
+            transform="translation",
+            show_progress=False,
         )
-        result = register_volumewise(dask_data, n_jobs=2, transform="translation")
-        assert result.shape == sample_voxeldata_2dt_registration.shape
+
+        expected = register_volumewise(
+            sample_voxeldata_2dt_registration,
+            n_jobs=1,
+            transform="translation",
+            show_progress=False,
+        )
+        assert_allclose(result.values, expected.values)
 
     def test_show_progress_false_skips_joblib_progress_import(
         self, sample_voxeldata_2dt_registration, monkeypatch
@@ -240,6 +237,7 @@ class TestRegisterVolumewise:
     def test_progress_reporter_receives_frame_updates(
         self, sample_voxeldata_2dt_registration, monkeypatch
     ):
+        """The progress reporter hears about every frame and is closed at the end."""
         reporter = _FakeVolumewiseProgressReporter()
 
         def _fake_register_volume(_volume, _ref_da, **kwargs):
@@ -337,31 +335,29 @@ class TestRegisterVolumewise:
         background = sample_voxeldata_2dt_registration.values.min()
         assert np.all(result.values[1:] == background)
 
-    def test_wrong_dimensionality_raises(self):
-        """Data that is neither 2D+t nor 3D+t raises ValueError."""
-        # 1D+time = 2D total.
-        data = xr.DataArray(np.zeros((5, 10)), dims=("time", "i"))
-        with pytest.raises(
-            ValueError,
-            match="at least 2 spatial dimensions|native voxel|missing voxel dimension",
-        ):
+    def test_non_voxeldata_input_raises(self):
+        """Data without VoxelData geometry raises ValueError."""
+        data = xr.DataArray(np.zeros((5, 1, 4, 4)), dims=("time", "k", "j", "i"))
+        with pytest.raises(ValueError, match="native voxel dimensions"):
             register_volumewise(data)
 
     @pytest.mark.parametrize(
-        ("data_fixture", "dims"),
+        ("data_fixture", "kwargs"),
         [
-            ("sample_voxeldata_2dt_registration", ("time", "k", "j", "i")),
-            ("sample_voxeldata_3dt_registration", ("time", "k", "j", "i")),
+            ("sample_voxeldata_2dt_registration", {}),
+            ("sample_voxeldata_3dt_registration", {}),
+            ("sample_voxeldata_3dt_registration", {"use_multi_resolution": True}),
         ],
+        ids=["2d", "3d", "3d_multi_resolution"],
     )
-    def test_identical_frames_unchanged(self, data_fixture, dims, request):
-        """Identical frames remain unchanged after registration (2D and 3D)."""
+    def test_identical_frames_unchanged(self, data_fixture, kwargs, request):
+        """Identical frames remain unchanged after registration."""
         data = request.getfixturevalue(data_fixture)
-        result = register_volumewise(data, n_jobs=1, transform="translation")
+        result = register_volumewise(
+            data, n_jobs=1, transform="translation", show_progress=False, **kwargs
+        )
 
-        assert result.dims == dims
-        assert result.shape == data.shape
-        # Identical frames should produce nearly identical output.
+        assert result.dims == data.dims
         assert_allclose(result.values, data.values, atol=1e-3)
 
     def test_2d_recovers_known_shift(self, sample_voxeldata_2d_registration):
@@ -384,14 +380,18 @@ class TestRegisterVolumewise:
     def test_output_has_motion_metadata_attributes(
         self, sample_voxeldata_2dt_registration
     ):
-        """Output has motion metadata attributes."""
+        """Output records the reference frame and one motion row per frame."""
         result = register_volumewise(
             sample_voxeldata_2dt_registration, reference_time=2, n_jobs=1
         )
 
         assert "registration" not in result.attrs
         assert result.attrs["reference_time"] == 2
-        assert "motion_params" in result.attrs
+        motion_params = result.attrs["motion_params"]
+        assert_allclose(
+            motion_params.index, sample_voxeldata_2dt_registration["time"].values
+        )
+        assert list(motion_params["status"]) == ["completed"] * len(motion_params)
 
     def test_preserves_input_attributes(self, sample_voxeldata_2dt_registration):
         """Input attributes are preserved in output."""
@@ -416,14 +416,6 @@ class TestRegisterVolumewise:
             result.vd.voxel_to_world,
             sample_voxeldata_2dt_registration.vd.voxel_to_world,
         )
-
-    def test_different_reference_time(self, sample_voxeldata_2dt_registration):
-        """Can use different reference time indices."""
-        result = register_volumewise(
-            sample_voxeldata_2dt_registration, reference_time=2, n_jobs=1
-        )
-
-        assert result.attrs["reference_time"] == 2
 
     def test_scalar_selected_slice_matches_singleton_volume(
         self, sample_voxeldata_2d_registration
@@ -551,79 +543,60 @@ class TestRegisterVolumewise:
         fixed = xr.DataArray(
             sample_voxeldata_2d_registration.values, dims=("k", "j", "i")
         )
-        with pytest.raises(ValueError, match="VoxelToWorldIndex|native voxel"):
+        with pytest.raises(ValueError, match="native voxel dimensions"):
             register_volumewise(sample_voxeldata_2dt_registration, fixed=fixed)
 
-    def test_transform_option(self, sample_voxeldata_2dt_registration):
-        """transform parameter changes registration behavior."""
-        # Both should work without error.
-        result_no_rot = register_volumewise(
-            sample_voxeldata_2dt_registration, n_jobs=1, transform="translation"
+    @pytest.mark.parametrize(
+        ("transform", "expected_rot_z"),
+        [("translation", 0.0), ("rigid", np.deg2rad(5.0))],
+    )
+    def test_transform_selects_the_estimated_motion_model(
+        self, make_feature_volume, transform, expected_rot_z
+    ):
+        """Only a rigid model recovers an in-plane rotation of a frame."""
+        grid = {"shape": (1, 32, 32), "spacing": (1.0, 0.1, 0.1)}
+        reference = make_feature_volume(**grid)
+        angle = np.deg2rad(5.0)
+        rotation = np.eye(4)
+        rotation[1:3, 1:3] = [
+            [np.cos(angle), -np.sin(angle)],
+            [np.sin(angle), np.cos(angle)],
+        ]
+        centre = np.array([reference.vd.geometry_center[dim] for dim in "zyx"])
+        to_centre = np.eye(4)
+        to_centre[:3, 3] = centre
+        rotated = make_feature_volume(
+            **grid, displacement=to_centre @ rotation @ np.linalg.inv(to_centre)
         )
-        result_with_rot = register_volumewise(
-            sample_voxeldata_2dt_registration, n_jobs=1, transform="rigid"
-        )
-
-        # Motion params should have rotation columns in both cases.
-        assert "rot_x" in result_no_rot.attrs["motion_params"].columns
-        assert "rot_x" in result_with_rot.attrs["motion_params"].columns
-
-    def test_singleton_dimension_handling(self, sample_voxeldata_2d_registration):
-        """Singleton spatial dimensions are handled correctly."""
-        # Create data with a singleton k dimension (2D slice in 3D array).
         data = create_voxeldata(
-            sample_voxeldata_2d_registration.values[np.newaxis, :, :, :].repeat(
-                3, axis=0
-            ),
+            np.stack([reference.values, rotated.values]),
             dims=("time", "k", "j", "i"),
-            time=np.arange(3) * 0.1,
-            spacing=(0.2, 0.1, 0.1),
-            origin=(0.0, 0.0, 0.0),
+            time=[0.0, 0.1],
+            spacing=grid["spacing"],
+            origin=(1.0, 2.0, 3.0),
             volume_acquisition_duration=0.1,
         )
 
-        result = register_volumewise(data, n_jobs=1)
+        result = register_volumewise(
+            data, n_jobs=1, transform=transform, learning_rate=0.5, show_progress=False
+        )
 
-        # Should preserve the singleton dimension.
-        assert result.dims == data.dims
-        assert result.shape == data.shape
-        assert result.sizes["k"] == 1
-        # Identical frames should produce nearly identical output.
-        assert_allclose(result.values, data.values, atol=1e-3)
+        motion_params = result.attrs["motion_params"]
+        assert_allclose(motion_params[["rot_x", "rot_y"]].iloc[1], 0.0, atol=1e-12)
+        assert_allclose(motion_params["rot_z"].iloc[1], expected_rot_z, atol=0.005)
 
     def test_output_dimension_order_matches_input(
-        self, sample_voxeldata_2d_registration
+        self, sample_voxeldata_2dt_registration
     ):
         """Output dimension order matches input regardless of internal transposition."""
-        # Create data with non-standard dimension order.
-        data = create_voxeldata(
-            np.stack([sample_voxeldata_2d_registration.values] * 3, axis=0),
-            dims=("time", "k", "j", "i"),
-            time=np.arange(3) * 0.1,
-            spacing=(0.2, 0.1, 0.1),
-            origin=(0.0, 0.0, 0.0),
-            volume_acquisition_duration=0.1,
-        ).transpose("k", "j", "i", "time")
+        data = sample_voxeldata_2dt_registration.transpose("k", "j", "i", "time")
 
-        result = register_volumewise(data, n_jobs=1)
+        result = register_volumewise(
+            data, n_jobs=1, transform="translation", show_progress=False
+        )
 
         assert result.dims == ("k", "j", "i", "time")
-        # Identical frames should produce nearly identical output.
         assert_allclose(result.values, data.values, atol=1e-3)
-
-    def test_multi_resolution_does_not_crash(self, sample_voxeldata_3dt_registration):
-        """Multi-resolution pyramid completes without error."""
-        result = register_volumewise(
-            sample_voxeldata_3dt_registration,
-            n_jobs=1,
-            transform="translation",
-            use_multi_resolution=True,
-        )
-        assert result.shape == sample_voxeldata_3dt_registration.shape
-        # Identical frames should produce nearly identical output.
-        assert_allclose(
-            result.values, sample_voxeldata_3dt_registration.values, atol=1e-3
-        )
 
     def test_keep_diagnostics_toggles_full_trace(
         self, sample_voxeldata_2dt_registration
@@ -634,17 +607,20 @@ class TestRegisterVolumewise:
         are always attached to `motion_params`; only the
         memory-hungry trace list is opt-in.
         """
-        # Default (False): summary columns yes, full diagnostics list no.
         result_off = register_volumewise(sample_voxeldata_2dt_registration, n_jobs=1)
-        assert "registration_diagnostics" not in result_off.attrs
-        motion_df_off = result_off.attrs["motion_params"]
-        assert "final_metric_value" in motion_df_off.columns
-        assert "n_iterations" in motion_df_off.columns
-
-        # Opt-in: full diagnostics list is also attached.
         result_on = register_volumewise(
             sample_voxeldata_2dt_registration, n_jobs=1, keep_diagnostics=True
         )
+
+        assert "registration_diagnostics" not in result_off.attrs
         diagnostics = result_on.attrs["registration_diagnostics"]
         assert len(diagnostics) == sample_voxeldata_2dt_registration.sizes["time"]
-        assert all(isinstance(d, RegistrationDiagnostics) for d in diagnostics)
+        for result in (result_off, result_on):
+            motion_df = result.attrs["motion_params"]
+            assert_allclose(
+                motion_df["final_metric_value"],
+                [d.final_metric_value for d in diagnostics],
+            )
+            assert list(motion_df["n_iterations"]) == [
+                d.n_iterations for d in diagnostics
+            ]

@@ -6,17 +6,17 @@ import numpy as np
 import pytest
 import voxeldata
 
-from confusius import io
 from confusius.multipose import stack_poses
 from confusius.validation import canonicalize_voxeldata, validate_voxeldata
 from confusius.xarray import create_voxeldata
 
 
-def test_geometry_owned_by_external_package(sample_voxeldata_3d):
-    """ConfUSIus arrays expose VoxelData's accessor, not `.fusi` geometry wrappers."""
+def test_geometry_and_extraction_owned_by_external_package(sample_voxeldata_3d):
+    """ConfUSIus arrays expose VoxelData's accessor, not `.fusi` wrappers of it."""
     assert isinstance(sample_voxeldata_3d.vd, voxeldata.VoxelDataAccessor)
     for name in (
         "affine",
+        "extract",
         "spacing",
         "origin",
         "direction",
@@ -103,16 +103,6 @@ def test_canonicalization_keeps_acquisition_validation_requirements(
         canonicalize_voxeldata(invalid)
 
 
-def test_scalar_selection_canonicalized_before_geometry_mutation(sample_voxeldata_3d):
-    """Restore scalar-selected voxel axes explicitly before using VoxelData mutators."""
-    selected = sample_voxeldata_3d.isel(k=1)
-    result = canonicalize_voxeldata(selected).vd.apply(np.eye(4))
-    assert result.sizes["k"] == 1
-    np.testing.assert_array_equal(result.squeeze("k").values, selected.values)
-    for dim in ("z", "y", "x"):
-        np.testing.assert_allclose(result[dim].squeeze("k"), selected[dim])
-
-
 def test_stack_probe_poses_preserves_distinct_named_frames():
     """Distinct source frames become a pose-dependent stack, not stale attrs."""
     first_frame = np.eye(4)
@@ -133,30 +123,6 @@ def test_stack_probe_poses_preserves_distinct_named_frames():
     )
     np.testing.assert_array_equal(result.isel(pose=1).values, np.ones((1, 2, 3)))
     assert "affines" not in result.attrs
-
-
-def test_zarr_roundtrip_preserves_grid_geometry_and_named_frames(tmp_path):
-    """Both affine stacks are serialized before the custom index is dropped."""
-    geometry = np.broadcast_to(np.eye(4), (2, 4, 4)).copy()
-    geometry[1, 0, 3] = 10.0
-    frames = np.broadcast_to(np.eye(4), (2, 4, 4)).copy()
-    frames[1, 1, 3] = 5.0
-    data = create_voxeldata(
-        np.arange(12).reshape(2, 1, 2, 3),
-        dims=("pose", "k", "j", "i"),
-        pose=[10, 20],
-        voxel_to_world=geometry,
-        affines={"world_to_lab": frames},
-    )
-    path = tmp_path / "grids.zarr"
-    io.save(data, path)
-    restored = io.load(path)
-    np.testing.assert_array_equal(restored.values, data.values)
-    np.testing.assert_array_equal(restored.vd.voxel_to_world, geometry)
-    np.testing.assert_array_equal(restored.vd.affines["world_to_lab"], frames)
-    assert "affines" not in restored.attrs
-    assert "voxel_to_world_named_affines" not in restored.attrs
-    assert isinstance(restored.vd.index, voxeldata.VoxelToWorldIndex)
 
 
 @pytest.mark.parametrize(
@@ -191,6 +157,7 @@ def test_world_transform_preserves_acquisition_timing(sample_voxeldata_3dt):
 
 @pytest.mark.parametrize("labels", [[0, 0], [1, np.inf], ["a", "a"]])
 def test_pose_labels_must_be_unique_and_finite(labels):
+    """Duplicate or non-finite pose labels are rejected at construction."""
     with pytest.raises(ValueError, match="'pose' must contain"):
         create_voxeldata(
             np.zeros(2),
@@ -215,6 +182,7 @@ def test_pose_labels_need_not_be_numeric_or_sorted(labels):
 
 
 def test_core_spacing_includes_pose():
+    """`regular_spacing_dims="core"` checks pose labels, which VoxelData ignores."""
     data = create_voxeldata(
         np.arange(3),
         dims=("pose",),

@@ -1,18 +1,26 @@
 """Tests for confusius.glm.second_level."""
 
+from typing import Literal
+
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 import pytest
 import xarray as xr
+from nilearn.glm.contrasts import compute_contrast as nilearn_compute_contrast
+from nilearn.glm.first_level import run_glm
 from numpy.testing import assert_allclose
+from scipy.stats import ttest_1samp
 
 from confusius.glm import (
     FirstLevelModel,
     SecondLevelModel,
     make_second_level_design_matrix,
 )
-from confusius.glm._models import OLSModel
 from confusius.xarray import create_voxeldata
+
+OutputType = Literal["zscore", "statistic", "pvalue", "effect", "variance"]
+"""Statistical map names accepted by `compute_contrast`."""
 
 
 def _spatial_map(shape: tuple[int, int]) -> xr.DataArray:
@@ -23,6 +31,32 @@ def _spatial_map(shape: tuple[int, int]) -> xr.DataArray:
         spacing=(1.0, 1.0, 1.0),
         origin=(0.0, 0.0, 0.0),
     )
+
+
+def _stack_maps(maps: list[xr.DataArray]) -> npt.NDArray[np.floating]:
+    """Stack spatial maps into a `(n_maps, n_voxels)` array.
+
+    Parameters
+    ----------
+    maps : list of xarray.DataArray
+        Spatial maps sharing one grid.
+
+    Returns
+    -------
+    (n_maps, n_voxels) numpy.ndarray
+        Flattened maps, one per row.
+    """
+    return np.stack([spatial_map.values.ravel() for spatial_map in maps])
+
+
+class _RaisesOnEq:
+    """Object whose equality comparison raises instead of returning a bool."""
+
+    def __eq__(self, other: object) -> bool:
+        raise ValueError("comparison not supported")
+
+    def __hash__(self) -> int:
+        return id(self)
 
 
 # -----------------------------------------------------------------------------
@@ -43,7 +77,7 @@ class TestMakeSecondLevelDesignMatrix:
         confounds = pd.DataFrame({"age": [25.0, 30.0, 35.0]})
         dm = make_second_level_design_matrix(3, confounds=confounds)
         assert list(dm.columns) == ["age", "intercept"]
-        assert dm.shape == (3, 2)
+        assert_allclose(dm.to_numpy(), [[25.0, 1.0], [30.0, 1.0], [35.0, 1.0]])
 
     def test_confounds_row_mismatch_raises(self):
         confounds = pd.DataFrame({"age": [25.0, 30.0]})
@@ -59,14 +93,18 @@ class TestMakeSecondLevelDesignMatrix:
 class TestSecondLevelModelFit:
     """Tests for SecondLevelModel.fit."""
 
-    def test_fit_2d_spatial(self, spatial_maps_2d):
-        """Fitting singleton-k `(k, j, i)` maps yields a contrast map with the same
-        dims/shape."""
+    def test_fit_2d_spatial_is_one_sample_t_test(self, spatial_maps_2d):
+        """`(j, i)` maps gain a singleton `k`, and the intercept statistic is the
+        one-sample t statistic."""
         model = SecondLevelModel()
         model.fit(spatial_maps_2d)
-        z_map = model.compute_contrast("intercept")
-        assert z_map.dims == ("k", "j", "i")
-        assert z_map.shape == (1, 5, 6)
+        t_map = model.compute_contrast("intercept", output_type="statistic")
+        assert t_map.dims == ("k", "j", "i")
+        assert_allclose(
+            t_map.values,
+            ttest_1samp(_stack_maps(spatial_maps_2d), 0.0).statistic.reshape(1, 5, 6),
+            rtol=1e-10,
+        )
 
     def test_fit_confounds_pass_through_to_design_matrix(self, spatial_maps, rng):
         """User confounds appear in the design matrix with the user's values."""
@@ -109,6 +147,21 @@ class TestSecondLevelModelFit:
         assert z_map.attrs["long_name"] == "zscore"
         assert z_map.attrs["cmap"] == "berlin"
 
+    @pytest.mark.parametrize(
+        "make_tag",
+        [_RaisesOnEq, lambda: np.array([_RaisesOnEq()], dtype=object)],
+        ids=["scalar", "array"],
+    )
+    def test_attrs_whose_comparison_raises_are_dropped(self, spatial_maps, make_tag):
+        """An attribute whose values cannot be compared is treated as conflicting."""
+        for spatial_map in spatial_maps:
+            spatial_map.attrs.update({"tag": make_tag(), "kept": 1})
+        model = SecondLevelModel()
+        model.fit(spatial_maps)
+        z_map = model.compute_contrast("intercept")
+        assert "tag" not in z_map.attrs
+        assert z_map.attrs["kept"] == 1
+
     def test_sklearn_is_fitted(self, spatial_maps):
         model = SecondLevelModel()
         assert not model.__sklearn_is_fitted__()
@@ -116,7 +169,7 @@ class TestSecondLevelModelFit:
         assert model.__sklearn_is_fitted__()
 
     def test_fit_from_first_level_models(self, rng, make_glm_test_dataarray):
-        """Fitting from a list of FirstLevelModel objects extracts effect maps."""
+        """Fitting from FirstLevelModel objects equals fitting their effect maps."""
         frame_times = np.arange(100) * 0.5
         events = pd.DataFrame(
             {
@@ -138,11 +191,18 @@ class TestSecondLevelModelFit:
 
         group_model = SecondLevelModel()
         group_model.fit(first_level_models, first_level_contrast="A - B")
+        reference = SecondLevelModel().fit(
+            [
+                m.compute_contrast("A - B", output_type="effect")
+                for m in first_level_models
+            ]
+        )
 
-        assert group_model.__sklearn_is_fitted__()
         z_map = group_model.compute_contrast("intercept")
         assert z_map.dims == ("k", "j", "i")
-        assert z_map.shape == (1, 2, 3)
+        assert_allclose(
+            z_map.values, reference.compute_contrast("intercept").values, rtol=1e-12
+        )
 
 
 # -----------------------------------------------------------------------------
@@ -175,14 +235,6 @@ class TestSecondLevelModelContrast:
 
         assert_allclose(z_string.values, z_array.values, rtol=1e-12)
 
-    def test_output_type_pvalue_in_unit_interval(self):
-        p_map = self.model.compute_contrast(output_type="pvalue")
-        assert np.all((p_map.values >= 0) & (p_map.values <= 1))
-
-    def test_output_type_variance_non_negative(self):
-        v_map = self.model.compute_contrast(output_type="variance")
-        assert np.all(v_map.values >= 0)
-
     def test_invalid_output_type_raises(self):
         with pytest.raises(ValueError, match="output_type"):
             self.model.compute_contrast(output_type="invalid")  # ty: ignore[invalid-argument-type]
@@ -190,17 +242,6 @@ class TestSecondLevelModelContrast:
 
 class TestSecondLevelModelFContrast:
     """Test F-contrast path."""
-
-    def test_f_contrast_effect_has_contrast_dim_axis(self, spatial_maps):
-        """F-contrast `output_type="effect"` returns a `(contrast_dim, *spatial)`
-        array whose components remain accessible for downstream inspection."""
-        confounds = pd.DataFrame({"group": [0.0] * 5 + [1.0] * 5})
-        model = SecondLevelModel()
-        model.fit(spatial_maps, confounds=confounds)
-        c = np.eye(2)
-        e_map = model.compute_contrast(c, stat_type="F", output_type="effect")
-        assert e_map.dims == ("contrast_dim", "k", "j", "i")
-        assert e_map.shape == (2, 2, 3, 4)
 
     def test_short_contrast_vector_is_zero_padded(self, spatial_maps):
         """A 1D contrast shorter than the design is zero-padded on the right.
@@ -231,36 +272,67 @@ class TestSecondLevelModelFContrast:
 
 
 # -----------------------------------------------------------------------------
-# SecondLevelModel: reference check against manual computation
+# SecondLevelModel: reference check against nilearn
 # -----------------------------------------------------------------------------
 
 
-class TestSecondLevelModelReference:
-    """Verify SecondLevelModel matches manual low-level computation."""
+@pytest.mark.parametrize(
+    ("contrast", "stat_type"),
+    [
+        ("intercept", "t"),
+        ("group", "t"),
+        (np.eye(2), "F"),
+    ],
+)
+def test_contrast_maps_match_nilearn(spatial_maps, contrast, stat_type):
+    """Group-level maps match nilearn's OLS fit of the same design."""
+    confounds = pd.DataFrame({"group": [0.0] * 5 + [1.0] * 5})
+    model = SecondLevelModel()
+    model.fit(spatial_maps, confounds=confounds)
+    design = model.design_matrix_
+    contrast_vector = (
+        (design.columns == contrast).astype(float)
+        if isinstance(contrast, str)
+        else contrast
+    )
 
-    def test_matches_manual_ols(self, spatial_maps):
-        model = SecondLevelModel()
-        model.fit(spatial_maps)
-        z_map_auto = model.compute_contrast("intercept")
+    labels, results = run_glm(
+        _stack_maps(spatial_maps), design.to_numpy(), noise_model="ols"
+    )
+    expected = nilearn_compute_contrast(labels, results, contrast_vector, stat_type)
+    spatial_shape = spatial_maps[0].shape
 
-        # Manual computation.
-        Y = np.stack([da.values.ravel() for da in spatial_maps], axis=0)
-        X = np.ones((10, 1))
-        ols = OLSModel(X)
-        results = ols.fit(Y)
-        t_res = results.compute_t_contrast(np.array([1.0]))
-
-        from confusius.glm._contrasts import Contrast
-
-        contrast = Contrast.from_estimate(
-            effect=np.atleast_1d(t_res["effect"]),
-            variance=np.atleast_1d(t_res["sd"]) ** 2,
-            dof=float(t_res["df_den"]),
-            stat_type="t",
+    expected_maps: list[tuple[OutputType, npt.ArrayLike]] = [
+        ("variance", expected.effect_variance()),
+        ("statistic", expected.stat()),
+        ("zscore", expected.z_score()),
+        ("pvalue", expected.p_value()),
+    ]
+    for output_type, expected_map in expected_maps:
+        actual = model.compute_contrast(
+            contrast, stat_type=stat_type, output_type=output_type
         )
-        z_manual = contrast.zscore.reshape(2, 3, 4)
+        assert actual.dims == ("k", "j", "i")
+        assert_allclose(
+            actual.values,
+            np.reshape(expected_map, spatial_shape),
+            rtol=1e-10,
+            err_msg=output_type,
+        )
 
-        assert_allclose(z_map_auto.values, z_manual, rtol=1e-10)
+    effect = model.compute_contrast(contrast, stat_type=stat_type, output_type="effect")
+    if stat_type == "t":
+        assert_allclose(
+            effect.values, expected.effect_size().reshape(spatial_shape), rtol=1e-10
+        )
+    else:
+        # Only the norm of the whitened F effect is defined; see the first-level test.
+        assert effect.dims == ("contrast_dim", "k", "j", "i")
+        assert_allclose(
+            (effect**2).sum("contrast_dim").values,
+            (expected.effect_size() ** 2).sum(axis=0).reshape(spatial_shape),
+            rtol=1e-10,
+        )
 
 
 # -----------------------------------------------------------------------------

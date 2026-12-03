@@ -1,8 +1,7 @@
 files: |
     (?x)^(
         src/.*/.*py
-        | examples/.*py
-        | docs/source/conf.py
+        | tests/.*py
     )$
 
 repos:

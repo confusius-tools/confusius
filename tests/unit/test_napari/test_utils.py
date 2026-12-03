@@ -15,8 +15,20 @@ from confusius._napari._export import (
 from confusius._napari._theme import recolor_toolbar_icons
 
 
-def _solid_icon(color: str, size: QSize = QSize(16, 16)) -> QIcon:
-    pixmap = QPixmap(size)
+def _solid_icon(color: str) -> QIcon:
+    """Return a 16 x 16 icon filled with one colour.
+
+    Parameters
+    ----------
+    color : str
+        Fill colour, as a Qt colour name or hex string.
+
+    Returns
+    -------
+    QIcon
+        Icon whose every pixel is `color`.
+    """
+    pixmap = QPixmap(QSize(16, 16))
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     painter.fillRect(pixmap.rect(), QColor(color))

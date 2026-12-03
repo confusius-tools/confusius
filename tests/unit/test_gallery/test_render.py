@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from pathlib import Path
 
 import nbformat
@@ -10,7 +11,7 @@ import pytest
 from tools.gallery.render import render_notebook
 
 
-def _make_nb(*, thumbnail: bool = False) -> nbformat.NotebookNode:
+def _make_nb() -> nbformat.NotebookNode:
     nb = nbformat.v4.new_notebook()
     nb.cells.append(nbformat.v4.new_markdown_cell("# Hello\n\nIntro text."))
     code = nbformat.v4.new_code_cell("print('hi')")
@@ -29,9 +30,6 @@ def _make_nb(*, thumbnail: bool = False) -> nbformat.NotebookNode:
         "AAAASUVORK5CYII="
     )
     plot_cell = nbformat.v4.new_code_cell("plt.plot([1, 2, 3])")
-    if thumbnail:
-        plot_cell.metadata["tags"] = ["thumbnail"]
-
     plot_cell.outputs = [
         nbformat.v4.new_output(
             output_type="display_data",
@@ -93,26 +91,13 @@ def test_rich_tables_are_marked_without_affecting_citations(
     assert text in markdown
 
 
-def test_render_writes_image_files_into_output_folder(tmp_path: Path) -> None:
-    nb = _make_nb()
-    render_notebook(
-        nb,
-        nb,
-        out_dir=tmp_path,
-        base_name="ex",
-        runtime_seconds=1.0,
-    )
-
-    light_img = tmp_path / "ex_output_light" / "cell_03_0_light.png"
-    dark_img = tmp_path / "ex_output_dark" / "cell_03_0_dark.png"
-    assert light_img.is_file()
-    assert light_img.stat().st_size > 0
-    assert dark_img.is_file()
-    assert dark_img.stat().st_size > 0
-
-
 def test_render_returns_thumbnail_paths_for_tagged_output(tmp_path: Path) -> None:
-    nb = _make_nb(thumbnail=True)
+    """The tagged cell's light and dark images are copied to the thumbnail paths."""
+    nb = _executed_nb_with_png(
+        base64.b64encode(b"light_pixel").decode(),
+        base64.b64encode(b"dark_pixel").decode(),
+    )
+    nb.cells[0].metadata["tags"] = ["thumbnail"]
     _, thumbnail = render_notebook(
         nb,
         nb,
@@ -124,8 +109,8 @@ def test_render_returns_thumbnail_paths_for_tagged_output(tmp_path: Path) -> Non
         tmp_path / "ex_thumb_light.png",
         tmp_path / "ex_thumb_dark.png",
     )
-    assert (tmp_path / "ex_thumb_light.png").is_file()
-    assert (tmp_path / "ex_thumb_dark.png").is_file()
+    assert (tmp_path / "ex_thumb_light.png").read_bytes() == b"light_pixel"
+    assert (tmp_path / "ex_thumb_dark.png").read_bytes() == b"dark_pixel"
 
 
 def test_render_collapses_code_cell_with_tag(tmp_path: Path) -> None:
@@ -248,8 +233,6 @@ def _executed_nb_with_png(
 def test_render_writes_light_png_from_data_and_dark_png_from_metadata(
     tmp_path: Path,
 ) -> None:
-    import base64
-
     light_b64 = base64.b64encode(b"light_pixel").decode()
     dark_b64 = base64.b64encode(b"dark_pixel").decode()
     source_nb = nbformat.v4.new_notebook()
@@ -273,8 +256,6 @@ def test_render_writes_light_png_from_data_and_dark_png_from_metadata(
 
 def test_render_falls_back_to_light_png_when_no_dark_rendering(tmp_path: Path) -> None:
     """Images not produced by matplotlib (PIL, screenshots) show as-is in both themes."""
-    import base64
-
     light_b64 = base64.b64encode(b"only_pixel").decode()
     source_nb = nbformat.v4.new_notebook()
     source_nb.cells.append(nbformat.v4.new_code_cell("img"))

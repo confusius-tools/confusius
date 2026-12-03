@@ -8,6 +8,7 @@ import nibabel as nib
 import numpy as np
 import pytest
 import xarray as xr
+from napari.layers import Layer
 
 from confusius._napari._time_overlay import _TimeOverlay
 from confusius.plotting import plot_napari
@@ -50,10 +51,12 @@ def _make_4d_da(
 
 
 class TestTimeOverlay:
-    """_TimeOverlay reads time units from layer xarray metadata."""
+    """_TimeOverlay shows the time coordinate of a reference layer."""
 
-    def test_reads_units_from_nifti_layer(self, nifti_4d_ms: Path, make_napari_viewer):
-        """Units are correctly read as 'ms' from a 4D NIfTI loaded via the reader."""
+    def test_shows_time_in_nifti_layer_units(
+        self, nifti_4d_ms: Path, make_napari_viewer
+    ):
+        """A NIfTI recording in milliseconds is labelled in milliseconds."""
         from confusius._napari._io._readers import read_nifti
 
         viewer = make_napari_viewer()
@@ -61,16 +64,14 @@ class TestTimeOverlay:
 
         reader = read_nifti(str(nifti_4d_ms))
         assert reader is not None
-        layer_data_list = reader(str(nifti_4d_ms))
-        data, kwargs, layer_type = layer_data_list[0]
-        viewer._add_layer_from_data(data, kwargs, layer_type)
-
-        # After adding a 4D layer, time should be a slider (not displayed).
+        for data, kwargs, layer_type in reader(str(nifti_4d_ms)):
+            viewer.add_layer(Layer.create(data, kwargs, layer_type))
         overlay.check()
-        assert overlay._active
-        assert overlay._time_idx is not None
-        assert overlay._units == "ms"
-        assert "ms" in viewer.canvas.overlays.text.text
+        viewer.dims.set_current_step(0, 2)
+
+        # Frames are 50 ms apart.
+        assert viewer.canvas.overlays.text.text == "100.00 ms"
+        assert viewer.canvas.overlays.text.visible
 
     def test_updates_text_when_time_step_changes(
         self, sample_voxeldata_3dt, make_napari_viewer
@@ -84,11 +85,9 @@ class TestTimeOverlay:
             show_scale_bar=False,
         )
         overlay = _TimeOverlay(viewer)
-
         overlay.check()
-        assert overlay._time_idx is not None
 
-        viewer.dims.set_current_step(overlay._time_idx, 3)
+        viewer.dims.set_current_step(0, 3)
 
         expected_time = float(sample_voxeldata_3dt.coords["time"].values[3])
         expected = f"{expected_time:.2f} s"
@@ -116,157 +115,57 @@ class TestTimeOverlay:
             )
         overlay = _TimeOverlay(viewer)
         overlay.check()
-        assert overlay._active
 
         # Step through every frame and verify the overlay shows the true
         # xarray coordinate, not the linear scale*step + translate value.
         for step, expected_time in enumerate(time_coords):
-            viewer.dims.set_current_step(overlay._time_idx, step)
-            expected_text = f"{expected_time:.2f} s"
-            assert viewer.canvas.overlays.text.text == expected_text, (
-                f"step {step}: overlay shows {viewer.canvas.overlays.text.text!r}, "
-                f"expected {expected_text!r}"
-            )
+            viewer.dims.set_current_step(0, step)
+            assert viewer.canvas.overlays.text.text == f"{expected_time:.2f} s"
 
-    def test_ref_layer_defaults_to_first_time_layer(
+    def test_reference_follows_single_selected_time_layer(
         self, rng, make_napari_viewer
     ) -> None:
-        """When no layer is selected, the first layer with time is used."""
-        da = _make_4d_da(rng, np.arange(5) * 0.5)
+        """Only selecting exactly one time layer, or removing it, changes the reference.
 
+        The two recordings use different time units, so the unit in the overlay text
+        tells which layer is the reference.
+        """
         viewer = make_napari_viewer()
-        _, [layer] = plot_napari(
-            da, viewer=viewer, show_colorbar=False, show_scale_bar=False
+        _, [seconds] = plot_napari(
+            _make_4d_da(rng, np.arange(5) * 0.5, time_units="s"),
+            viewer=viewer,
+            show_colorbar=False,
+            show_scale_bar=False,
         )
-        overlay = _TimeOverlay(viewer)
-        overlay.check()
-
-        assert overlay._ref_layer is layer
-
-    def test_selecting_single_time_layer_changes_ref(
-        self, rng, make_napari_viewer
-    ) -> None:
-        """Selecting a single time-aware layer switches the reference."""
-        da_a = _make_4d_da(rng, 0.0 + np.arange(5) * 0.5, time_units="s")
-        da_b = _make_4d_da(rng, 10.0 + np.arange(5) * 0.5, time_units="s")
-
-        viewer = make_napari_viewer()
-        _, [layer_a] = plot_napari(
-            da_a, viewer=viewer, show_colorbar=False, show_scale_bar=False
-        )
-        _, [layer_b] = plot_napari(
-            da_b, viewer=viewer, show_colorbar=False, show_scale_bar=False
-        )
-        overlay = _TimeOverlay(viewer)
-        overlay.check()
-        assert overlay._ref_layer is layer_a
-
-        # Ensure layer_a is selected first so the switch to layer_b fires
-        # a changed event (napari auto-selects the last added layer).
-        viewer.layers.selection = {layer_a}
-        assert overlay._ref_layer is layer_a
-
-        # Now switch to layer_b.
-        viewer.layers.selection = {layer_b}
-        assert overlay._ref_layer is layer_b
-
-        # Move the slider to a world coordinate inside layer_b's time range.
-        # layer_b time origin is 10.0 with 0.5 spacing, so frame 2 = 11.0.
-        # The global step for world=11.0 depends on the dims range; compute it
-        # from the scale and origin napari resolved.
-        time_idx = overlay._time_idx
-        dims_range = viewer.dims.range[time_idx]
-        step_for_11 = round((11.0 - dims_range[0]) / dims_range[2])
-        viewer.dims.set_current_step(time_idx, step_for_11)
-
-        expected = f"{float(da_b.coords['time'].values[2]):.2f} s"
-        assert viewer.canvas.overlays.text.text == expected
-
-    def test_selecting_non_time_layer_keeps_ref(self, rng, make_napari_viewer) -> None:
-        """Selecting a layer without time does not change the reference."""
-        da = _make_4d_da(rng, np.arange(5) * 0.5)
-
-        viewer = make_napari_viewer()
-        _, [time_layer] = plot_napari(
-            da, viewer=viewer, show_colorbar=False, show_scale_bar=False
-        )
-        overlay = _TimeOverlay(viewer)
-        overlay.check()
-        assert overlay._ref_layer is time_layer
-
-        # Add a 3D layer (no time) and select it.
-        points_layer = viewer.add_points(np.empty((0, 3)), ndim=3)
-        viewer.layers.selection = {points_layer}
-
-        # Reference should remain unchanged.
-        assert overlay._ref_layer is time_layer
-
-    def test_selecting_multiple_time_layers_keeps_ref(
-        self, rng, make_napari_viewer
-    ) -> None:
-        """Selecting multiple time-aware layers does not change the reference."""
-        da_a = _make_4d_da(rng, np.arange(5) * 0.5)
-        da_b = _make_4d_da(rng, 10.0 + np.arange(5) * 0.5)
-
-        viewer = make_napari_viewer()
-        _, [layer_a] = plot_napari(
-            da_a, viewer=viewer, show_colorbar=False, show_scale_bar=False
-        )
-        _, [layer_b] = plot_napari(
-            da_b, viewer=viewer, show_colorbar=False, show_scale_bar=False
-        )
-        overlay = _TimeOverlay(viewer)
-        overlay.check()
-        assert overlay._ref_layer is layer_a
-
-        # First select only layer_a so we start from a known state.
-        viewer.layers.selection = {layer_a}
-        assert overlay._ref_layer is layer_a
-
-        # Select both time layers — reference should not change.
-        viewer.layers.selection = {layer_a, layer_b}
-        assert overlay._ref_layer is layer_a
-
-    def test_deactivates_when_time_layer_is_removed(
-        self, sample_voxeldata_3dt, make_napari_viewer
-    ) -> None:
-        """Removing the only time-aware layer hides and clears the overlay."""
-        viewer = make_napari_viewer()
-        _, [layer] = plot_napari(
-            sample_voxeldata_3dt,
+        _, [milliseconds] = plot_napari(
+            _make_4d_da(rng, 10.0 + np.arange(5) * 0.5, time_units="ms"),
             viewer=viewer,
             show_colorbar=False,
             show_scale_bar=False,
         )
         overlay = _TimeOverlay(viewer)
-
         overlay.check()
-        assert overlay._active
+        viewer.dims.set_point(0, 1.0)
+        text = viewer.canvas.overlays.text
 
-        viewer.layers.remove(layer)
+        # The first time layer is the default reference.
+        assert text.text == "1.00 s"
+        viewer.layers.selection = {seconds, milliseconds}
+        assert text.text == "1.00 s"
+        viewer.layers.selection = {milliseconds}
+        # Outside its recording, the reference shows the slider position.
+        assert text.text == "1.00 ms"
+        viewer.dims.set_point(0, 11.0)
+        assert text.text == "11.00 ms"
+        points = viewer.add_points(np.empty((0, 3)), ndim=3)
+        viewer.layers.selection = {points}
+        assert text.text == "11.00 ms"
 
-        assert not overlay._active
-        assert overlay._time_idx is None
-        assert not viewer.canvas.overlays.text.visible
-        assert viewer.canvas.overlays.text.text == ""
-
-    def test_removing_ref_layer_resets_reference(self, rng, make_napari_viewer) -> None:
-        """Removing the reference layer resets it; a new one is picked."""
-        da_a = _make_4d_da(rng, np.arange(5) * 0.5)
-        da_b = _make_4d_da(rng, 10.0 + np.arange(5) * 0.5)
-
-        viewer = make_napari_viewer()
-        _, [layer_a] = plot_napari(
-            da_a, viewer=viewer, show_colorbar=False, show_scale_bar=False
-        )
-        _, [layer_b] = plot_napari(
-            da_b, viewer=viewer, show_colorbar=False, show_scale_bar=False
-        )
-        overlay = _TimeOverlay(viewer)
-        overlay.check()
-        assert overlay._ref_layer is layer_a
-
-        viewer.layers.remove(layer_a)
-
-        # Reference should have been reset and re-picked as layer_b.
-        assert overlay._ref_layer is layer_b
+        # Removing the reference falls back to the remaining time layer.
+        viewer.layers.remove(milliseconds)
+        viewer.dims.set_point(0, 1.0)
+        assert text.text == "1.00 s"
+        # Without any time layer left, the overlay is cleared and hidden.
+        viewer.layers.remove(seconds)
+        assert text.text == ""
+        assert not text.visible

@@ -8,152 +8,99 @@ import xarray as xr
 from brainglobe_atlasapi.structure_class import StructuresDict
 
 from confusius.validation import validate_atlas
-from confusius.xarray import create_voxeldata
 
 
-def _make_atlas(
-    shape: tuple[int, int, int] = (3, 3, 3), mesh_filename: str | None = None
-) -> xr.Dataset:
-    """Build a minimal, schema-valid, canonical (indexed) atlas Dataset for validation tests.
-
-    `shape` is `(k, j, i)`; pass a singleton `k` (e.g. `(1, 3, 3)`) for a resampled
-    single-slice atlas. `mesh_filename` sets the root structure's mesh path (left
-    `None`, i.e. no mesh, by default) so mesh-availability checks can be exercised.
-    """
-    structures = [
-        {
-            "id": 997,
-            "acronym": "root",
-            "name": "whole brain",
-            "rgb_triplet": [200, 200, 200],
-            "structure_id_path": [997],
-            "mesh_filename": mesh_filename,
-        }
-    ]
-
-    def mk(data: np.ndarray) -> xr.DataArray:
-        return create_voxeldata(
-            data, dims=["k", "j", "i"], spacing=(1.0, 1.0, 1.0), origin=(0.0, 0.0, 0.0)
-        )
-
-    return xr.Dataset(
-        {
-            "template": mk(np.ones(shape, dtype=np.float32)),
-            "annotation": mk(np.zeros(shape, dtype=np.int32)),
-            "hemispheres": mk(np.ones(shape, dtype=np.int8)),
-        },
-        attrs={
-            "name": "mock",
-            "citation": "Mock et al. (2026)",
-            "species": "Mus musculus",
-            "orientation": "asr",
-            "structures": StructuresDict(structures),
-            "world_to_base": np.eye(4),
-        },
-    )
-
-
-def test_valid_atlas_passes() -> None:
-    validate_atlas(_make_atlas())
-
-
-def test_valid_single_slice_atlas_passes() -> None:
+def test_valid_single_slice_atlas_passes(atlas_ds: xr.Dataset) -> None:
     """A resampled single-slice atlas (singleton k) is accepted."""
-    validate_atlas(_make_atlas(shape=(1, 3, 3)))
+    validate_atlas(atlas_ds.isel(k=[0]))
 
 
 def test_non_dataset_raises_type_error() -> None:
+    """Only an xarray Dataset can be an atlas."""
     with pytest.raises(TypeError, match="xarray.Dataset"):
         validate_atlas(xr.DataArray(np.zeros((3, 3, 3))))  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize("name", ["template", "annotation", "hemispheres"])
-def test_missing_data_var_raises(name: str) -> None:
-    ds = _make_atlas().drop_vars(name)
+def test_missing_data_var_raises(atlas_ds: xr.Dataset, name: str) -> None:
+    """Each required data variable is reported by name when missing."""
+    ds = atlas_ds.drop_vars(name)
     with pytest.raises(ValueError, match=name):
         validate_atlas(ds)
 
 
-def test_hemispheres_as_coordinate_reported_missing() -> None:
+def test_hemispheres_as_coordinate_reported_missing(atlas_ds: xr.Dataset) -> None:
     """hemispheres modelled as a coordinate must fail (it must be a data variable)."""
-    ds = _make_atlas()
-    ds = ds.set_coords("hemispheres")
+    ds = atlas_ds.set_coords("hemispheres")
     with pytest.raises(ValueError, match="data variable"):
         validate_atlas(ds)
 
 
-def test_template_wrong_dtype_raises_type_error() -> None:
-    ds = _make_atlas()
-    ds["template"] = ds["template"].astype(np.int32)
-    with pytest.raises(TypeError, match="template"):
+@pytest.mark.parametrize(
+    ("name", "dtype"),
+    [("template", np.int32), ("annotation", np.float32), ("hemispheres", np.float32)],
+)
+def test_wrong_dtype_raises_type_error(
+    atlas_ds: xr.Dataset, name: str, dtype: type[np.generic]
+) -> None:
+    """`template` must be floating-point, `annotation` and `hemispheres` integer."""
+    ds = atlas_ds.copy()
+    ds[name] = ds[name].astype(dtype)
+    with pytest.raises(TypeError, match=name):
         validate_atlas(ds)
 
 
-def test_annotation_wrong_dtype_raises_type_error() -> None:
-    ds = _make_atlas()
-    ds["annotation"] = ds["annotation"].astype(np.float32)
-    with pytest.raises(TypeError, match="annotation"):
-        validate_atlas(ds)
-
-
-def test_missing_structures_attr_raises() -> None:
+def test_missing_structures_attr_raises(atlas_ds: xr.Dataset) -> None:
     """structures is the one unconditionally required attribute."""
-    ds = _make_atlas()
+    ds = atlas_ds.copy()
     del ds.attrs["structures"]
     with pytest.raises(ValueError, match="structures"):
         validate_atlas(ds)
 
 
-def test_missing_metadata_attrs_pass() -> None:
-    """The descriptive metadata attrs are not required."""
-    ds = _make_atlas()
-    for attr in ("name", "citation", "species", "orientation"):
+def test_only_structures_attr_is_required(atlas_ds: xr.Dataset) -> None:
+    """Descriptive metadata and, without mesh use, world_to_base are optional."""
+    ds = atlas_ds.copy()
+    for attr in ("name", "citation", "species", "orientation", "world_to_base"):
         del ds.attrs[attr]
     validate_atlas(ds)
 
 
-def test_missing_world_to_base_passes_without_mesh_use() -> None:
-    """world_to_base is not required unless validating for mesh use."""
-    ds = _make_atlas()
-    del ds.attrs["world_to_base"]
-    validate_atlas(ds)
+def test_require_mesh_use_passes(atlas_ds: xr.Dataset) -> None:
+    """An atlas with world_to_base and a mesh source passes mesh-use checks."""
+    validate_atlas(atlas_ds, require_mesh_use=True)
 
 
-def test_require_mesh_use_passes(tmp_path) -> None:
-    """An atlas with world_to_base and an existing mesh file passes mesh-use checks."""
-    obj = tmp_path / "997.obj"
-    obj.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
-    ds = _make_atlas(mesh_filename=str(obj))
-    validate_atlas(ds, require_mesh_use=True)
-
-
-def test_require_mesh_use_missing_world_to_base_raises(tmp_path) -> None:
-    obj = tmp_path / "997.obj"
-    obj.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
-    ds = _make_atlas(mesh_filename=str(obj))
+def test_require_mesh_use_missing_world_to_base_raises(atlas_ds: xr.Dataset) -> None:
+    """Mesh use requires the world_to_base transform."""
+    ds = atlas_ds.copy()
     del ds.attrs["world_to_base"]
     with pytest.raises(ValueError, match="world_to_base"):
         validate_atlas(ds, require_mesh_use=True)
 
 
-def test_require_mesh_use_without_meshes_raises() -> None:
-    """An atlas whose structures reference no existing mesh fails mesh-use validation."""
-    ds = _make_atlas()  # root structure has mesh_filename=None.
+def test_require_mesh_use_without_meshes_raises(
+    atlas_ds: xr.Dataset, structure_list: list[dict]
+) -> None:
+    """An atlas whose structures reference no mesh fails mesh-use validation."""
+    ds = atlas_ds.copy()
+    ds.attrs["structures"] = StructuresDict(
+        [{**structure, "mesh_filename": None} for structure in structure_list]
+    )
     with pytest.raises(ValueError, match="mesh"):
         validate_atlas(ds, require_mesh_use=True)
 
 
-def test_named_frames_shared_by_atlas_variables() -> None:
+def test_named_frames_shared_by_atlas_variables(atlas_ds: xr.Dataset) -> None:
     """Atlas variables share geometry and named frames through one xarray index."""
-    ds = _make_atlas()
     affine = np.eye(4)
     affine[0, 3] = 5.0
     ds = xr.Dataset(
         {
-            name: ds[name].vd.set_affine("world_to_sform", affine)
-            for name in ds.data_vars
+            name: atlas_ds[name].vd.set_affine("world_to_sform", affine)
+            for name in atlas_ds.data_vars
         },
-        attrs=ds.attrs,
+        attrs=atlas_ds.attrs,
     )
     validate_atlas(ds)
     for name in ds.data_vars:
@@ -161,71 +108,39 @@ def test_named_frames_shared_by_atlas_variables() -> None:
         assert ds[name].vd.index is ds["annotation"].vd.index
 
 
-_MOCK_STRUCTURES = [
-    {
-        "id": 997,
-        "acronym": "root",
-        "name": "whole brain",
-        "rgb_triplet": [200, 200, 200],
-        "structure_id_path": [997],
-        "mesh_filename": None,
-    }
-]
+@pytest.mark.parametrize(
+    ("renamed_dims", "match"),
+    [({"i": "w"}, "subset"), ({}, "VoxelToWorldIndex")],
+    ids=["non-spatial-dim", "missing-index"],
+)
+def test_grid_without_voxel_geometry_raises(
+    atlas_ds: xr.Dataset, renamed_dims: dict[str, str], match: str
+) -> None:
+    """Variables must lie on `(k, j, i)` dims and carry a VoxelToWorldIndex.
 
-
-def test_non_spatial_dims_raise() -> None:
-    """A dim outside (k, j, i) fails the grid check, before an index is required."""
-    ds = xr.Dataset(
-        {
-            "template": xr.DataArray(
-                np.ones((3, 3, 3), dtype=np.float32), dims=("k", "j", "w")
-            ),
-            "annotation": xr.DataArray(
-                np.zeros((3, 3, 3), dtype=np.int32), dims=("k", "j", "w")
-            ),
-            "hemispheres": xr.DataArray(
-                np.ones((3, 3, 3), dtype=np.int8), dims=("k", "j", "w")
-            ),
-        },
-        attrs={"structures": StructuresDict(_MOCK_STRUCTURES)},
-    )
-    with pytest.raises(ValueError, match="subset"):
+    A dim outside `(k, j, i)` fails the grid check before an index is required.
+    """
+    ds = atlas_ds.drop_vars(("z", "y", "x")).rename(renamed_dims)
+    with pytest.raises(ValueError, match=match):
         validate_atlas(ds)
 
 
-def test_missing_index_raises() -> None:
-    """Variables on canonical voxel dims but without a VoxelToWorldIndex are invalid."""
-    ds = xr.Dataset(
-        {
-            "template": xr.DataArray(
-                np.ones((3, 3, 3), dtype=np.float32), dims=("k", "j", "i")
-            ),
-            "annotation": xr.DataArray(
-                np.zeros((3, 3, 3), dtype=np.int32), dims=("k", "j", "i")
-            ),
-            "hemispheres": xr.DataArray(
-                np.ones((3, 3, 3), dtype=np.int8), dims=("k", "j", "i")
-            ),
-        },
-        attrs={"structures": StructuresDict(_MOCK_STRUCTURES)},
-    )
-    with pytest.raises(ValueError, match="VoxelToWorldIndex"):
-        validate_atlas(ds)
-
-
-def test_mismatched_dims_raise() -> None:
-    ds = _make_atlas()
+def test_mismatched_dims_raise(atlas_ds: xr.Dataset) -> None:
+    """All atlas variables must share the template's dimensions."""
     # Give annotation a different (but still valid voxel) dim set than template.
-    ds = ds.assign(
-        annotation=xr.DataArray(np.zeros((3, 3), dtype=np.int32), dims=("j", "i"))
+    ds = atlas_ds.assign(
+        annotation=xr.DataArray(
+            np.zeros((atlas_ds.sizes["j"], atlas_ds.sizes["i"]), dtype=np.int32),
+            dims=("j", "i"),
+        )
     )
     with pytest.raises(ValueError, match="share dimensions"):
         validate_atlas(ds)
 
 
-def test_non_structuresdict_structures_raises() -> None:
+def test_non_structuresdict_structures_raises(atlas_ds: xr.Dataset) -> None:
     """structures stored as anything other than a StructuresDict is invalid."""
-    ds = _make_atlas()
+    ds = atlas_ds.copy()
     ds.attrs["structures"] = [{"id": 997, "acronym": "root"}]
     with pytest.raises(ValueError, match="StructuresDict"):
         validate_atlas(ds)
