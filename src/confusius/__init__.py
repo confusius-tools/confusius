@@ -40,6 +40,8 @@ _SUBMODULES = {
     "datasets",
     "decoding",
     "decomposition",
+    # Deprecated: removed in 0.12.0.
+    "extract",
     "glm",
     "io",
     "iq",

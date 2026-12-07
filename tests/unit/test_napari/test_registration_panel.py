@@ -207,8 +207,8 @@ class TestRefreshLayers:
 
 
 class TestTransformPayloads:
-    def test_legacy_bspline_payload_warns_about_ignored_initialization(self):
-        """A payload keeping frames in legacy `attrs["affines"]` loads with a warning."""
+    def test_legacy_bspline_payload_keeps_initialization_with_deprecation(self):
+        """A payload keeping frames in legacy `attrs["affines"]` still loads them."""
         transform = _make_bspline_transform().vd.set_affine(
             "bspline_initialization", np.eye(4)
         )
@@ -225,10 +225,12 @@ class TestTransformPayloads:
         attrs = payload["bspline"]["attrs"]
         attrs["affines"] = attrs.pop("voxel_to_world_named_affines")
 
-        with pytest.warns(UserWarning, match="legacy attrs\\['affines'\\]"):
+        with pytest.warns(FutureWarning, match="removed in ConfUSIus 0.12.0"):
             loaded = get_bspline_transform_from_payload(payload)
 
-        assert loaded.vd.affines == {}
+        np.testing.assert_array_equal(
+            loaded.vd.affines["bspline_initialization"], np.eye(4)
+        )
         np.testing.assert_allclose(loaded.values, transform.values)
 
     def test_bspline_payload_round_trip_preserves_geometry(self, tmp_path):

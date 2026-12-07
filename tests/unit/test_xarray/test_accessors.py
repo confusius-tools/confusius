@@ -70,7 +70,6 @@ class TestFUSIAccessor:
         assert callable(sample_data.vd.extract_with_mask)
         assert callable(sample_data.vd.extract_with_labels)
         assert callable(sample_data.vd.unmask)
-        assert not hasattr(sample_data.fusi, "extract")
 
     def test_save_dispatches_to_io_loadsave(self, sample_data, tmp_path):
         """save delegates to `confusius.io.loadsave.save`."""

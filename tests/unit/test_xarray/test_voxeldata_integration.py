@@ -1,6 +1,5 @@
 """Integration boundaries between VoxelData geometry and fUSI acquisition semantics."""
 
-import importlib
 
 import numpy as np
 import pytest
@@ -13,19 +12,8 @@ from confusius.xarray import create_voxeldata
 
 
 def test_geometry_owned_by_external_package(sample_voxeldata_3d):
-    """ConfUSIus arrays expose VoxelData's accessor, not `.fusi` geometry wrappers."""
+    """ConfUSIus arrays expose VoxelData's accessor for geometry."""
     assert isinstance(sample_voxeldata_3d.vd, voxeldata.VoxelDataAccessor)
-    for name in (
-        "affine",
-        "spacing",
-        "origin",
-        "direction",
-        "translate",
-        "rotate",
-        "zoom",
-        "flip",
-    ):
-        assert not hasattr(sample_voxeldata_3d.fusi, name)
 
 
 @pytest.mark.parametrize(
@@ -157,23 +145,6 @@ def test_zarr_roundtrip_preserves_grid_geometry_and_named_frames(tmp_path):
     assert "affines" not in restored.attrs
     assert "voxel_to_world_named_affines" not in restored.attrs
     assert isinstance(restored.vd.index, voxeldata.VoxelToWorldIndex)
-
-
-@pytest.mark.parametrize(
-    ("module", "name"),
-    [
-        ("confusius.xarray", "apply_affine"),
-        ("confusius.xarray", "reindex_voxels"),
-        ("confusius", "extract"),
-    ],
-)
-def test_voxeldata_functions_are_not_reexported(module, name):
-    """VoxelData functions are imported from `voxeldata`, never from ConfUSIus."""
-    namespace = importlib.import_module(module)
-
-    assert name not in namespace.__all__
-    with pytest.raises(AttributeError):
-        getattr(namespace, name)
 
 
 def test_world_transform_preserves_acquisition_timing(sample_voxeldata_3dt):

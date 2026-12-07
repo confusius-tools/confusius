@@ -12,6 +12,7 @@ from voxeldata import validate_voxeldata as validate_generic_voxeldata
 from voxeldata.validation import RegularSpacingDims
 
 from confusius._dims import CORE_DIMS, POSE_DIM, TIME_DIM, VOXEL_DIMS
+from confusius._utils.deprecation import move_legacy_affines_attr
 from confusius.timing import (
     TIMING_REFERENCE_FACTORS,
     convert_time_reference,
@@ -213,6 +214,7 @@ def canonicalize_voxeldata(data: xr.DataArray, **validate_kwargs: Any) -> xr.Dat
         If missing `time` or `slice_time` acquisition metadata is defaulted.
     """
     result = canonicalize_generic_voxeldata(data, preserve_dim_order=True)
+    result = move_legacy_affines_attr(result)
     result = result.transpose(
         *(d for d in result.dims if d not in CORE_DIMS),
         *(d for d in result.dims if d in (TIME_DIM, POSE_DIM)),
@@ -228,6 +230,28 @@ def canonicalize_voxeldata(data: xr.DataArray, **validate_kwargs: Any) -> xr.Dat
     result = ensure_slice_time_acquisition_attrs(result)
     validate_voxeldata(result, **validate_kwargs)
     return result
+
+
+def ensure_voxeldata(data: xr.DataArray, **validate_kwargs: Any) -> xr.DataArray:
+    """Canonicalize and validate. Deprecated: use `canonicalize_voxeldata`.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        DataArray to canonicalize and validate.
+    **validate_kwargs : Any
+        Keyword arguments forwarded to
+        [canonicalize_voxeldata][confusius.validation.canonicalize_voxeldata].
+
+    Returns
+    -------
+    xarray.DataArray
+        Canonicalized VoxelData array.
+    """
+    from confusius._utils.deprecation import warn_deprecated
+
+    warn_deprecated("ensure_voxeldata", "canonicalize_voxeldata", removed_in="0.12.0")
+    return canonicalize_voxeldata(data, **validate_kwargs)
 
 
 def validate_voxeldata(

@@ -30,9 +30,31 @@ _ATTR_TO_MODULE = {
     "power_scale": "confusius.xarray.scale",
 }
 
+_DEPRECATED_VOXELDATA_FUNCTIONS = {
+    "apply_affine",
+    "apply_flip",
+    "apply_rotation",
+    "apply_translation",
+    "apply_zoom",
+    "get_bounding_box",
+    "get_geometry_center",
+    "get_relative_affine",
+    "reindex_voxels",
+    "reindex_voxels_like",
+}
+"""Former geometry functions, now served from `voxeldata.affine` with a warning."""
+
 
 # SPEC-0001 recommends PEP 562-based lazy loading for public namespaces.
 def __getattr__(name: str) -> Any:
+    if name in _DEPRECATED_VOXELDATA_FUNCTIONS:
+        from confusius._utils.deprecation import warn_deprecated
+
+        warn_deprecated(
+            f"confusius.xarray.{name}", f"voxeldata.affine.{name}", removed_in="0.12.0"
+        )
+        return getattr(import_module("voxeldata.affine"), name)
+
     module_name = _ATTR_TO_MODULE.get(name)
     if module_name is None:
         raise AttributeError(f"module 'confusius.xarray' has no attribute {name!r}")

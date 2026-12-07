@@ -60,7 +60,8 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
     variable : str, optional
         Zarr only. Name of the variable to extract as a DataArray. Required for
         datasets with multiple data variables; a single variable is selected
-        automatically.
+        automatically. Omitting it for several variables loads the first one with a
+        `FutureWarning`; ConfUSIus 0.12.0 will raise instead.
     **kwargs
         Additional keyword arguments forwarded to the underlying loader. Zarr
         defaults to storage-aligned Dask chunks (`chunks={}`); pass `chunks=None`
@@ -76,8 +77,7 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
     ValueError
         If the file extension is not supported, the Zarr store lacks
         `attrs["voxel_to_world"]` or holds invalid geometry metadata (as do
-        per-pose stores written by earlier versions that were not migrated), or
-        multiple variables require an explicit choice.
+        per-pose stores written by earlier versions that were not migrated).
     KeyError
         If `variable` is not in the Zarr store.
 
@@ -125,6 +125,20 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
     elif name.endswith(".raw"):
         data_array = _iconeus_raw.load_iconeus_raw(path, **kwargs)
     elif name.endswith(".zarr"):
+        if variable is None:
+            with xr.open_zarr(path, **kwargs) as dataset:
+                names = list(dataset.data_vars)
+            if len(names) > 1:
+                # Deprecated fallback to the first variable; remove in 0.12.0.
+                warnings.warn(
+                    f"{name} holds several variables {names} and no variable was "
+                    f"given, so the first one, {names[0]!r}, is loaded. This is "
+                    "deprecated: ConfUSIus 0.12.0 will raise instead. "
+                    "Pass variable= explicitly.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
+                variable = names[0]
         data_array = vd.load_array(
             path, variable=variable, preserve_dim_order=True, **kwargs
         )

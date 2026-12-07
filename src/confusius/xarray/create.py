@@ -13,6 +13,7 @@ from voxeldata import require_positive_finite
 
 from confusius._dims import TIME_DIM
 from confusius._utils.coordinates import get_probe_surface_origin
+from confusius._utils.deprecation import move_legacy_affines_attr
 from confusius._utils.timing import infer_per_pose_duration
 from confusius.timing import TIMING_REFERENCE_FACTORS, VolumeAcquisitionReference
 from confusius.validation.voxeldata import validate_voxeldata
@@ -292,6 +293,7 @@ def create_voxeldata(
         name=name,
         attrs=attrs,
     )
+    result = move_legacy_affines_attr(result)
     if TIME_DIM in result.dims:
         coord = result.coords[TIME_DIM]
         time_attrs = dict(coord.attrs)

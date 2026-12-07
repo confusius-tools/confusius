@@ -9,9 +9,14 @@ import xarray as xr
 
 if TYPE_CHECKING:
     import nibabel as nib
+    import numpy as np
+    import numpy.typing as npt
+    from voxeldata import TransformCenter
 
     from confusius.io.nifti import NiftiVersion
+    from confusius.xarray.affine import FUSIAffineAccessor
     from confusius.xarray.connectivity import FUSIConnectivityAccessor
+    from confusius.xarray.extract import FUSIExtractAccessor
     from confusius.xarray.iq import FUSIIQAccessor
     from confusius.xarray.plotting import FUSIPlotAccessor
     from confusius.xarray.registration import FUSIRegistrationAccessor
@@ -141,6 +146,207 @@ class FUSIAccessor:
         from confusius.xarray.iq import FUSIIQAccessor
 
         return FUSIIQAccessor(self._obj)
+
+    @property
+    def affine(self) -> FUSIAffineAccessor:
+        """Deprecated geometry accessor; use `.vd` instead.
+
+        Returns
+        -------
+        FUSIAffineAccessor
+            Accessor forwarding to `.vd` with a `FutureWarning`.
+        """
+        from confusius.xarray.affine import FUSIAffineAccessor
+
+        return FUSIAffineAccessor(self._obj)
+
+    @property
+    def extract(self) -> FUSIExtractAccessor:
+        """Deprecated extraction accessor; use `.vd.extract_with_*()` instead.
+
+        Returns
+        -------
+        FUSIExtractAccessor
+            Accessor forwarding to `.vd` with a `FutureWarning`.
+        """
+        from confusius.xarray.extract import FUSIExtractAccessor
+
+        return FUSIExtractAccessor(self._obj)
+
+    @property
+    def spacing(self) -> dict[str, float | None]:
+        """Spacing of every dimension. Deprecated: use `.vd.spacing` and `.vd.dt`.
+
+        Returns
+        -------
+        dict[str, float | None]
+            `.vd.spacing` for `k`/`j`/`i`, and the regular coordinate step of other
+            dimensions such as `time`, or `None` when it is not uniform.
+        """
+        from voxeldata import get_coordinate_spacing_info
+
+        from confusius._utils.deprecation import warn_deprecated
+
+        warn_deprecated(".fusi.spacing", ".vd.spacing and .vd.dt", removed_in="0.12.0")
+        voxel_spacing = self._obj.vd.spacing
+        return {
+            dim: voxel_spacing[dim]
+            if dim in voxel_spacing
+            else get_coordinate_spacing_info(dim, self._obj, 1e-2).value
+            for dim in (str(d) for d in self._obj.dims)
+        }
+
+    @property
+    def origin(self) -> dict[str, float]:
+        """Origin of every dimension. Deprecated: use `.vd.origin`.
+
+        Returns
+        -------
+        dict[str, float]
+            First coordinate value of each nonspatial dimension, followed by
+            `.vd.origin`.
+        """
+        from confusius._utils.coordinates import get_coordinate_origins
+        from confusius._utils.deprecation import warn_deprecated
+
+        warn_deprecated(".fusi.origin", ".vd.origin", removed_in="0.12.0")
+        regular_origin = get_coordinate_origins(self._obj)
+        return {
+            **{
+                dim: value
+                for dim, value in regular_origin.items()
+                if dim not in ("k", "j", "i")
+            },
+            **self._obj.vd.origin,
+        }
+
+    @property
+    def direction(self) -> np.ndarray:
+        """World direction matrix. Deprecated: use `.vd.direction`.
+
+        Returns
+        -------
+        (3, 3) numpy.ndarray
+            Unit world directions of the voxel axes, as columns.
+        """
+        from confusius._utils.deprecation import warn_deprecated
+
+        warn_deprecated(".fusi.direction", ".vd.direction", removed_in="0.12.0")
+        return self._obj.vd.direction
+
+    def translate(
+        self, translation: npt.ArrayLike, *, inplace: bool = False
+    ) -> xr.DataArray:
+        """Translate in world space. Deprecated: use `.vd.translate()`.
+
+        Parameters
+        ----------
+        translation : numpy.typing.ArrayLike
+            World translation.
+        inplace : bool, default: False
+            Whether to modify the array in place.
+
+        Returns
+        -------
+        xarray.DataArray
+            Translated array.
+        """
+        from confusius._utils.deprecation import warn_deprecated
+
+        warn_deprecated(".fusi.translate()", ".vd.translate()", removed_in="0.12.0")
+        return self._obj.vd.translate(translation, inplace=inplace)
+
+    def rotate(
+        self,
+        angle: npt.ArrayLike,
+        axis: str | npt.ArrayLike,
+        *,
+        center: TransformCenter = "geometry",
+        degrees: bool = True,
+        inplace: bool = False,
+    ) -> xr.DataArray:
+        """Rotate in world space. Deprecated: use `.vd.rotate()`.
+
+        Parameters
+        ----------
+        angle : numpy.typing.ArrayLike
+            Rotation angle.
+        axis : str or numpy.typing.ArrayLike
+            World axis name or rotation axis vector.
+        center : voxeldata.TransformCenter, default: "geometry"
+            Rotation center.
+        degrees : bool, default: True
+            Whether `angle` is in degrees rather than radians.
+        inplace : bool, default: False
+            Whether to modify the array in place.
+
+        Returns
+        -------
+        xarray.DataArray
+            Rotated array.
+        """
+        from confusius._utils.deprecation import warn_deprecated
+
+        warn_deprecated(".fusi.rotate()", ".vd.rotate()", removed_in="0.12.0")
+        return self._obj.vd.rotate(
+            angle, axis, center=center, degrees=degrees, inplace=inplace
+        )
+
+    def zoom(
+        self,
+        zoom: npt.ArrayLike,
+        *,
+        center: TransformCenter = "geometry",
+        inplace: bool = False,
+    ) -> xr.DataArray:
+        """Scale in world space. Deprecated: use `.vd.zoom()`.
+
+        Parameters
+        ----------
+        zoom : numpy.typing.ArrayLike
+            Scale factor, scalar or per world axis.
+        center : voxeldata.TransformCenter, default: "geometry"
+            Scaling center.
+        inplace : bool, default: False
+            Whether to modify the array in place.
+
+        Returns
+        -------
+        xarray.DataArray
+            Scaled array.
+        """
+        from confusius._utils.deprecation import warn_deprecated
+
+        warn_deprecated(".fusi.zoom()", ".vd.zoom()", removed_in="0.12.0")
+        return self._obj.vd.zoom(zoom, center=center, inplace=inplace)
+
+    def flip(
+        self,
+        axis: str,
+        *,
+        center: TransformCenter = "geometry",
+        inplace: bool = False,
+    ) -> xr.DataArray:
+        """Mirror in world space. Deprecated: use `.vd.flip()`.
+
+        Parameters
+        ----------
+        axis : str
+            World axis to mirror.
+        center : voxeldata.TransformCenter, default: "geometry"
+            Mirror center.
+        inplace : bool, default: False
+            Whether to modify the array in place.
+
+        Returns
+        -------
+        xarray.DataArray
+            Mirrored array.
+        """
+        from confusius._utils.deprecation import warn_deprecated
+
+        warn_deprecated(".fusi.flip()", ".vd.flip()", removed_in="0.12.0")
+        return self._obj.vd.flip(axis, center=center, inplace=inplace)
 
     def save(self, path: str | Path, **kwargs: Any) -> None:
         """Save the DataArray to file, dispatching by extension.

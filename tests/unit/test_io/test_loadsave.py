@@ -449,7 +449,8 @@ class TestLoadZarr:
         legacy = saveable_volume.assign_attrs(
             affines={"world_to_brain": np.eye(4).tolist()}
         )
-        save(legacy, path)
+        # Bypass ConfUSIus, which would migrate the frames onto the index.
+        vd.save(legacy, path)
 
         with pytest.warns(UserWarning, match="legacy attrs\\['affines'\\]"):
             loaded = load(path)
@@ -468,10 +469,12 @@ class TestLoadZarr:
         assert isinstance(result, xr.DataArray)
         assert result.name == "iq"
 
-    def test_zarr_multiple_variables_require_selection(self, multi_var_zarr):
-        """Ambiguous datasets use VoxelData's explicit-variable requirement."""
-        with pytest.raises(ValueError, match="Specify variable"):
-            load(multi_var_zarr)
+    def test_zarr_multiple_variables_load_first_with_deprecation(self, multi_var_zarr):
+        """Omitting variable= loads the first variable, warning until 0.12.0."""
+        with pytest.warns(FutureWarning, match="0.12.0"):
+            result = load(multi_var_zarr)
+        first = str(next(iter(xr.open_zarr(multi_var_zarr).data_vars)))
+        xr.testing.assert_identical(result, load(multi_var_zarr, variable=first))
 
     def test_zarr_named_variable(self, multi_var_zarr):
         """variable='iq' returns the iq DataArray."""

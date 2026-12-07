@@ -17,7 +17,8 @@ Current development version for the next ConfUSIus release.
   [`voxeldata`](https://github.com/confusius-tools/voxeldata) package
   (`voxeldata[io]>=0.0.11`). Geometry and extraction move from `.fusi` to the flat
   [`.vd`][voxeldata.accessors.VoxelDataAccessor] accessor, while `.fusi` keeps fUSI
-  analysis, plotting, and I/O. Replace earlier calls as follows
+  analysis, plotting, and I/O. The earlier calls still work but raise a
+  `FutureWarning` and will be removed in 0.12.0; replace them as follows
   ([#569](https://github.com/confusius-tools/confusius/pull/569)):
 
     | Before | Now |
@@ -35,15 +36,17 @@ Current development version for the next ConfUSIus release.
     | `attrs["affines"][name]` | `.vd.affines[name]`, `.vd.set_affine()`, `.vd.remove_affine()` |
 
 - ConfUSIus no longer re-exports VoxelData functions. The `confusius.extract` module
-  is removed, as are `apply_affine`, `apply_translation`, `apply_rotation`,
-  `apply_zoom`, `apply_flip`, `get_bounding_box`, `get_geometry_center`,
-  `get_relative_affine`, `reindex_voxels`, `reindex_voxels_like`,
-  `FUSIAffineAccessor`, and `FUSIExtractAccessor` in `confusius.xarray`, and
-  `check_mask_dtype` and `check_spatial_alignment` in `confusius.validation.mask`:
-  use the `.vd` methods, or import the functions from `voxeldata`
+  and `apply_affine`, `apply_translation`, `apply_rotation`, `apply_zoom`,
+  `apply_flip`, `get_bounding_box`, `get_geometry_center`, `get_relative_affine`,
+  `reindex_voxels`, and `reindex_voxels_like` in `confusius.xarray` are deprecated
+  and will be removed in 0.12.0: use the `.vd` methods, or import the functions from
+  `voxeldata`. `FUSIAffineAccessor` and `FUSIExtractAccessor` are no longer exported,
+  and `check_mask_dtype` and `check_spatial_alignment` are removed from
+  `confusius.validation.mask`; import them from `voxeldata`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Named frames live on the VoxelData index, not in attributes: frames left in
-  `attrs["affines"]` are ignored.
+- Named frames live on the VoxelData index, not in attributes. Frames left in
+  `attrs["affines"]` are moved onto the index by `create_voxeldata` and
+  `canonicalize_voxeldata` with a `FutureWarning`; ConfUSIus 0.12.0 will ignore them.
   [`.vd.set_voxel_to_world()`][voxeldata.accessors.VoxelDataAccessor.set_voxel_to_world]
   drops existing frames with a warning unless `named_affines` is passed. Arrays
   without any named frame now raise `KeyError`, not `ValueError`, when a frame is
@@ -60,8 +63,10 @@ Current development version for the next ConfUSIus release.
   saving place extra dimensions first and keep `time` and `pose` in their input
   order ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - `canonicalize_voxeldata` normalizes and validates in one call, replacing
-  `ensure_voxeldata`. Extraction no longer fills in missing acquisition metadata or
-  validates fUSI timing; call `canonicalize_voxeldata` first when that is needed
+  `ensure_voxeldata`, which is deprecated and will be removed in 0.12.0. `.vd`
+  extraction no longer fills in missing acquisition metadata or validates fUSI
+  timing; call `canonicalize_voxeldata` first when that is needed. The deprecated
+  `.fusi.extract` and `confusius.extract` functions still do
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Relabel poses with
   [`.vd.assign_geometry_coords()`][voxeldata.accessors.VoxelDataAccessor.assign_geometry_coords]:
@@ -85,8 +90,9 @@ Current development version for the next ConfUSIus release.
   changes; signal chunks are untouched. Without it, atlases and per-pose recordings
   fail to load, and other recordings load without their named frames, with a warning
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Zarr loading requires `variable=` for stores with several data variables instead
-  of returning the first one. Saving rejects incremental writes (`append_dim`,
+- Zarr loading without `variable=` on a store with several data variables still
+  returns the first one, but warns: ConfUSIus 0.12.0 will require `variable=`.
+  Saving rejects incremental writes (`append_dim`,
   `region`, and modes `a`, `a-`, `r+`) and attributes named like geometry metadata,
   such as `voxel_to_world`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
@@ -204,8 +210,9 @@ Current development version for the next ConfUSIus release.
 - Edits painted on a Labels layer opened from a boolean mask, or from a label map
   with an oblique affine, are saved. They were silently dropped
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- B-spline transform files saved by earlier versions load without their affine
-  initialization, with a warning. Run the registration again to save a current file
+- B-spline transform files saved by earlier versions still load with their affine
+  initialization, with a `FutureWarning`: ConfUSIus 0.12.0 will ignore it. Run the
+  registration again to save a current file
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - The registration panel lists only Image layers as moving and fixed images. Label
   maps, such as an atlas opened from a file, were offered too; they remain available
