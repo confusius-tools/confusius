@@ -22,6 +22,7 @@ from sklearn.model_selection import (
 from voxeldata.extract import extract_with_mask, unmask
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
+from confusius._utils.frames import use_named_affines_like
 from confusius._utils.io import is_h5py_backed
 from confusius._utils.progress import progress_bar
 from confusius._utils.stack import find_stack_level
@@ -611,14 +612,9 @@ class SearchLight(BaseEstimator):
 
         self.scores_: xr.DataArray = unmask(
             scores,
-            process_mask,
+            use_named_affines_like(process_mask, X_ordered),
             attrs=attrs,
             fill_value=np.nan,
-        )
-        self.scores_ = self.scores_.vd.set_voxel_to_world(
-            self.scores_.vd.voxel_to_world,
-            geometry_dims=self.scores_.vd.geometry_dims,
-            named_affines=X_ordered.vd.affines,
         )
         return self
 
