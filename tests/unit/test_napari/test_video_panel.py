@@ -14,6 +14,8 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+from napari._qt.dialogs.qt_notification import NapariQtNotification
+from napari.components import ViewerModel
 from napari.qt import QtViewer
 from qtpy.QtWidgets import QDockWidget, QSplitter, QStyle, QWidget
 
@@ -21,7 +23,6 @@ import confusius._napari._video._video_panel as panel_module
 from confusius._napari._data._load_panel import DataPanel
 from confusius._napari._timeaxis import find_time_dim_index, read_current_time
 from confusius._napari._video._video_panel import VideoPanel
-from confusius._napari._video._video_viewer import VideoViewer
 from confusius.plotting import plot_napari
 
 # ---------------------------------------------------------------------------
@@ -30,7 +31,23 @@ from confusius.plotting import plot_napari
 
 
 class _FakeVideo:
-    """Minimal VideoReaderNP stub."""
+    """Minimal `VideoReaderNP` stub recording which frames are decoded.
+
+    Parameters
+    ----------
+    n_frames : int, default: 20
+        Number of frames.
+    h : int, default: 48
+        Frame height.
+    w : int, default: 64
+        Frame width.
+    rgb : bool, default: False
+        Whether frames have three color channels.
+    fps : float, default: 30.0
+        Frame rate.
+    seed : int, default: 0
+        Seed of the random frame contents.
+    """
 
     def __init__(self, n_frames=20, h=48, w=64, rgb=False, fps=30.0, seed=0):
         c = (3,) if rgb else ()
@@ -86,8 +103,32 @@ def add_video(panel, monkeypatch, tmp_path):
     return _add
 
 
+def _get_toast_messages(canvas: QWidget) -> list[str]:
+    """Return the messages of the napari toasts shown on `canvas`.
+
+    Parameters
+    ----------
+    canvas : qtpy.QtWidgets.QWidget
+        Native canvas widget the toasts are parented to.
+
+    Returns
+    -------
+    list[str]
+        Toast messages, in creation order.
+    """
+    return [toast.message.text() for toast in canvas.findChildren(NapariQtNotification)]
+
+
 def _delete_video(panel, name: str) -> None:
-    """Select the video layer called `name` and press the viewer's bin button."""
+    """Select the video layer called `name` and press the viewer's bin button.
+
+    Parameters
+    ----------
+    panel : VideoPanel
+        Panel whose video viewer holds the layer.
+    name : str
+        Name of the video layer to delete.
+    """
     video_viewer = panel._video_viewer
     layers = video_viewer.model.layers
     layers.selection = {layers[name]}
@@ -97,7 +138,16 @@ def _delete_video(panel, name: str) -> None:
 def test_add_video_opens_video_viewer_and_leaves_main_viewer_alone(
     viewer, panel, add_video
 ):
-    layer = add_video(_FakeVideo(n_frames=10, rgb=True))
+    """Videos go to their own viewer, grid and theme-following; the main one is kept.
+
+    The main viewer keeps its layers, grid and time, even though adding a video
+    resets the video viewer's own time to the middle of the video.
+    """
+    t_idx = find_time_dim_index(viewer)
+    main_time = viewer.dims.point[t_idx]
+
+    layer = add_video(_FakeVideo(n_frames=300, rgb=True), "a")
+
     video_viewer = panel._video_viewer
     # The video canvas sits beside the main canvas, not in a dock.
     central = viewer.window._qt_window.centralWidget()
@@ -105,12 +155,27 @@ def test_add_video_opens_video_viewer_and_leaves_main_viewer_alone(
     assert central.isAncestorOf(viewer.window._qt_viewer)
     assert "Video" not in viewer.window.dock_widgets
     assert viewer.window.dock_widgets["video layer list"] is video_viewer.controls
-    assert layer.data.shape == (10, 48, 64, 3)
+    assert panel.isAncestorOf(video_viewer.controls) is False
+    controls_dock = video_viewer.controls_dock
+    assert hasattr(controls_dock.titleBarWidget(), "float_button")
+    assert controls_dock.features() & QDockWidget.DockWidgetFeature.DockWidgetFloatable
+    assert layer.data.shape == (300, 48, 64, 3)
     assert layer.rgb
     np.testing.assert_allclose(layer.scale, (1 / 30, 1.0, 1.0))
     assert len(viewer.layers) == 1
     assert not viewer.canvas.grid.enabled
-    assert panel.isAncestorOf(video_viewer.controls) is False
+    assert viewer.dims.point[t_idx] == main_time
+
+    add_video(_FakeVideo(h=10, w=200), "b")
+
+    model = video_viewer.model
+    assert [layer.name for layer in model.layers] == ["Video: a", "Video: b"]
+    assert model.canvas.grid.enabled
+    assert video_viewer.layer_list.model().rowCount() == 2
+    assert not viewer.canvas.grid.enabled
+
+    viewer.theme = "light"
+    assert model.theme == "light"
 
 
 def test_video_layer_data_supports_lazy_frame_slicing(panel, add_video):
@@ -134,50 +199,45 @@ def test_video_layer_data_supports_lazy_frame_slicing(panel, add_video):
     np.testing.assert_array_equal(layer.data[2], video._frames[6])
 
 
-def test_video_layer_list_dock_can_float(viewer, panel, add_video):
-    add_video(_FakeVideo(n_frames=2))
-    controls_dock = panel._video_viewer.controls_dock
-    assert hasattr(controls_dock.titleBarWidget(), "float_button")
-    assert controls_dock.features() & QDockWidget.DockWidgetFeature.DockWidgetFloatable
+class _UndecodableVideo(_FakeVideo):
+    """Video that opens but whose frames cannot be decoded."""
+
+    def __getitem__(self, idx):
+        raise ValueError("cannot decode frame")
 
 
-def test_add_video_does_not_move_main_time(viewer, panel, add_video):
-    t_idx = find_time_dim_index(viewer)
-    before = viewer.dims.point[t_idx]
-    add_video(_FakeVideo(n_frames=300))
-    assert viewer.dims.point[t_idx] == before
-
-
-def test_missing_file_shows_error_and_opens_nothing(panel, tmp_path, monkeypatch):
-    errors = []
-    monkeypatch.setattr(panel_module, "show_error", errors.append)
-    panel.add_video(tmp_path / "nope.mp4")
-    assert errors and "not found" in errors[0]
-    assert panel._video_viewer is None
-
-
-def test_undecodable_video_shows_error_and_opens_nothing(panel, tmp_path, monkeypatch):
-    class _UndecodableVideo(_FakeVideo):
-        def __getitem__(self, idx):
-            raise ValueError("cannot decode frame")
-
+@pytest.mark.parametrize(
+    ("exists", "message"),
+    [(False, "File not found"), (True, "Cannot open video: cannot decode frame")],
+    ids=["missing", "undecodable"],
+)
+def test_unreadable_video_shows_error_and_opens_nothing(
+    qtbot, tmp_path, monkeypatch, exists, message
+):
+    """A missing or undecodable file is reported and opens no video viewer."""
+    # The error paths never touch the main viewer, so a bare model suffices.
+    panel = VideoPanel(ViewerModel())  # ty: ignore[invalid-argument-type]
+    qtbot.addWidget(panel)
     errors = []
     monkeypatch.setattr(panel_module, "show_error", errors.append)
     monkeypatch.setattr(
         panel_module, "VideoReaderNP", lambda p, **kw: _UndecodableVideo()
     )
-    path = tmp_path / "truncated.mp4"
-    path.touch()
+    path = tmp_path / "clip.mp4"
+    if exists:
+        path.touch()
+
     panel.add_video(path)
-    assert errors and "cannot decode frame" in errors[0]
+
+    assert len(errors) == 1
+    assert errors[0].startswith(message)
     assert panel._video_viewer is None
+    assert not panel._show_viewer_btn.isEnabled()
 
 
 def test_only_video_errors_show_notifications_on_video_canvas(
     viewer, panel, add_video, tmp_path
 ):
-    from napari._qt.dialogs.qt_notification import NapariQtNotification
-
     add_video(_FakeVideo())
     canvas = panel._video_viewer.qt_viewer.canvas.native
     # Narrower than napari's 400 px toast.
@@ -196,15 +256,15 @@ def test_only_video_errors_show_notifications_on_video_canvas(
     assert not viewer.window._qt_viewer.canvas.native.findChildren(NapariQtNotification)
 
 
-@pytest.mark.parametrize("irregular", [False, True])
-@pytest.mark.parametrize("video_first", [False, True])
-def test_irregular_time_warning(
-    viewer, panel, add_video, monkeypatch, irregular, video_first
+@pytest.mark.parametrize(
+    ("irregular", "video_first"),
+    [(True, False), (True, True), (False, False)],
+    ids=["irregular-scan-first", "irregular-video-first", "regular"],
+)
+def test_irregular_time_warning_shows_once_on_video_canvas(
+    viewer, panel, add_video, irregular, video_first
 ):
-    from napari.utils.notifications import NotificationSeverity
-
-    notify = MagicMock()
-    monkeypatch.setattr(VideoViewer, "notify", notify)
+    """An irregular recording time axis is flagged once, whichever comes first."""
     scan = viewer.layers[0].metadata["xarray"]
     times = scan.time.values.copy()
     if irregular:
@@ -216,45 +276,43 @@ def test_irregular_time_warning(
     with pytest.warns(UserWarning, match="non-uniform") if irregular else nullcontext():
         plot_napari(scan, viewer=viewer, show_colorbar=False, show_scale_bar=False)
     if not video_first:
-        notify.assert_not_called()
         add_video(_FakeVideo(n_frames=450))
+    canvas = panel._video_viewer.qt_viewer.canvas.native
 
-    if irregular:
-        notify.assert_called_once()
-        message, severity = notify.call_args.args
+    messages = _get_toast_messages(canvas)
+    assert len(messages) == int(irregular)
+    for message in messages:
         assert "not regularly sampled" in message
         assert "linear approximation and may drift" in message
-        assert severity == NotificationSeverity.WARNING
-    else:
-        notify.assert_not_called()
 
-    calls = notify.call_count
     viewer.dims.set_point(find_time_dim_index(viewer), 12.0)
     add_video(_FakeVideo(n_frames=450), "second")
-    assert notify.call_count == calls
 
-
-def test_two_videos_share_video_grid(viewer, panel, add_video):
-    add_video(_FakeVideo(), "a")
-    add_video(_FakeVideo(h=10, w=200), "b")
-    model = panel._video_viewer.model
-    assert [layer.name for layer in model.layers] == ["Video: a", "Video: b"]
-    assert model.canvas.grid.enabled
-    assert panel._video_viewer.layer_list.model().rowCount() == 2
+    assert _get_toast_messages(canvas) == messages
+    main_canvas = viewer.window._qt_viewer.canvas.native
+    assert _get_toast_messages(main_canvas) == []
 
 
 def test_remove_last_video_hides_video_viewer(viewer, panel, add_video):
+    """Removing videos keeps the time overlay; removing the last hides the viewer."""
     assert not panel._show_viewer_btn.isEnabled()
     assert not panel._show_layer_list_btn.isEnabled()
-    add_video(_FakeVideo(), "a")
-    add_video(_FakeVideo(), "b")
+    add_video(_FakeVideo(n_frames=450), "a")
+    add_video(_FakeVideo(n_frames=450), "b")
     assert panel._show_viewer_btn.isEnabled()
     assert panel._show_viewer_btn.text() == "Hide video viewer"
     assert panel._show_layer_list_btn.isEnabled()
     assert panel._show_layer_list_btn.text() == "Hide video list"
     video_viewer = panel._video_viewer
+    overlay = video_viewer.model.canvas.overlays.text
+    video_viewer.model.dims.set_point(0, 11.0)
+    assert overlay.visible
+    assert overlay.text == "11.00 s"
+
     _delete_video(panel, "Video: a")
     assert [layer.name for layer in video_viewer.model.layers] == ["Video: b"]
+    assert overlay.visible
+    assert overlay.text == "11.00 s"
 
     _delete_video(panel, "Video: b")
     # The viewer is kept (opening another GL canvas later can crash) but hidden.
@@ -263,6 +321,7 @@ def test_remove_last_video_hides_video_viewer(viewer, panel, add_video):
     assert video_viewer.controls_dock.isHidden()
     assert not panel._show_viewer_btn.isEnabled()
     assert not panel._show_layer_list_btn.isEnabled()
+    assert not overlay.visible
 
     add_video(_FakeVideo(), "c")
     assert panel._video_viewer is video_viewer
@@ -322,7 +381,9 @@ def test_frame_step_updates_only_remaining_videos(viewer, panel, add_video):
     video_viewer.frame_step_spin.setValue(3)
 
     assert removed_video.reads == []
+    # Only the frame at the kept time (12 s, i.e. source frame 360) is decoded.
     assert remaining_video.reads == [360]
+    assert remaining.visible
     np.testing.assert_array_equal(
         remaining._slice.image.raw, remaining_video._frames[360]
     )
@@ -340,20 +401,6 @@ def test_removing_longer_video_does_not_move_main_time(viewer, panel, add_video)
     assert panel._video_viewer.model.dims.point[0] == pytest.approx(29 / 30)
     panel._video_viewer.model.layers.clear()
     assert viewer.dims.point[t_idx] == pytest.approx(12.0)
-
-
-def test_frame_step_decodes_only_the_frame_at_the_kept_time(viewer, panel, add_video):
-    video = _FakeVideo(n_frames=450)
-    layer = add_video(video)
-    viewer.dims.set_point(find_time_dim_index(viewer), 12.0)
-    video.reads.clear()
-
-    panel._video_viewer.set_frame_step(3)
-
-    assert panel._video_viewer.frame_step_spin.value() == 3
-    assert video.reads == [360]
-    assert layer.visible
-    np.testing.assert_array_equal(layer._slice.image.raw, video._frames[360])
 
 
 def test_frame_step_leaves_hidden_videos_hidden_and_undecoded(viewer, panel, add_video):
@@ -456,7 +503,7 @@ def test_frame_step_with_one_remaining_frame_clears_custom_playback_range(
     np.testing.assert_array_equal(layer._slice.image.raw, video._frames[0])
 
 
-def test_closed_video_dock_does_not_decode_until_reopened(
+def test_hidden_video_canvas_stops_playback_and_decodes_nothing_until_shown(
     viewer, panel, add_video, qtbot
 ):
     video = _FakeVideo(n_frames=450)
@@ -484,10 +531,13 @@ def test_closed_video_dock_does_not_decode_until_reopened(
 def test_play_buttons_of_both_viewers_share_time_playback(
     viewer, panel, add_video, qtbot
 ):
+    """Time play buttons stop each other's playback; other main axes play freely."""
     add_video(_FakeVideo(n_frames=450))
     main_dims = viewer.window._qt_viewer.dims
     video_dims = panel._video_viewer.qt_viewer.dims
-    main_button = main_dims.slider_widgets[find_time_dim_index(viewer)].play_button
+    time_axis = find_time_dim_index(viewer)
+    assert time_axis is not None
+    main_button = main_dims.slider_widgets[time_axis].play_button
     video_button = video_dims.slider_widgets[0].play_button
 
     for first_button, first_dims, second_button, second_dims in (
@@ -504,23 +554,15 @@ def test_play_buttons_of_both_viewers_share_time_playback(
             lambda button=first_button: button.property("playing") == "False"
         )
 
-
-def test_play_on_another_main_axis_is_independent_of_the_video(
-    viewer, panel, add_video, qtbot
-):
-    add_video(_FakeVideo(n_frames=450))
-    main_dims = viewer.window._qt_viewer.dims
-    video_dims = panel._video_viewer.qt_viewer.dims
-    time_axis = find_time_dim_index(viewer)
-    assert time_axis is not None
-
-    video_dims.slider_widgets[0].play_button._on_click()
-    qtbot.waitUntil(lambda: video_dims.is_playing)
-    main_dims.slider_widgets[time_axis + 1].play_button._on_click()
-    qtbot.waitUntil(lambda: main_dims.is_playing)
-    assert video_dims.is_playing
-    main_dims.stop()
-    video_dims.stop()
+    try:
+        video_button._on_click()
+        qtbot.waitUntil(lambda: video_dims.is_playing)
+        main_dims.slider_widgets[time_axis + 1].play_button._on_click()
+        qtbot.waitUntil(lambda: main_dims.is_playing)
+        assert video_dims.is_playing
+    finally:
+        main_dims.stop()
+        video_dims.stop()
 
 
 def test_play_buttons_stay_shared_after_main_sliders_are_rebuilt(
@@ -538,19 +580,6 @@ def test_play_buttons_stay_shared_after_main_sliders_are_rebuilt(
     main_dims.slider_widgets[find_time_dim_index(viewer)].play_button._on_click()
     assert not video_dims.is_playing
     assert not main_dims.is_playing
-
-
-def test_closing_video_viewer_restores_main_play_buttons(
-    viewer, panel, add_video, qtbot
-):
-    add_video(_FakeVideo(n_frames=450))
-    main_dims = viewer.window._qt_viewer.dims
-    panel._video_viewer.close()
-    panel._video_viewer = None
-
-    main_dims.slider_widgets[find_time_dim_index(viewer)].play_button._on_click()
-    qtbot.waitUntil(lambda: main_dims.is_playing)
-    main_dims.stop()
 
 
 @pytest.mark.parametrize("update_while_empty", [False, True])
@@ -586,8 +615,13 @@ def test_frame_step_rebuilds_all_videos_and_keeps_time(viewer, panel, add_video)
     assert model.dims.point[0] == pytest.approx(6.0, abs=3 / 30)
 
 
-@pytest.mark.parametrize("units, factor", [("s", 1), ("ms", 1e3), ("us", 1e6)])
-@pytest.mark.parametrize("video_first", [False, True])
+# Seconds are the units of every other test's recording; the unit conversion and
+# the order of loading are independent, so one case per order suffices.
+@pytest.mark.parametrize(
+    ("units", "factor", "video_first"),
+    [("ms", 1e3, False), ("us", 1e6, True)],
+    ids=["ms-scan-first", "us-video-first"],
+)
 def test_time_sync_converts_main_time_units(
     viewer, panel, add_video, units, factor, video_first
 ):
@@ -628,16 +662,17 @@ def test_signal_cursor_follows_video_time(viewer, panel, add_video):
     assert plotter.set_xaxis_cursor.call_args.args[0] == pytest.approx(11.2)
 
 
-def test_video_viewer_follows_theme(viewer, panel, add_video):
-    add_video(_FakeVideo())
-    viewer.theme = "light"
-    assert panel._video_viewer.model.theme == "light"
+def test_main_reset_view_and_play_buttons_are_hooked_until_video_viewer_closes(
+    viewer, panel, add_video, qtbot
+):
+    """Home resets both views while the video viewer lives; closing undoes the hooks.
 
-
-def test_main_reset_view_also_resets_video_view(viewer, panel, add_video):
+    After closing, the main viewer's reset only resets itself and its play button
+    plays again on its own.
+    """
     from napari.components._viewer_key_bindings import reset_view
 
-    add_video(_FakeVideo())
+    add_video(_FakeVideo(n_frames=450))
     video_viewer = panel._video_viewer
     camera = video_viewer.model.scene.camera
     main_camera = viewer.scene.camera
@@ -659,6 +694,13 @@ def test_main_reset_view_also_resets_video_view(viewer, panel, add_video):
     main_camera.zoom = 456.0
     viewer.reset_view()
     assert main_camera.zoom == camera_zoom_before
+
+    main_dims = viewer.window._qt_viewer.dims
+    main_dims.slider_widgets[find_time_dim_index(viewer)].play_button._on_click()
+    try:
+        qtbot.waitUntil(lambda: main_dims.is_playing)
+    finally:
+        main_dims.stop()
 
 
 def test_video_view_is_fitted_once_dock_is_laid_out(viewer, panel, add_video, qtbot):
@@ -682,9 +724,41 @@ def test_video_view_is_fitted_once_dock_is_laid_out(viewer, panel, add_video, qt
 
 
 def test_viewer_controls_act_on_video_viewer_only(viewer, panel, add_video):
-    add_video(_FakeVideo(), "a")
-    add_video(_FakeVideo(), "b")
+    """The video list's buttons and context menu never touch the main viewer."""
+    a = add_video(_FakeVideo(), "a")
+    b = add_video(_FakeVideo(), "b")
     video_viewer = panel._video_viewer
+    fusi = viewer.layers[0]
+    viewer.layers.selection = {fusi}
+    video_viewer.model.layers.selection = {a}
+
+    def trigger(text: str) -> None:
+        menu = video_viewer.build_layer_context_menu()
+        actions = {action.text(): action for action in menu.actions()}
+        actions[text].trigger()
+
+    trigger("Toggle visibility")
+    assert (a.visible, b.visible) == (False, True)
+    trigger("Toggle visibility")
+    trigger("Hide other videos")
+    assert (a.visible, b.visible) == (True, False)
+    trigger("Show all videos")
+    assert (a.visible, b.visible) == (True, True)
+    assert fusi.visible is True
+
+    trigger("Remove selected videos")
+    assert [layer.name for layer in video_viewer.model.layers] == ["Video: b"]
+    assert len(viewer.layers) == 1
+
+    # Nothing napari offers that a video cannot run (duplicate, split RGB, ...).
+    menu = video_viewer.build_layer_context_menu()
+    assert [action.text() for action in menu.actions() if not action.isSeparator()] == [
+        "Toggle visibility",
+        "Show all videos",
+        "Hide other videos",
+        "Remove selected videos",
+    ]
+
     buttons = video_viewer.buttons
     controls = video_viewer.controls
     assert video_viewer.controls_dock.widget() is controls
@@ -721,60 +795,6 @@ def test_viewer_controls_act_on_video_viewer_only(viewer, panel, add_video):
     assert not video_viewer.model.canvas.grid.enabled
     assert not buttons.gridViewButton.isChecked()
     assert viewer.canvas.grid.enabled == main_grid
-
-    for name in ("Video: a", "Video: b"):
-        _delete_video(panel, name)
-    assert video_viewer.controls_dock.isHidden()
-
-
-def test_layer_context_menu_acts_on_video_layers(viewer, panel, add_video):
-    a = add_video(_FakeVideo(), "a")
-    b = add_video(_FakeVideo(), "b")
-    video_viewer = panel._video_viewer
-    fusi = viewer.layers[0]
-    viewer.layers.selection = {fusi}
-    video_viewer.model.layers.selection = {a}
-
-    def trigger(text: str) -> None:
-        menu = video_viewer.build_layer_context_menu()
-        actions = {action.text(): action for action in menu.actions()}
-        actions[text].trigger()
-
-    trigger("Toggle visibility")
-    assert (a.visible, b.visible) == (False, True)
-    trigger("Toggle visibility")
-    trigger("Hide other videos")
-    assert (a.visible, b.visible) == (True, False)
-    trigger("Show all videos")
-    assert (a.visible, b.visible) == (True, True)
-    assert fusi.visible is True
-
-    trigger("Remove selected videos")
-    assert [layer.name for layer in panel._video_viewer.model.layers] == ["Video: b"]
-    assert len(viewer.layers) == 1
-
-    # Nothing napari offers that a video cannot run (duplicate, split RGB, ...).
-    menu = video_viewer.build_layer_context_menu()
-    assert [action.text() for action in menu.actions() if not action.isSeparator()] == [
-        "Toggle visibility",
-        "Show all videos",
-        "Hide other videos",
-        "Remove selected videos",
-    ]
-
-
-def test_overlay_shows_video_time(viewer, panel, add_video):
-    add_video(_FakeVideo(n_frames=450), "a")
-    add_video(_FakeVideo(n_frames=450), "b")
-    model = panel._video_viewer.model
-    overlay = model.canvas.overlays.text
-    model.dims.set_point(0, 11.0)
-    assert overlay.visible
-    assert overlay.text == "11.00 s"
-
-    _delete_video(panel, "Video: a")
-    assert overlay.visible
-    assert overlay.text == "11.00 s"
 
 
 def test_video_canvas_sits_between_main_canvas_and_panel_dock(
@@ -1032,26 +1052,27 @@ def test_closing_panel_dock_closes_video_viewer(
     assert "reset_view" not in viewer.__dict__
 
 
-class TestTimeOverlayFallback:
-    def test_overlay_uses_dims_point_for_layer_without_xarray(self, viewer):
-        """A layer with fps metadata but no xarray falls back to `dims.point`."""
-        from confusius._napari._time_overlay import _TimeOverlay
+def test_time_overlay_reads_dims_point_for_time_layer_without_xarray(viewer):
+    """A selected time layer without xarray metadata shows the slider position.
 
-        overlay = _TimeOverlay(viewer)
-        overlay.check()
-        assert overlay._active
+    Its units come from its `time_units` metadata, which tells it apart from the
+    fUSI recording (in seconds) as the overlay's reference.
+    """
+    from confusius._napari._time_overlay import _TimeOverlay
 
-        fps = 50.0
-        layer = viewer.add_image(
-            np.zeros((10, 4, 6, 8), dtype=np.uint8),
-            name="Video: test",
-            scale=(1.0 / fps, 1.0, 1.0, 1.0),
-            axis_labels=("time", "z", "y", "x"),
-            metadata={"fps": fps, "time_units": "s"},
-        )
-        viewer.layers.selection = {layer}
-        assert overlay._ref_layer is layer
+    # napari holds its callbacks weakly: keep the overlay alive.
+    overlay = _TimeOverlay(viewer)
+    overlay.check()
+    fps = 50.0
+    layer = viewer.add_image(
+        np.zeros((10, 4, 6, 8), dtype=np.uint8),
+        name="time series",
+        scale=(1.0 / fps, 1.0, 1.0, 1.0),
+        axis_labels=("time", "z", "y", "x"),
+        metadata={"fps": fps, "time_units": "ms"},
+    )
+    viewer.layers.selection = {layer}
 
-        time_idx = overlay._time_idx
-        viewer.dims.set_current_step(time_idx, 3)
-        assert viewer.canvas.overlays.text.text == "0.06 s"
+    viewer.dims.set_current_step(find_time_dim_index(viewer), 3)
+
+    assert viewer.canvas.overlays.text.text == "0.06 ms"

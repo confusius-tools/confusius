@@ -1,172 +1,238 @@
-"""Unit tests for the imported signals manager dialog."""
+"""Unit tests for the signals manager dialog."""
 
 from __future__ import annotations
 
-from pathlib import Path
-
+import pytest
 from qtpy.QtCore import Qt
 from qtpy.QtGui import QColor
+from qtpy.QtWidgets import QPushButton, QTableWidget
 
 from confusius._napari._signals._manager import SignalsManagerDialog
+from confusius._napari._signals._store import LiveSignal
+
+MANAGER = "confusius._napari._signals._manager"
+"""Module whose dialogs and notifications the tests replace."""
+
+MOUSE_SIGNAL = LiveSignal(
+    id="mouse-0",
+    name="Mouse",
+    color="#111111",
+    visible=True,
+    source_type="mouse",
+    source_id=None,
+)
+"""Live signal of the mouse source, as the plotter registers it."""
 
 
-def test_manager_refreshes_rows_from_store(qtbot, signals_store, signals_csv):
-    signals_store.import_file(signals_csv)
-    dialog = SignalsManagerDialog(signals_store)
-    qtbot.addWidget(dialog)
-
-    assert dialog._table.rowCount() == 2
-    name_item = dialog._table.item(0, 1)
-    file_item = dialog._table.item(1, 3)
-    assert name_item is not None
-    assert file_item is not None
-    assert name_item.text() == "a"
-    assert file_item.text() == "series.csv"
+@pytest.fixture
+def dialog(qtbot, signals_store):
+    """Manager dialog over the shared `signals_store`."""
+    widget = SignalsManagerDialog(signals_store)
+    qtbot.addWidget(widget)
+    return widget
 
 
-def test_manager_applies_store_mutations(
-    qtbot, signals_store, signals_csv, monkeypatch
+@pytest.fixture
+def notifications(notification_spy) -> dict[str, list[str]]:
+    """Record the error and info messages shown to the user."""
+    return notification_spy(MANAGER, "error", "info")
+
+
+def _get_table(dialog):
+    """Return the dialog's signal table.
+
+    Parameters
+    ----------
+    dialog : SignalsManagerDialog
+        Manager dialog.
+
+    Returns
+    -------
+    QTableWidget
+        Table with one row per signal.
+    """
+    return dialog.findChild(QTableWidget)
+
+
+def _get_column(dialog, column):
+    """Return the texts of one table column.
+
+    Parameters
+    ----------
+    dialog : SignalsManagerDialog
+        Manager dialog.
+    column : int
+        Column index (1: name, 3: source).
+
+    Returns
+    -------
+    list[str]
+        Cell texts, top to bottom.
+    """
+    table = _get_table(dialog)
+    return [table.item(row, column).text() for row in range(table.rowCount())]
+
+
+def _click(dialog, text):
+    """Click the dialog's toolbar button labelled `text`.
+
+    Parameters
+    ----------
+    dialog : SignalsManagerDialog
+        Manager dialog.
+    text : str
+        Button label.
+    """
+    (button,) = [
+        button for button in dialog.findChildren(QPushButton) if button.text() == text
+    ]
+    button.click()
+
+
+def test_table_lists_live_then_stored_signals_and_follows_the_store(
+    dialog, signals_store, signals_csv
 ):
-    imported = signals_store.import_file(signals_csv)
-    dialog = SignalsManagerDialog(signals_store)
-    qtbot.addWidget(dialog)
+    """Live signals come first; the table refreshes when the store changes."""
+    assert _get_table(dialog).rowCount() == 0
 
-    name_item = dialog._table.item(0, 1)
-    assert name_item is not None
-    name_item.setText("baseline")
-    assert signals_store.stored_signals()[0].name == "baseline"
+    signals_store.import_file(signals_csv)
+    signals_store.register_live_signals([MOUSE_SIGNAL])
 
-    visible_item = dialog._table.item(0, 0)
-    assert visible_item is not None
-    visible_item.setCheckState(Qt.CheckState.Unchecked)
-    assert signals_store.stored_signals()[0].visible is False
+    assert _get_column(dialog, 1) == ["Mouse", "a", "b"]
+    assert _get_column(dialog, 3) == ["Mouse", "series.csv", "series.csv"]
 
+
+@pytest.mark.parametrize("row", [0, 1], ids=["live signal", "stored signal"])
+def test_table_edits_rename_hide_and_recolor_signals(
+    dialog, signals_store, signals_csv, monkeypatch, row
+):
+    """Name, visibility and color edits in a row reach the store."""
+    signals_store.register_live_signals([MOUSE_SIGNAL])
+    signals_store.import_file(signals_csv)
     monkeypatch.setattr(
-        "confusius._napari._signals._manager.QColorDialog.getColor",
-        lambda *args, **kwargs: QColor("#123456"),
+        f"{MANAGER}.QColorDialog.getColor", lambda *args, **kwargs: QColor("#123456")
     )
-    dialog._choose_color(imported[0].id)
-    assert signals_store.stored_signals()[0].color == "#123456"
 
-    dialog._table.selectRow(0)
-    dialog._remove_selected()
-    # Should have removed only the first signal, leaving the second.
-    assert len(signals_store.stored_signals()) == 1
-    assert signals_store.stored_signals()[0].name == "b"
+    def get_signal():
+        """Return the edited signal as the store holds it."""
+        return (signals_store.live_signals() + signals_store.stored_signals())[row]
 
+    table = _get_table(dialog)
+    table.item(row, 1).setText(" baseline ")
+    table.item(row, 0).setCheckState(Qt.CheckState.Unchecked)
+    table.cellWidget(row, 2).click()
 
-def test_manager_updates_on_store_change(qtbot, signals_store, signals_csv):
-    """Test that manager refreshes when store changes externally."""
-    dialog = SignalsManagerDialog(signals_store)
-    qtbot.addWidget(dialog)
-
-    assert dialog._table.rowCount() == 0
-
-    signals_store.import_file(signals_csv)
-
-    assert dialog._table.rowCount() == 2
+    edited = get_signal()
+    assert (edited.name, edited.visible, edited.color) == ("baseline", False, "#123456")
+    untouched = signals_store.stored_signals()[-1]
+    assert (untouched.name, untouched.visible) == ("b", True)
 
 
-def test_manager_clear_all_button(qtbot, signals_store, signals_csv):
-    """Test the Clear All button removes all signals."""
-    signals_store.import_file(signals_csv)
-    dialog = SignalsManagerDialog(signals_store)
-    qtbot.addWidget(dialog)
-
-    assert dialog._table.rowCount() == 2
-
-    dialog._clear_btn.click()
-
-    assert signals_store.stored_signals() == []
-    assert dialog._table.rowCount() == 0
-
-
-def test_manager_handles_multiple_selection(qtbot, signals_store, signals_csv):
-    """Test removing multiple selected signals."""
-    signals_store.import_file(signals_csv)
-    dialog = SignalsManagerDialog(signals_store)
-    qtbot.addWidget(dialog)
-
-    assert len(signals_store.stored_signals()) == 2
-
-    dialog._table.selectAll()
-    dialog._remove_selected()
-
-    assert signals_store.stored_signals() == []
-
-
-def test_manager_export_selected_writes_only_selected_signals(
-    qtbot, signals_store, signals_csv, monkeypatch, tmp_path
+def test_blank_name_is_reported_and_reverted(
+    dialog, signals_store, signals_csv, notifications
 ):
+    """An invalid rename shows the error and restores the previous name."""
     signals_store.import_file(signals_csv)
-    dialog = SignalsManagerDialog(signals_store)
-    qtbot.addWidget(dialog)
 
+    _get_table(dialog).item(0, 1).setText("   ")
+
+    assert notifications["error"] == ["Stored signal name cannot be empty."]
+    assert _get_column(dialog, 1) == ["a", "b"]
+    assert signals_store.stored_signals()[0].name == "a"
+
+
+def test_remove_deletes_selected_stored_signals_but_never_live_ones(
+    dialog, signals_store, signals_csv
+):
+    """Remove acts on the selected stored rows; live rows cannot be removed."""
+    signals_store.register_live_signals([MOUSE_SIGNAL])
+    signals_store.import_file(signals_csv)
+    table = _get_table(dialog)
+
+    table.selectRow(1)
+    _click(dialog, "Remove")
+
+    assert _get_column(dialog, 1) == ["Mouse", "b"]
+
+    table.selectAll()
+    _click(dialog, "Remove")
+
+    assert signals_store.stored_signals() == []
+    assert _get_column(dialog, 1) == ["Mouse"]
+
+
+def test_clear_all_removes_every_stored_signal(dialog, signals_store, signals_csv):
+    """Clear All empties the store and the table."""
+    signals_store.import_file(signals_csv)
+
+    _click(dialog, "Clear All Stored")
+
+    assert signals_store.stored_signals() == []
+    assert _get_table(dialog).rowCount() == 0
+
+
+def test_export_selected_writes_only_selected_signals(
+    dialog, signals_store, signals_csv, monkeypatch, tmp_path, notifications
+):
+    """Export writes the selected signals to the chosen file; none selected errors."""
+    signals_store.import_file(signals_csv)
     out_path = tmp_path / "selected.csv"
     monkeypatch.setattr(
-        "confusius._napari._signals._manager.prompt_delimited_export_path",
+        f"{MANAGER}.prompt_delimited_export_path",
         lambda *args, **kwargs: (out_path, ","),
     )
 
-    dialog._table.selectRow(0)
-    dialog._export_selected()
+    _click(dialog, "Export Selected")
 
-    content = out_path.read_text()
-    assert "a" in content
-    assert "b" not in content.split("\n")[0]
+    assert notifications["error"] == ["Select one or more stored signals to export."]
+    assert not out_path.exists()
+
+    _get_table(dialog).selectRow(1)
+    _click(dialog, "Export Selected")
+
+    assert out_path.read_text().splitlines() == ["time,b", "0,4", "1,5", "2,6"]
+    assert notifications["info"] == [f"Exported signals to {out_path}"]
 
 
-def test_manager_export_selected_shows_error_when_nothing_selected(
-    qtbot, signals_store, signals_csv, monkeypatch
+def test_import_reads_every_chosen_delimited_file(
+    dialog, signals_store, monkeypatch, tmp_path, notifications
 ):
-    signals_store.import_file(signals_csv)
-    dialog = SignalsManagerDialog(signals_store)
-    qtbot.addWidget(dialog)
-    dialog._table.clearSelection()
+    """The file dialog offers CSV/TSV(.gz) files; every chosen file is imported."""
+    paths = [tmp_path / "a.csv", tmp_path / "b.csv"]
+    paths[0].write_text("time,a\n0,1\n1,2\n")
+    paths[1].write_text("time,b,c\n0,3,5\n1,4,6\n")
+    filters = []
 
-    errors = []
-    monkeypatch.setattr("confusius._napari._signals._manager.show_error", errors.append)
+    def choose_files(parent, caption, directory, file_filter):
+        filters.append(file_filter)
+        return [str(path) for path in paths], ""
 
-    dialog._export_selected()
+    monkeypatch.setattr(f"{MANAGER}.QFileDialog.getOpenFileNames", choose_files)
 
-    assert errors == ["Select one or more stored signals to export."]
+    _click(dialog, "Import")
+
+    assert all(ext in filters[0] for ext in ("*.csv", "*.tsv", "*.tsv.gz"))
+    assert [signal.name for signal in signals_store.stored_signals()] == [
+        "a",
+        "b",
+        "c",
+    ]
+    assert notifications["info"] == ["Imported 3 signals from 2 files."]
 
 
-def test_manager_imports_multiple_files(qtbot, signals_store, monkeypatch, tmp_path):
-    dialog = SignalsManagerDialog(signals_store)
-    qtbot.addWidget(dialog)
-
-    path1 = tmp_path / "a.csv"
-    path1.write_text("time,a\n0,1\n1,2\n")
-    path2 = tmp_path / "b.csv"
-    path2.write_text("time,b\n0,3\n1,4\n")
-
+def test_import_stops_at_first_invalid_file(
+    dialog, signals_store, monkeypatch, tmp_path, notifications
+):
+    """An unreadable file is reported and the files after it are not imported."""
+    paths = [tmp_path / "bad.csv", tmp_path / "good.csv"]
+    paths[0].write_text("frame,a\n0,1\n")
+    paths[1].write_text("time,a\n0,1\n")
     monkeypatch.setattr(
-        "confusius._napari._signals._manager.QFileDialog.getOpenFileNames",
-        lambda *args, **kwargs: ([str(path1), str(path2)], ""),
+        f"{MANAGER}.QFileDialog.getOpenFileNames",
+        lambda *args, **kwargs: ([str(path) for path in paths], ""),
     )
 
-    dialog._import_file()
+    _click(dialog, "Import")
 
-    assert [signal.name for signal in signals_store.stored_signals()] == ["a", "b"]
-
-
-def test_manager_import_dialog_filters_supported_formats(
-    qtbot, signals_store, monkeypatch
-):
-    dialog = SignalsManagerDialog(signals_store)
-    qtbot.addWidget(dialog)
-
-    def _fake_get_open_file_names(parent, caption, directory, file_filter):
-        assert "*.tsv" in file_filter
-        assert "*.tsv.gz" in file_filter
-        assert "*.csv" in file_filter
-        return [str(Path("/tmp/does-not-matter.tsv.gz"))], ""
-
-    monkeypatch.setattr(
-        "confusius._napari._signals._manager.QFileDialog.getOpenFileNames",
-        _fake_get_open_file_names,
-    )
-    monkeypatch.setattr(signals_store, "import_file", lambda path: [])
-
-    dialog._import_file()
+    assert notifications["error"] == ["Imported file must contain a 'time' column."]
+    assert signals_store.stored_signals() == []

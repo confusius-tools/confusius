@@ -1885,8 +1885,6 @@ def _coord_starts_at_zero_with_regular_spacing(
         Whether `coord_values` can be reconstructed from a signed spacing and
         an implicit zero origin.
     """
-    if len(coord_values) == 0:
-        return True
     if not np.issubdtype(coord_values.dtype, np.number):
         return False
     if not np.isclose(coord_values[0], 0.0):

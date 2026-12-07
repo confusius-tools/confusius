@@ -533,16 +533,6 @@ class SignalPlotter(QWidget):
         data_point = layer.world_to_data(layer_world)
         return int(np.round(data_point[xaxis_idx]))
 
-    def _x_to_frame(self, x_val: float) -> float:
-        """Convert an x-axis value back to a frame index (inverse of `_frame_to_x`)."""
-        if self._xaxis_coords is not None:
-            try:
-                coords = np.asarray(self._xaxis_coords, dtype=float)
-                return float(np.argmin(np.abs(coords - x_val)))
-            except (ValueError, TypeError):
-                pass
-        return x_val
-
     def _on_click(self, event) -> None:
         """Handle left-click on the axes: emit `frame_clicked` for viewer navigation."""
         if event.inaxes is not self._axes:

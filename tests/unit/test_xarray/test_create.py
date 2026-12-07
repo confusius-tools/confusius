@@ -1,173 +1,113 @@
-"""Tests for canonical xarray constructor helpers (`create_voxeldata`).
+"""Tests for what `confusius.xarray.create_voxeldata` adds to VoxelData's constructor.
 
-Grouped by input shape, roughly in order of increasing complexity:
+Generic construction (padding, reordering, geometry and coordinate validation) is
+tested in the `voxeldata` package. Grouped by input shape:
 
-1. Padding missing spatial dims (1D/2D data -> dense k/j/i).
-2. Regular 3D volumes: geometry via voxel_to_world vs spacing/origin/direction,
-   default vs custom k/j/i.
-3. 3D volumes + time: explicit time array vs dt/t0.
-4. 3D volumes + pose (voxel_to_world only; no per-pose spacing/origin API exists).
-5. 3D volumes + pose + time: explicit (time, pose) array vs per-pose t0 + shared dt.
-6. Extra (non-core) dims and their coordinates.
-7. Geometry/coordinate/timing input validation (error paths).
+1. Volumes without acquisition dimensions: forwarding and probe default origins.
+2. Volumes + time: explicit time array vs dt/t0, and time-coordinate metadata.
+3. Volumes + pose (voxel_to_world only; no per-pose spacing/origin API exists).
+4. Volumes + pose + time: explicit (time, pose) array vs per-pose t0 + shared dt.
+5. Geometry/coordinate/timing input validation (error paths).
 """
 
 from collections.abc import Callable
+from typing import Any
 
 import dask.array as da
 import numpy as np
 import numpy.typing as npt
 import pytest
+import voxeldata
 import xarray as xr
+from dask import delayed
 from numpy.testing import assert_allclose
 
 from confusius.validation import validate_voxeldata
 from confusius.xarray import create_voxeldata
 
-_VOXEL_DIM_BY_WORLD_NAME = {"z": "k", "y": "j", "x": "i"}
-
-
-def _world_coord_1d(da: xr.DataArray, name: str) -> np.ndarray:
-    """Return a world coordinate's 1D values, reducing other axis-aligned dims."""
-    coord = da.coords[name]
-    dim = _VOXEL_DIM_BY_WORLD_NAME[name]
-    if coord.dims == (dim,):
-        return coord.values
-    others = {d: 0 for d in coord.dims if d != dim}
-    return coord.isel(others).values
-
-
 # ---------------------------------------------------------------------------
-# 1. Padding missing spatial dims
+# 1. Volumes without acquisition dimensions
 # ---------------------------------------------------------------------------
 
 
-def test_create_voxeldata_pads_missing_spatial_dims_from_2d():
-    """A 2D spatial input gets singleton axes for the two missing voxel dims."""
-    result = create_voxeldata(
-        np.zeros((5, 8, 12)),
-        dims=("time", "j", "i"),
-        time=np.arange(5) * 0.5,
-        spacing=(0.4, 0.1, 0.2),
-        origin=(2.0, 0.0, 0.0),
-    )
+@pytest.mark.parametrize(
+    "options",
+    [
+        {
+            "extra_coords": {"component": ["a", "b"]},
+            "spacing": (0.4, 0.1, 0.2),
+            "origin": (2.0, 0.05, 0.1),
+            "direction": [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        },
+        {
+            "voxel_to_world": [
+                [0.4, 0.0, 0.1, 10.0],
+                [0.1, 0.3, 0.0, 20.0],
+                [0.0, 0.05, 0.25, 30.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            "affines": {"lab": np.diag([1.0, -1.0, 1.0, 1.0])},
+            "units": "um",
+        },
+    ],
+    ids=["spacing-origin-direction", "voxel-to-world"],
+)
+def test_create_voxeldata_without_time_or_pose_matches_generic_constructor(options):
+    """Without acquisition dimensions, every argument reaches VoxelData unchanged."""
+    values = np.arange(4 * 2 * 3 * 2).reshape(4, 2, 3, 2)
+    kwargs: dict[str, Any] = {
+        "dims": ("i", "component", "j", "k"),
+        "k": [0, 2],
+        "j": [10, 12, 13],
+        "i": [20, 23, 26, 27],
+        "name": "power_doppler",
+        "attrs": {"description": "test recording"},
+        **options,
+    }
 
-    assert result.dims == ("time", "k", "j", "i")
-    assert result.shape == (5, 1, 8, 12)
-    assert "z" in result.coords
-    assert_allclose(_world_coord_1d(result, "y"), np.arange(8) * 0.1)
+    result = create_voxeldata(values, **kwargs)
 
-
-def test_create_voxeldata_pads_missing_spatial_dims_from_1d():
-    """A 1D spatial input gets singleton axes for the two missing voxel dims."""
-    result = create_voxeldata(
-        np.zeros(12),
-        dims=("i",),
-        spacing=(0.4, 0.1, 0.2),
-        origin=(2.0, 0.0, 0.0),
-    )
-
-    assert result.dims == ("k", "j", "i")
-    assert result.shape == (1, 1, 12)
-    assert_allclose(_world_coord_1d(result, "z"), [2.0])
-    assert_allclose(_world_coord_1d(result, "y"), [0.0])
-    assert_allclose(_world_coord_1d(result, "x"), np.arange(12) * 0.2)
-    validate_voxeldata(result)
-
-
-# ---------------------------------------------------------------------------
-# 2. Regular 3D volumes: geometry inputs
-# ---------------------------------------------------------------------------
-
-
-def test_create_voxeldata_spacing_origin_default_voxel_coords():
-    """spacing/origin geometry with default (dense zero-based) k/j/i coordinates."""
-    data = np.zeros((1, 8, 12))
-
-    result = create_voxeldata(
-        data,
-        dims=("k", "j", "i"),
-        spacing=(0.4, 0.1, 0.2),
-        origin=(2.0, 0.05, 0.1),
-    )
-
-    assert result.dims == ("k", "j", "i")
-    np.testing.assert_array_equal(result.coords["k"], [0])
-    np.testing.assert_array_equal(result.coords["j"], np.arange(8))
-    np.testing.assert_array_equal(result.coords["i"], np.arange(12))
-    assert_allclose(_world_coord_1d(result, "z"), [2.0])
-    assert_allclose(_world_coord_1d(result, "y"), 0.05 + np.arange(8) * 0.1)
-    assert_allclose(_world_coord_1d(result, "x"), 0.1 + np.arange(12) * 0.2)
-    assert result.coords["z"].attrs == {"units": "mm"}
-    validate_voxeldata(result)
+    expected = voxeldata.create_voxeldata(values, **kwargs)
+    xr.testing.assert_identical(result, expected)
+    np.testing.assert_array_equal(result.vd.voxel_to_world, expected.vd.voxel_to_world)
+    assert result.vd.world_units == expected.vd.world_units
+    assert result.vd.affines.keys() == expected.vd.affines.keys()
+    for name, frame in expected.vd.affines.items():
+        np.testing.assert_array_equal(result.vd.affines[name], frame)
+    assert np.shares_memory(result.values, values)
 
 
-def test_create_voxeldata_does_not_copy_numpy_input():
-    """A numpy array passed straight through must not be copied."""
-    data = np.zeros((4, 8, 12))
+def test_create_voxeldata_does_not_compute_dask_input():
+    """Construction and acquisition validation never compute a Dask input."""
+
+    def fail() -> None:
+        """Raise if the delayed signal data is ever computed."""
+        raise AssertionError("The signal data was computed.")
+
+    data = da.from_delayed(delayed(fail)(), shape=(3, 1, 2, 4), dtype=float)
 
     result = create_voxeldata(
-        data, dims=("k", "j", "i"), spacing=(0.4, 0.1, 0.2), origin=(0.0, 0.0, 0.0)
-    )
-
-    assert np.shares_memory(result.values, data)
-
-
-def test_create_voxeldata_keeps_dask_input_lazy():
-    """A dask array must stay a dask array, never get eagerly computed."""
-    data = da.zeros((4, 8, 12), chunks=(2, 4, 6))
-
-    result = create_voxeldata(
-        data, dims=("k", "j", "i"), spacing=(0.4, 0.1, 0.2), origin=(0.0, 0.0, 0.0)
+        data, dims=("time", "k", "j", "i"), dt=0.5, spacing=(0.4, 0.1, 0.2)
     )
 
     assert isinstance(result.data, da.Array)
 
 
-def test_create_voxeldata_accepts_explicit_voxel_coords_with_spacing():
-    """Explicit k/j/i coordinates may be sparse, combined with spacing/origin."""
-    result = create_voxeldata(
-        np.zeros((3, 2, 2)),
-        dims=("k", "j", "i"),
-        k=[0, 2, 5],
-        j=[10, 12],
-        i=[20, 23],
-        spacing=(0.4, 0.1, 0.2),
-        origin=(0.0, 0.0, 0.0),
-    )
-
-    np.testing.assert_array_equal(result.coords["k"], [0, 2, 5])
-    assert_allclose(_world_coord_1d(result, "z"), np.array([0, 2, 5]) * 0.4)
-    validate_voxeldata(result)
-
-
-def test_create_voxeldata_accepts_explicit_voxel_coords_with_voxel_to_world():
-    """Explicit k/j/i coordinates may be sparse, combined with voxel_to_world."""
-    result = create_voxeldata(
-        np.zeros((3, 2, 2)),
-        dims=("k", "j", "i"),
-        k=[0, 2, 5],
-        j=[10, 12],
-        i=[20, 23],
-        voxel_to_world=np.eye(4),
-    )
-
-    np.testing.assert_array_equal(result.coords["k"], [0, 2, 5])
-    np.testing.assert_array_equal(_world_coord_1d(result, "z"), [0, 2, 5])
-    validate_voxeldata(result)
-
-
 def test_create_voxeldata_uses_default_probe_origins():
-    """Default origins match the probe-centered z/x and surface-referenced y model."""
+    """Default origins match the probe-centered z/x and surface-referenced y model.
+
+    World coordinates default to millimetres.
+    """
     result = create_voxeldata(
         np.zeros((3, 8, 4)),
         dims=("k", "j", "i"),
         spacing=(0.4, 0.1, 0.2),
     )
 
-    assert_allclose(_world_coord_1d(result, "z"), [-0.4, 0.0, 0.4])
-    assert_allclose(_world_coord_1d(result, "y"), 0.05 + np.arange(8) * 0.1)
-    assert_allclose(_world_coord_1d(result, "x"), [-0.3, -0.1, 0.1, 0.3])
+    assert result.vd.world_units == "mm"
+    assert_allclose(result.z.isel(j=0, i=0), [-0.4, 0.0, 0.4])
+    assert_allclose(result.y.isel(k=0, i=0), 0.05 + np.arange(8) * 0.1)
+    assert_allclose(result.x.isel(k=0, j=0), [-0.3, -0.1, 0.1, 0.3])
 
 
 def test_create_voxeldata_uses_default_probe_origins_for_missing_voxel_dims():
@@ -186,98 +126,8 @@ def test_create_voxeldata_uses_default_probe_origins_for_missing_voxel_dims():
     )
 
 
-def test_create_voxeldata_sets_name_and_attrs():
-    """`name` and arbitrary `attrs` (e.g. IQ velocity metadata) round-trip and
-    satisfy the validation that requires them."""
-    result = create_voxeldata(
-        np.ones((4, 8, 12), dtype=np.complex64),
-        dims=("k", "j", "i"),
-        spacing=(0.4, 0.1, 0.2),
-        origin=(0.0, 0.0, 0.0),
-        name="iq",
-        attrs={
-            "description": "test recording",
-            "transmit_frequency": 15.625e6,
-            "beamforming_sound_velocity": 1540.0,
-        },
-    )
-
-    assert result.name == "iq"
-    assert result.attrs["description"] == "test recording"
-    assert result.attrs["transmit_frequency"] == 15.625e6
-    assert result.attrs["beamforming_sound_velocity"] == 1540.0
-    validate_voxeldata(result, require_velocity_attrs=True)
-
-
-def test_create_voxeldata_accepts_dims_in_any_order(
-    identity_pose_affines: Callable[[int], npt.NDArray[np.float64]],
-):
-    """Creation preserves leading dimension order and moves native voxel axes last."""
-    npose = 2
-    n_time = 3
-    n_component = 2
-    # Deliberately scrambled: extra dim in the middle, core dims reversed.
-    result = create_voxeldata(
-        np.zeros((4, n_component, 3, npose, 2, n_time)),
-        dims=("i", "component", "j", "pose", "k", "time"),
-        extra_coords={"component": ["a", "b"]},
-        dt=0.5,
-        pose=np.arange(npose),
-        voxel_to_world=identity_pose_affines(npose),
-    )
-
-    assert result.dims == ("component", "pose", "time", "k", "j", "i")
-    assert result.shape == (n_component, npose, n_time, 2, 3, 4)
-    np.testing.assert_array_equal(result.coords["component"], ["a", "b"])
-    validate_voxeldata(result, require_time=True)
-
-
-def test_create_voxeldata_accepts_direction_matrix():
-    """Direction is folded into the voxel-to-world affine."""
-    result = create_voxeldata(
-        np.zeros((2, 3, 4)),
-        dims=("k", "j", "i"),
-        spacing=(1.0, 2.0, 3.0),
-        origin=(4.0, 5.0, 6.0),
-        direction=np.array([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]),
-    )
-
-    assert_allclose(
-        result.vd.voxel_to_world,
-        [
-            [0.0, 2.0, 0.0, 4.0],
-            [1.0, 0.0, 0.0, 5.0],
-            [0.0, 0.0, 3.0, 6.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ],
-    )
-
-
-def test_create_voxeldata_accepts_voxel_to_world_affine():
-    """A full affine is an alternative to origin/spacing/direction, default k/j/i."""
-    affine = np.array(
-        [
-            [0.4, 0.0, 0.0, 2.0],
-            [0.0, 0.1, 0.0, 3.0],
-            [0.0, 0.0, 0.2, 4.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ]
-    )
-
-    result = create_voxeldata(
-        np.zeros((1, 8, 12)),
-        dims=("k", "j", "i"),
-        voxel_to_world=affine,
-    )
-
-    np.testing.assert_array_equal(result.coords["i"], np.arange(12))
-    assert_allclose(result.vd.voxel_to_world, affine)
-    assert result.coords["z"].attrs == {"units": "mm"}
-    validate_voxeldata(result)
-
-
 # ---------------------------------------------------------------------------
-# 3. 3D volumes + time (no pose)
+# 2. Volumes + time (no pose)
 # ---------------------------------------------------------------------------
 
 
@@ -359,22 +209,6 @@ def test_create_voxeldata_time_explicit_dataarray_attrs_take_priority():
     assert result.coords["time"].attrs["volume_acquisition_duration"] == 0.05
 
 
-def test_create_voxeldata_preserves_iq_velocity_attrs():
-    """IQ metadata is plain VoxelData attrs and can still be validated."""
-    result = create_voxeldata(
-        np.ones((5, 1, 2, 3), dtype=np.complex64),
-        dims=("time", "k", "j", "i"),
-        time=xr.DataArray(np.arange(5) * 0.1, dims=("time",), attrs={"units": "s"}),
-        attrs={
-            "transmit_frequency": 15.625e6,
-            "beamforming_sound_velocity": 1540.0,
-        },
-        spacing=(0.4, 0.1, 0.2),
-    )
-
-    validate_voxeldata(result, require_velocity_attrs=True)
-
-
 def test_create_voxeldata_singleton_time_uses_t0_and_dt():
     """A singleton time dimension uses `t0`, and still requires `dt`."""
     result = create_voxeldata(
@@ -391,8 +225,23 @@ def test_create_voxeldata_singleton_time_uses_t0_and_dt():
     )
 
 
+def test_create_voxeldata_irregular_time_defaults_duration_to_median_step():
+    """An irregular explicit `time` array gets its median step as the duration."""
+    result = create_voxeldata(
+        np.zeros((6, 1, 2, 3)),
+        dims=("time", "k", "j", "i"),
+        time=[0.0, 0.4, 1.0, 1.4, 2.0, 2.4],
+        spacing=(0.4, 0.1, 0.2),
+    )
+
+    # The steps are 0.4, 0.6, 0.4, 0.6, 0.4: their mean would be 0.48.
+    assert result.coords["time"].attrs["volume_acquisition_duration"] == pytest.approx(
+        0.4
+    )
+
+
 # ---------------------------------------------------------------------------
-# 4. 3D volumes + pose (voxel_to_world only)
+# 3. Volumes + pose (voxel_to_world only)
 # ---------------------------------------------------------------------------
 
 
@@ -427,68 +276,6 @@ def test_create_voxeldata_pose_stacked_voxel_to_world_requires_pose_dim():
         )
 
 
-def test_create_voxeldata_pose_stacked_voxel_to_world_rejects_wrong_shape():
-    """A pose-stacked affine whose per-pose blocks aren't (4, 4) raises clearly."""
-    affine = np.stack([np.eye(3), np.eye(3)])
-
-    with pytest.raises(ValueError, match="must have shape"):
-        create_voxeldata(
-            np.zeros((2, 2, 3, 4)),
-            dims=("pose", "k", "j", "i"),
-            voxel_to_world=affine,
-        )
-
-
-def test_create_voxeldata_pose_stacked_voxel_to_world_rejects_non_homogeneous():
-    """A pose-stacked affine whose last row isn't [0, 0, 0, 1] raises clearly."""
-    affine = np.stack([np.eye(4), np.eye(4)])
-    affine[1, -1] = [0.0, 0.0, 0.0, 2.0]  # pose 1's last row is not homogeneous.
-
-    with pytest.raises(ValueError, match="homogeneous final row"):
-        create_voxeldata(
-            np.zeros((2, 2, 3, 4)),
-            dims=("pose", "k", "j", "i"),
-            voxel_to_world=affine,
-        )
-
-
-def test_create_voxeldata_pose_stacked_voxel_to_world_rejects_mixed_geometry():
-    """A pose-stacked affine is still mutually exclusive with spacing/origin/direction."""
-    affine = np.stack([np.eye(4), np.eye(4)])
-
-    with pytest.raises(ValueError, match="mutually exclusive"):
-        create_voxeldata(
-            np.zeros((2, 2, 3, 4)),
-            dims=("pose", "k", "j", "i"),
-            voxel_to_world=affine,
-            spacing=(1.0, 1.0, 1.0),
-        )
-
-
-def test_create_voxeldata_pose_stacked_voxel_to_world_rejects_wrong_length():
-    """A pose stack length must match the `pose` dimension size."""
-    affine = np.stack([np.eye(4)])
-
-    with pytest.raises(ValueError, match="stack length"):
-        create_voxeldata(
-            np.zeros((2, 2, 3, 4)),
-            dims=("pose", "k", "j", "i"),
-            voxel_to_world=affine,
-        )
-
-
-def test_create_voxeldata_grid_can_share_geometry():
-    """A shared affine does not depend on unrelated nonspatial dimensions."""
-    result = create_voxeldata(
-        np.zeros((2, 2, 3, 4)),
-        dims=("run", "k", "j", "i"),
-        voxel_to_world=np.eye(4),
-    )
-    assert result.vd.geometry_dims == ()
-    assert result.z.dims == ("k", "j", "i")
-    assert_allclose(result.vd.voxel_to_world, np.eye(4))
-
-
 @pytest.mark.parametrize(
     "geometry",
     [
@@ -509,7 +296,7 @@ def test_create_voxeldata_requires_one_affine_per_pose(geometry):
 
 
 # ---------------------------------------------------------------------------
-# 5. 3D volumes + pose + time
+# 4. Volumes + pose + time
 # ---------------------------------------------------------------------------
 
 
@@ -777,38 +564,6 @@ def test_create_voxeldata_per_pose_t0_requires_dt():
         )
 
 
-# ---------------------------------------------------------------------------
-# 6. Extra (non-core) dims
-# ---------------------------------------------------------------------------
-
-
-def test_create_voxeldata_accepts_extra_dim_with_coords():
-    """A non-core dim (e.g. PCA `component`) keeps its own coordinate, reordered first."""
-    result = create_voxeldata(
-        np.zeros((5, 3, 1, 8, 12)),
-        dims=("time", "component", "k", "j", "i"),
-        extra_coords={"component": ["a", "b", "c"]},
-        dt=0.5,
-        spacing=(0.4, 0.1, 0.2),
-    )
-
-    assert result.dims == ("time", "component", "k", "j", "i")
-    np.testing.assert_array_equal(result.coords["component"], ["a", "b", "c"])
-    validate_voxeldata(result, require_time=True)
-
-
-def test_create_voxeldata_accepts_extra_dim_without_explicit_coords():
-    """A non-core dim without an explicit coordinate still gets dense indices."""
-    result = create_voxeldata(
-        np.zeros((4, 1, 2, 3)),
-        dims=("channel", "k", "j", "i"),
-        spacing=(1.0, 1.0, 1.0),
-    )
-
-    assert result.dims == ("channel", "k", "j", "i")
-    np.testing.assert_array_equal(result.coords["channel"], np.arange(4))
-
-
 def test_create_voxeldata_accepts_extra_dim_with_pose_and_time(
     identity_pose_affines: Callable[[int], npt.NDArray[np.float64]],
 ):
@@ -834,54 +589,16 @@ def test_create_voxeldata_accepts_extra_dim_with_pose_and_time(
     assert result.dims == ("component", "time", "pose", "k", "j", "i")
     np.testing.assert_array_equal(result.coords["component"], ["a", "b"])
     assert result.coords["time"].dims == ("time", "pose")
+    assert_allclose(result.coords["time"], [[0.0, 0.2], [0.5, 0.7], [1.0, 1.2]])
     np.testing.assert_array_equal(result.coords["k"], [5])
     np.testing.assert_array_equal(result.coords["j"], [10, 12])
     np.testing.assert_array_equal(result.coords["i"], [20, 23, 26])
     validate_voxeldata(result, require_time=True)
 
 
-def test_create_voxeldata_rejects_spatial_extra_coords():
-    """Spatial coordinates must come from voxel-to-world geometry, not constructor coord arrays."""
-    with pytest.raises(ValueError, match="extra_coords must not include core"):
-        create_voxeldata(
-            np.zeros((2, 3)),
-            dims=("j", "i"),
-            extra_coords={"x": np.arange(3)},
-            spacing=(1.0, 0.1, 0.2),
-        )
-
-
 # ---------------------------------------------------------------------------
-# 7. Geometry/coordinate/timing input validation (error paths)
+# 5. Geometry/coordinate/timing input validation (error paths)
 # ---------------------------------------------------------------------------
-
-
-def test_create_voxeldata_rejects_mixed_geometry_inputs():
-    """The affine and decomposed geometry inputs are mutually exclusive."""
-    with pytest.raises(ValueError, match="mutually exclusive"):
-        create_voxeldata(
-            np.zeros((2, 3)),
-            dims=("j", "i"),
-            spacing=(1.0, 0.1, 0.2),
-            voxel_to_world=np.eye(4),
-        )
-
-
-def test_create_voxeldata_rejects_missing_geometry():
-    """Spatial geometry is mandatory."""
-    with pytest.raises(ValueError, match="spacing or voxel_to_world must be provided"):
-        create_voxeldata(np.zeros((2, 3)), dims=("j", "i"))
-
-
-def test_create_voxeldata_rejects_wrong_length_explicit_coord():
-    """An explicit coordinate whose length disagrees with the axis size is rejected."""
-    with pytest.raises(ValueError, match=r"Coordinate 'time' must be 1D with length 5"):
-        create_voxeldata(
-            np.zeros((5, 1, 2, 3)),
-            dims=("time", "k", "j", "i"),
-            time=np.arange(3) * 0.1,
-            spacing=(0.4, 0.1, 0.2),
-        )
 
 
 def test_create_voxeldata_rejects_none_t0_with_dt():
@@ -896,17 +613,6 @@ def test_create_voxeldata_rejects_none_t0_with_dt():
         )
 
 
-def test_create_voxeldata_singleton_time_requires_dt():
-    """A singleton time dimension without `dt` or an explicit coordinate raises."""
-    with pytest.raises(ValueError, match="Spacing for dimension 'time' is required"):
-        create_voxeldata(
-            np.zeros((1, 1, 2, 3)),
-            dims=("time", "k", "j", "i"),
-            t0=3.0,
-            spacing=(0.4, 0.1, 0.2),
-        )
-
-
 def test_create_voxeldata_rejects_wrong_length_spacing():
     """`spacing` must contain exactly 3 values, one per k/j/i axis."""
     with pytest.raises(ValueError, match="spacing must have length 3 in k/j/i order"):
@@ -914,74 +620,6 @@ def test_create_voxeldata_rejects_wrong_length_spacing():
             np.zeros((2, 3)),
             dims=("j", "i"),
             spacing=(1.0, 0.2),
-        )
-
-
-def test_create_voxeldata_rejects_wrong_shape_voxel_to_world():
-    """`voxel_to_world` must be a 4x4 matrix."""
-    with pytest.raises(ValueError, match=r"voxel_to_world must have shape \(4, 4\)"):
-        create_voxeldata(
-            np.zeros((2, 3)),
-            dims=("j", "i"),
-            voxel_to_world=np.eye(3),
-        )
-
-
-def test_create_voxeldata_rejects_non_homogeneous_voxel_to_world():
-    """`voxel_to_world`'s last row must be `[0, 0, 0, 1]`."""
-    affine = np.eye(4)
-    affine[3, 3] = 2.0
-    with pytest.raises(ValueError, match="voxel_to_world must be a homogeneous affine"):
-        create_voxeldata(
-            np.zeros((2, 3)),
-            dims=("j", "i"),
-            voxel_to_world=affine,
-        )
-
-
-def test_create_voxeldata_rejects_wrong_length_origin():
-    """`origin` must contain exactly 3 values, one per z/y/x axis."""
-    with pytest.raises(ValueError, match="origin must have length 3 in z/y/x order"):
-        create_voxeldata(
-            np.zeros((2, 3)),
-            dims=("j", "i"),
-            spacing=(1.0, 0.1, 0.2),
-            origin=(0.0, 0.0),
-        )
-
-
-def test_create_voxeldata_rejects_non_finite_origin():
-    """`origin` values must all be finite."""
-    with pytest.raises(ValueError, match="origin must contain finite values"):
-        create_voxeldata(
-            np.zeros((2, 3)),
-            dims=("j", "i"),
-            spacing=(1.0, 0.1, 0.2),
-            origin=(np.nan, 0.0, 0.0),
-        )
-
-
-def test_create_voxeldata_rejects_wrong_shape_direction():
-    """`direction` must be a 3x3 matrix."""
-    with pytest.raises(ValueError, match=r"direction must have shape \(3, 3\)"):
-        create_voxeldata(
-            np.zeros((2, 3)),
-            dims=("j", "i"),
-            spacing=(1.0, 0.1, 0.2),
-            direction=np.eye(2),
-        )
-
-
-def test_create_voxeldata_rejects_non_finite_direction():
-    """`direction` values must all be finite."""
-    direction = np.eye(3)
-    direction[0, 1] = np.inf
-    with pytest.raises(ValueError, match="direction must contain finite values"):
-        create_voxeldata(
-            np.zeros((2, 3)),
-            dims=("j", "i"),
-            spacing=(1.0, 0.1, 0.2),
-            direction=direction,
         )
 
 
@@ -1008,16 +646,6 @@ def test_create_voxeldata_rejects_duration_without_time_dim():
             dims=("j", "i"),
             spacing=(1.0, 0.1, 0.2),
             volume_acquisition_duration=1.0,
-        )
-
-
-def test_create_voxeldata_rejects_world_dim_names():
-    """`dims` must use native voxel names; world z/y/x names are rejected."""
-    with pytest.raises(ValueError, match="dims must use native voxel names"):
-        create_voxeldata(
-            np.zeros((2, 3, 4)),
-            dims=("z", "y", "x"),
-            spacing=(0.4, 0.1, 0.2),
         )
 
 

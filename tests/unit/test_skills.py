@@ -27,7 +27,7 @@ def _snapshot(root: Path) -> dict[Path, bytes]:
     }
 
 
-def test_discover_bundled_skills() -> None:
+def test_list_skills_lists_every_bundled_skill() -> None:
     """Every bundled skill is discoverable with a description, in sorted order."""
     skills = list_skills()
     assert list(skills) == BUNDLED_SKILLS
@@ -35,7 +35,9 @@ def test_discover_bundled_skills() -> None:
     assert "release" not in skills
 
 
-def test_discovery_requires_skill_file(tmp_path: Path, monkeypatch) -> None:
+def test_list_skills_only_lists_directories_with_skill_file(
+    tmp_path: Path, monkeypatch
+) -> None:
     """Only direct resource directories containing SKILL.md are skills."""
     root = tmp_path / "_skills"
     for name in ("z-example", "a-example", "incomplete"):
@@ -61,7 +63,9 @@ def test_discovery_requires_skill_file(tmp_path: Path, monkeypatch) -> None:
         "|\n  Load custom data:\n  arrays and metadata.",
     ],
 )
-def test_description_yaml_forms(tmp_path: Path, monkeypatch, description: str) -> None:
+def test_list_skills_normalizes_yaml_description_forms(
+    tmp_path: Path, monkeypatch, description: str
+) -> None:
     """Descriptions support normal YAML quoting and multiline scalars."""
     skill = tmp_path / "_skills" / "example"
     skill.mkdir(parents=True)
@@ -85,7 +89,9 @@ def test_description_yaml_forms(tmp_path: Path, monkeypatch, description: str) -
         '---\ndescription: ""\n---',
     ],
 )
-def test_invalid_frontmatter(tmp_path: Path, monkeypatch, document: str) -> None:
+def test_list_skills_rejects_invalid_frontmatter(
+    tmp_path: Path, monkeypatch, document: str
+) -> None:
     """Broken bundled metadata produces a descriptive error, not an incomplete listing."""
     skill = tmp_path / "_skills" / "example"
     skill.mkdir(parents=True)
@@ -100,7 +106,7 @@ def test_invalid_frontmatter(tmp_path: Path, monkeypatch, document: str) -> None
 )
 @pytest.mark.parametrize("global_install", [False, True])
 @pytest.mark.parametrize("skill", BUNDLED_SKILLS)
-def test_install_location(
+def test_install_skills_resolves_target_by_scope(
     tmp_path: Path, monkeypatch, target: str, global_install: bool, skill: str
 ) -> None:
     """Relative targets follow the scope; absolute and `~` targets are used directly."""
@@ -129,7 +135,9 @@ def test_install_location(
 
 
 @pytest.mark.parametrize("kind", ["directory", "file", "symlink", "broken-symlink"])
-def test_overwrite_protection(tmp_path: Path, monkeypatch, kind: str) -> None:
+def test_install_skills_replaces_existing_only_with_force(
+    tmp_path: Path, monkeypatch, kind: str
+) -> None:
     """Replacement requires force, removes stale content, and never follows a skill symlink."""
     monkeypatch.chdir(tmp_path)
     destination = tmp_path / ".agents" / "skills" / REPRESENTATIVE_SKILL
@@ -168,7 +176,9 @@ def test_overwrite_protection(tmp_path: Path, monkeypatch, kind: str) -> None:
 
 
 @pytest.mark.parametrize("name", ["../release", "missing"])
-def test_invalid_installation(tmp_path: Path, monkeypatch, name: str) -> None:
+def test_install_skills_rejects_unknown_or_unsafe_name(
+    tmp_path: Path, monkeypatch, name: str
+) -> None:
     """Invalid names fail before writing anything."""
     monkeypatch.chdir(tmp_path)
     with pytest.raises(ValueError):
@@ -195,7 +205,7 @@ def two_skills(tmp_path: Path, monkeypatch) -> Path:
     return project
 
 
-def test_install_one_or_all(two_skills: Path) -> None:
+def test_install_skills_installs_named_or_all_skills(two_skills: Path) -> None:
     """A name installs only that skill; no name installs every bundled skill."""
     parent = two_skills / ".agents" / "skills"
     assert install_skills("z-example") == [parent / "z-example"]
@@ -206,7 +216,7 @@ def test_install_one_or_all(two_skills: Path) -> None:
         assert (parent / name / "reference.txt").read_text(encoding="utf-8") == name
 
 
-def test_bulk_conflict_preflight(two_skills: Path) -> None:
+def test_install_skills_conflict_aborts_whole_batch(two_skills: Path) -> None:
     """A conflict in the last skill prevents installing even the first skill."""
     parent = two_skills / ".agents" / "skills"
     existing = parent / "z-example"
@@ -240,7 +250,9 @@ def test_copy_failure_preserves_existing_skills(
     ]
 
 
-def test_empty_bundle(tmp_path: Path, monkeypatch) -> None:
+def test_install_skills_creates_nothing_for_empty_bundle(
+    tmp_path: Path, monkeypatch
+) -> None:
     """An empty bundle creates no installation directories."""
     (tmp_path / "_skills").mkdir()
     monkeypatch.setattr(resources, "files", lambda package: tmp_path)
@@ -272,7 +284,9 @@ def test_late_destination_is_not_overwritten(two_skills: Path, monkeypatch) -> N
     assert (parent / "a-example" / "reference.txt").is_file()
 
 
-def test_cli_list(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_cli_skills_list_prints_every_bundled_skill(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
     """The `skills list` namespace renders the bundled skill table."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("sys.argv", ["confusius", "skills", "list"])
@@ -284,7 +298,9 @@ def test_cli_list(tmp_path: Path, monkeypatch, capsys) -> None:
         assert skill in listing
 
 
-def test_cli_install(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_cli_skills_install_forwards_global_and_target(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
     """The `skills install` namespace forwards `--global` and `--target`."""
     home = tmp_path / "home"
     home.mkdir()
@@ -326,7 +342,7 @@ def test_cli_install_requires_force(tmp_path: Path, monkeypatch, capsys) -> None
 
 
 @pytest.mark.parametrize("arguments", [[], ["install", "missing"]])
-def test_cli_errors(arguments, monkeypatch, capsys) -> None:
+def test_cli_skills_exits_with_usage_error(arguments, monkeypatch, capsys) -> None:
     """CLI failures exit with a usage error."""
     monkeypatch.setattr("sys.argv", ["confusius", "skills", *arguments])
     with pytest.raises(SystemExit) as error:

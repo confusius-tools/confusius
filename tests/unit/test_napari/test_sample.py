@@ -1,335 +1,214 @@
-"""Unit tests for napari sample helpers."""
+"""Unit tests for the napari sample data commands.
+
+The dataset fetchers are replaced by fakes that write small NIfTI files where the
+real fetchers would put the sample recordings, so the commands run end to end
+without network access.
+"""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-from unittest.mock import Mock
+from pathlib import Path
 
+import nibabel as nib
 import numpy as np
+import numpy.testing as npt
 import pytest
-import xarray as xr
+from napari.layers import Layer
 from npe2 import PluginManifest
+from qtpy.QtWidgets import QApplication, QProgressDialog
 
+import confusius._napari
+import confusius._napari._sample as sample_module
 from confusius._napari._sample import (
-    _AWAKE_MOUSE_ACQ,
-    _AWAKE_MOUSE_SESSION,
-    _AWAKE_MOUSE_SUBJECT,
-    _AWAKE_MOUSE_TASK,
-    _RAT_REGISTRATION_ACQ,
-    _RAT_REGISTRATION_SESSIONS,
-    _RAT_REGISTRATION_SUBJECT,
     SampleDownloadCancelledError,
-    SampleFileSpec,
-    SampleSpec,
-    _load_sample_dataarray,
-    _resolve_awake_mouse_recording,
-    _resolve_rat_registration_pair,
-    _update_progress_dialog,
     open_awake_mouse_recording_sample,
     open_rat_registration_pair_sample,
 )
-from confusius.xarray import create_voxeldata
 
 
-class _Dialog:
-    def __init__(self, *args, **kwargs):
-        pass
+def _write_nifti(path: Path, data: np.ndarray, qform_origin=(0.0, 0.0, 0.0)) -> None:
+    """Write `data` with an sform at the origin and a possibly shifted qform.
 
-    def setWindowTitle(self, *args, **kwargs):
-        pass
-
-    def setLabelText(self, *args, **kwargs):
-        pass
-
-    def setCancelButtonText(self, *args, **kwargs):
-        pass
-
-    def setMinimumDuration(self, *args, **kwargs):
-        pass
-
-    def setAutoClose(self, *args, **kwargs):
-        pass
-
-    def setAutoReset(self, *args, **kwargs):
-        pass
-
-    def show(self):
-        pass
-
-    def close(self):
-        pass
-
-    def setRange(self, *args, **kwargs):
-        pass
-
-    def setValue(self, *args, **kwargs):
-        pass
-
-    def wasCanceled(self):
-        return False
-
-
-class _ScaleBar:
-    def __init__(self):
-        self.visible = False
-
-
-class _Dims:
-    def __init__(self):
-        self.axis_labels = ("0", "1", "2")
-
-
-class _Viewer:
-    def __init__(self):
-        scale_bar = _ScaleBar()
-        self.canvas = SimpleNamespace(overlays=SimpleNamespace(scale_bar=scale_bar))
-        self.dims = _Dims()
-        self.window = Mock()
-        self.window._qt_window = object()
-
-
-class _ImmediateTimer:
-    """Stand-in for `QTimer` that runs the callback synchronously.
-
-    `_open_sample` defers the viewer axis-label update via `QTimer.singleShot`.
-    Running it inline keeps the update inside the test instead of leaking a live
-    timer that fires (and errors) during a later test's event loop.
+    Parameters
+    ----------
+    path : pathlib.Path
+        Output file; missing parent directories are created.
+    data : (X, Y, Z) numpy.ndarray
+        Voxel values in NIfTI axis order.
+    qform_origin : tuple of float, default: (0.0, 0.0, 0.0)
+        `(x, y, z)` world position of the first voxel according to the qform.
     """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image = nib.Nifti1Image(data.astype(np.float32), None)
+    zooms = np.diag([0.1, 0.2, 0.3, 1.0])
+    image.set_sform(zooms, code=1)
+    qform = zooms.copy()
+    qform[:3, 3] = qform_origin
+    image.set_qform(qform, code=1)
+    image.to_filename(path)
 
-    @staticmethod
-    def singleShot(msec, callback):
-        callback()
+
+def _add_layers(viewer, layer_data) -> None:
+    """Add sample layer data to `viewer`, as napari does after a sample command.
+
+    Parameters
+    ----------
+    viewer : napari.Viewer
+        Viewer to add the layers to.
+    layer_data : list[napari.types.FullLayerData]
+        Layers returned by a sample command.
+    """
+    for data, kwargs, layer_type in layer_data:
+        viewer.add_layer(Layer.create(data, kwargs, layer_type))
 
 
 def test_manifest_registers_samples():
     """The napari manifest exposes the built-in samples via `sample_data`."""
-    manifest = PluginManifest.from_file("src/confusius/_napari/napari.yaml")
-
-    samples = {sample.key: sample for sample in manifest.contributions.sample_data}
-    assert set(samples) == {"awake-mouse-recording", "rat-registration-pair"}
-    assert (
-        samples["awake-mouse-recording"].display_name == "Awake mouse recording (2D+t)"
-    )
-    assert (
-        samples["awake-mouse-recording"].command
-        == "confusius.open_sample_awake_mouse_recording"
-    )
-    assert (
-        samples["rat-registration-pair"].display_name
-        == "Rat registration pair (2D slices)"
-    )
-    assert (
-        samples["rat-registration-pair"].command
-        == "confusius.open_sample_rat_registration_pair"
+    manifest = PluginManifest.from_file(
+        Path(confusius._napari.__file__).with_name("napari.yaml")
     )
 
+    samples = {
+        sample.key: (sample.display_name, sample.command)
+        for sample in manifest.contributions.sample_data
+    }
+    assert samples == {
+        "awake-mouse-recording": (
+            "Awake mouse recording (2D+t)",
+            "confusius.open_sample_awake_mouse_recording",
+        ),
+        "rat-registration-pair": (
+            "Rat registration pair (2D slices)",
+            "confusius.open_sample_rat_registration_pair",
+        ),
+    }
 
-def test_update_progress_dialog_raises_when_cancelled():
-    """Cancelling the popup aborts the sample download."""
-    dialog = Mock()
-    dialog.wasCanceled.return_value = True
 
-    with pytest.raises(SampleDownloadCancelledError, match="cancelled"):
-        _update_progress_dialog(dialog, 1, 10, "Downloading")
-
-
-def test_open_awake_mouse_sample_sets_default_gamma_and_shows_scale_bar(
-    monkeypatch, tmp_path
+def test_awake_mouse_sample_opens_recording_with_scale_bar_and_world_axes(
+    make_napari_viewer, monkeypatch, tmp_path
 ):
-    """The awake mouse sample uses a softer gamma and enables the scale bar."""
-    viewer = _Viewer()
+    """The awake mouse sample opens its recording with a softer gamma."""
+    viewer = make_napari_viewer()
+    values = np.arange(24.0).reshape(4, 3, 2)
+    fetched: list[dict] = []
 
-    monkeypatch.setattr("confusius._napari._sample.QProgressDialog", _Dialog)
-    monkeypatch.setattr("confusius._napari._sample.QTimer", _ImmediateTimer)
+    def fake_fetch_nunez_elizalde_2022(**kwargs):
+        fetched.append(kwargs)
+        _write_nifti(
+            tmp_path / "sub-CR022/ses-20201011/fusi"
+            "/sub-CR022_ses-20201011_task-spontaneous_acq-slice04_pwd.nii.gz",
+            values,
+        )
+        return tmp_path
+
     monkeypatch.setattr(
-        "confusius._napari._sample._SAMPLE_SPECS",
+        sample_module, "fetch_nunez_elizalde_2022", fake_fetch_nunez_elizalde_2022
+    )
+
+    layers = open_awake_mouse_recording_sample()
+
+    assert fetched == [
         {
-            "awake-mouse-recording": SampleSpec(
-                title="ConfUSIus sample",
-                initial_status="Checking sample cache...",
-                files_resolver=lambda progress_callback=None: [
-                    SampleFileSpec(path=tmp_path / "sample.nii.gz", name="awake-mouse")
-                ],
-                gamma=0.4,
-            )
-        },
-    )
-    monkeypatch.setattr(
-        "confusius._napari._sample.napari.current_viewer", lambda: viewer
-    )
-
-    da = create_voxeldata(
-        np.zeros((1, 2, 3), dtype=np.float32),
-        dims=("k", "j", "i"),
-        spacing=(1.0, 1.0, 1.0),
-    )
-    monkeypatch.setattr(
-        "confusius._napari._sample._load_sample_dataarray",
-        lambda path, affine_key: da,
-    )
-
-    [(data, kwargs, layer_type)] = open_awake_mouse_recording_sample()
-    assert isinstance(data, np.ndarray)
+            "datasets": "rawdata",
+            "subjects": "CR022",
+            "sessions": "20201011",
+            "tasks": "spontaneous",
+            "acqs": "slice04",
+            "datatypes": "fusi",
+            "progress_callback": fetched[0]["progress_callback"],
+        }
+    ]
+    [(data, kwargs, layer_type)] = layers
     assert layer_type == "image"
+    assert kwargs["name"] == "sub-CR022_ses-20201011_task-spontaneous_acq-slice04_pwd"
+    # NIfTI (x, y, z) voxels are displayed in (z, y, x) order.
+    npt.assert_array_equal(data, values.transpose(2, 1, 0))
+    npt.assert_allclose(kwargs["scale"], [0.3, 0.2, 0.1], rtol=1e-6)
     assert kwargs["gamma"] == 0.4
-    assert viewer.canvas.overlays.scale_bar.visible is True
-    # The sample's dims are pushed onto the viewer sliders (napari does not do
-    # this for the sample path on its own).
+    assert viewer.canvas.overlays.scale_bar.visible
+
+    _add_layers(viewer, layers)
     assert viewer.dims.axis_labels == ("z", "y", "x")
 
 
-def test_open_rat_registration_pair_loads_two_layers_with_qform(monkeypatch, tmp_path):
-    """The rat registration sample loads both layers in qform space."""
-    monkeypatch.setattr("confusius._napari._sample.QProgressDialog", _Dialog)
-    monkeypatch.setattr("confusius._napari._sample.napari.current_viewer", lambda: None)
+def test_rat_registration_sample_opens_both_sessions_in_qform_space(
+    monkeypatch, tmp_path
+):
+    """The rat sample opens both sessions, positioned by their qform."""
+    monkeypatch.setattr(sample_module.napari, "current_viewer", lambda: None)
+    values = np.arange(24.0).reshape(4, 3, 2)
+    fetched: list[dict] = []
 
-    rat_layers = [
-        SampleFileSpec(
-            path=tmp_path / "fixed.nii.gz",
-            name="fixed",
-            layer_kwargs={"colormap": "red", "blending": "additive"},
-        ),
-        SampleFileSpec(
-            path=tmp_path / "moving.nii.gz",
-            name="moving",
-            layer_kwargs={"colormap": "cyan", "blending": "additive"},
-        ),
-    ]
-    monkeypatch.setattr(
-        "confusius._napari._sample._SAMPLE_SPECS",
-        {
-            "rat-registration-pair": SampleSpec(
-                title="ConfUSIus sample",
-                initial_status="Checking sample cache...",
-                files_resolver=lambda progress_callback=None: rat_layers,
-                gamma=0.4,
-                affine_key="world_to_qform",
+    def fake_fetch_cybis_pereira_2026(**kwargs):
+        fetched.append(kwargs)
+        for offset, session in enumerate(("20220523", "20220524")):
+            _write_nifti(
+                tmp_path / f"sub-rat75/ses-{session}/susi"
+                f"/sub-rat75_ses-{session}_acq-slice32_rec-minframe2d_pwd.nii.gz",
+                values + offset,
+                qform_origin=(5.0, 6.0, 7.0),
             )
-        },
-    )
-
-    da = create_voxeldata(
-        np.zeros((1, 2, 3), dtype=np.float32),
-        dims=("k", "j", "i"),
-        spacing=(1.0, 1.0, 1.0),
-    )
-    seen_affine_keys: list[str | None] = []
-
-    def fake_load_sample_dataarray(path, affine_key):
-        seen_affine_keys.append(affine_key)
-        return da
+        return tmp_path
 
     monkeypatch.setattr(
-        "confusius._napari._sample._load_sample_dataarray",
-        fake_load_sample_dataarray,
+        sample_module, "fetch_cybis_pereira_2026", fake_fetch_cybis_pereira_2026
     )
 
     layers = open_rat_registration_pair_sample()
-    assert len(layers) == 2
-    assert seen_affine_keys == ["world_to_qform", "world_to_qform"]
-    assert layers[0][1]["colormap"] == "red"
-    assert layers[0][1]["blending"] == "additive"
-    assert layers[1][1]["colormap"] == "cyan"
-    assert layers[1][1]["blending"] == "additive"
 
-
-def test_load_sample_dataarray_applies_affine_when_requested(monkeypatch, tmp_path):
-    """Sample loading can switch arrays into an alternate affine space."""
-    transformed = xr.DataArray(
-        np.ones((2, 3), dtype=np.float32),
-        dims=["z", "x"],
-        coords={"z": np.arange(2), "x": np.arange(3)},
-    )
-    applied: list[str] = []
-
-    class _AffineAccessor:
-        def apply(self, key: str):
-            applied.append(key)
-            return transformed
-
-    sample = Mock()
-    sample.vd = _AffineAccessor()
-
-    class _Loaded:
-        def compute(self):
-            return sample
-
-    monkeypatch.setattr("confusius._napari._sample.load", lambda path: _Loaded())
-
-    result = _load_sample_dataarray(tmp_path / "sample.nii.gz", "world_to_qform")
-    assert result is transformed
-    assert applied == ["world_to_qform"]
-
-
-def test_resolve_awake_mouse_recording(monkeypatch, tmp_path):
-    """The awake mouse sample fetches the expected recording subset."""
-    captured: dict[str, object] = {}
-
-    def fake_fetch_nunez_elizalde_2022(**kwargs):
-        captured.update(kwargs)
-        return tmp_path
-
-    monkeypatch.setattr(
-        "confusius._napari._sample.fetch_nunez_elizalde_2022",
-        fake_fetch_nunez_elizalde_2022,
-    )
-
-    [result] = _resolve_awake_mouse_recording()
-
-    assert result.path == (
-        tmp_path
-        / f"sub-{_AWAKE_MOUSE_SUBJECT}"
-        / f"ses-{_AWAKE_MOUSE_SESSION}"
-        / "fusi"
-        / (
-            f"sub-{_AWAKE_MOUSE_SUBJECT}_ses-{_AWAKE_MOUSE_SESSION}"
-            f"_task-{_AWAKE_MOUSE_TASK}_acq-{_AWAKE_MOUSE_ACQ}_pwd.nii.gz"
-        )
-    )
-    assert captured == {
-        "datasets": "rawdata",
-        "subjects": _AWAKE_MOUSE_SUBJECT,
-        "sessions": _AWAKE_MOUSE_SESSION,
-        "tasks": _AWAKE_MOUSE_TASK,
-        "acqs": _AWAKE_MOUSE_ACQ,
-        "datatypes": "fusi",
-        "progress_callback": None,
-    }
-
-
-def test_resolve_rat_registration_pair(monkeypatch, tmp_path):
-    """The rat registration sample fetches the expected SUSI subset."""
-    captured: dict[str, object] = {}
-
-    def fake_fetch_cybis_pereira_2026(**kwargs):
-        captured.update(kwargs)
-        return tmp_path
-
-    monkeypatch.setattr(
-        "confusius._napari._sample.fetch_cybis_pereira_2026",
-        fake_fetch_cybis_pereira_2026,
-    )
-
-    result = _resolve_rat_registration_pair()
-
-    assert [spec.path for spec in result] == [
-        (
-            tmp_path
-            / f"sub-{_RAT_REGISTRATION_SUBJECT}"
-            / f"ses-{session}"
-            / "susi"
-            / (
-                f"sub-{_RAT_REGISTRATION_SUBJECT}_ses-{session}"
-                f"_acq-{_RAT_REGISTRATION_ACQ}_rec-minframe2d_pwd.nii.gz"
-            )
-        )
-        for session in _RAT_REGISTRATION_SESSIONS
+    assert fetched == [
+        {
+            "datasets": "rawdata",
+            "subjects": "rat75",
+            "sessions": ["20220523", "20220524"],
+            "datatypes": "susi",
+            "acqs": "slice32",
+            "progress_callback": fetched[0]["progress_callback"],
+        }
     ]
-    assert captured == {
-        "datasets": "rawdata",
-        "subjects": _RAT_REGISTRATION_SUBJECT,
-        "sessions": list(_RAT_REGISTRATION_SESSIONS),
-        "datatypes": "susi",
-        "acqs": _RAT_REGISTRATION_ACQ,
-        "progress_callback": None,
-    }
+    assert [(kwargs["name"], kwargs["colormap"]) for _, kwargs, _ in layers] == [
+        ("sub-rat75_ses-20220523_acq-slice32_rec-minframe2d_pwd", "red"),
+        ("sub-rat75_ses-20220524_acq-slice32_rec-minframe2d_pwd", "cyan"),
+    ]
+    for offset, (data, kwargs, layer_type) in enumerate(layers):
+        assert layer_type == "image"
+        npt.assert_array_equal(data, values.transpose(2, 1, 0) + offset)
+        # The sform puts the first voxel at the origin; the qform at (x, y, z) =
+        # (5, 6, 7), shown in (z, y, x) order.
+        npt.assert_allclose(kwargs["translate"], [7.0, 6.0, 5.0])
+        assert kwargs["blending"] == "additive"
+        assert kwargs["gamma"] == 0.4
+
+
+def test_cancelling_sample_download_aborts_and_closes_progress_dialog(
+    monkeypatch, qtbot
+):
+    """Download progress is shown, and Abort stops the sample with a notice."""
+    monkeypatch.setattr(sample_module.napari, "current_viewer", lambda: None)
+    notices: list[str] = []
+    monkeypatch.setattr(sample_module, "show_info", notices.append)
+    dialogs: list[QProgressDialog] = []
+
+    def fake_fetch_nunez_elizalde_2022(*, progress_callback, **kwargs):
+        [dialog] = [
+            widget
+            for widget in QApplication.topLevelWidgets()
+            if isinstance(widget, QProgressDialog) and widget.isVisible()
+        ]
+        dialogs.append(dialog)
+        progress_callback(3 * 1_048_576, 4 * 1_048_576, "Downloading")
+        assert dialog.value() == 750
+        assert dialog.labelText() == "Downloading\n3.0 / 4.0 MiB"
+        dialog.cancel()
+        progress_callback(4 * 1_048_576, 4 * 1_048_576, "Downloading")
+        pytest.fail("A cancelled download must not continue.")
+
+    monkeypatch.setattr(
+        sample_module, "fetch_nunez_elizalde_2022", fake_fetch_nunez_elizalde_2022
+    )
+
+    with pytest.raises(SampleDownloadCancelledError, match="cancelled"):
+        open_awake_mouse_recording_sample()
+
+    assert notices == ["Sample download cancelled."]
+    assert not dialogs[0].isVisible()

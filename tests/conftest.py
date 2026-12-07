@@ -19,7 +19,10 @@ if sys.platform not in ("win32", "darwin"):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
 def rng():
-    """Seeded random number generator for reproducible tests."""
+    """Seeded random number generator for reproducible tests.
+
+    Function-scoped, so every test draws the same values whatever ran before it.
+    """
     return np.random.default_rng(42)

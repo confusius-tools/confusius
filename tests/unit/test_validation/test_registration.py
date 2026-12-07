@@ -20,23 +20,16 @@ def _make_field(n_components: int, transform_type: str):
     return data
 
 
-class TestValidateBspline:
-    """Tests for validate_bspline."""
+@pytest.mark.parametrize(
+    ("validate", "transform_type"),
+    [
+        (validate_bspline, "bspline_transform"),
+        (validate_displacement_field, "displacement_field_transform"),
+    ],
+)
+def test_component_count_mismatch_raises(validate, transform_type):
+    """A component count not matching the spatial dimensionality is rejected."""
+    bad = _make_field(2, transform_type)
 
-    def test_component_count_mismatch_raises(self):
-        """A component count not matching the spatial dimensionality is rejected."""
-        bad = _make_field(2, "bspline_transform")
-
-        with pytest.raises(ValueError, match="component count must match"):
-            validate_bspline(bad)
-
-
-class TestValidateDisplacementField:
-    """Tests for validate_displacement_field."""
-
-    def test_component_count_mismatch_raises(self):
-        """A component count not matching the spatial dimensionality is rejected."""
-        bad = _make_field(2, "displacement_field_transform")
-
-        with pytest.raises(ValueError, match="component count must match"):
-            validate_displacement_field(bad)
+    with pytest.raises(ValueError, match="component count must match"):
+        validate(bad)

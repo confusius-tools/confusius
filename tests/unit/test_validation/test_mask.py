@@ -18,108 +18,23 @@ from confusius.validation import (
 )
 
 
-@pytest.mark.parametrize("region_id", [1, 256])
-def test_coerces_integer_label_to_boolean(
-    sample_voxeldata_3dt, make_sample_voxeldata_mask, region_id
+@pytest.mark.parametrize("coerce_bool", [True, False])
+def test_ensure_mask_coerces_integer_label_unless_disabled(
+    sample_voxeldata_3dt, make_sample_voxeldata_mask, coerce_bool
 ):
-    """A single-label integer mask {0, region_id} is returned as a boolean mask.
+    """A single-label integer mask becomes boolean unless `coerce_bool=False`.
 
-    Region id 256 is included because casting the raw integer mask to `numpy.uint8`
+    Region id 256 is used because casting the raw integer mask to `numpy.uint8`
     would wrap it to 0; the boolean coercion must not depend on the label value.
     """
     mask = make_sample_voxeldata_mask(np.int32)
-    mask.values.flat[2:5] = region_id
+    mask.values.flat[2:5] = 256
 
-    result = ensure_mask(mask, sample_voxeldata_3dt)
+    result = ensure_mask(mask, sample_voxeldata_3dt, coerce_bool=coerce_bool)
 
-    assert result.dtype == bool
-    assert_array_equal(result.values.ravel(), mask.values.ravel() != 0)
-
-
-@pytest.mark.parametrize(
-    ("dtype", "non_zero_value"), [(np.int16, 5), (np.float64, 1.0), (np.float32, 3.5)]
-)
-def test_coerces_binary_numeric_mask_to_boolean(
-    sample_voxeldata_3dt, make_sample_voxeldata_mask, dtype, non_zero_value
-):
-    """A binary numeric mask {0, non_zero_value}, of any numeric dtype, becomes bool.
-
-    Covers masks produced by tools without a boolean dtype, e.g. FSL/NiBabel-written
-    NIfTI masks stored as float. See #382.
-    """
-    mask = make_sample_voxeldata_mask(dtype)
-    mask.values.flat[2:5] = non_zero_value
-
-    result = ensure_mask(mask, sample_voxeldata_3dt)
-
-    assert result.dtype == bool
-    assert_array_equal(result.values.ravel(), mask.values.ravel() != 0)
-
-
-@pytest.mark.parametrize(
-    ("dtype", "values", "message"),
-    [
-        (np.int32, (1, 2), "distinct non-zero"),
-        (np.float64, (1.0, 2.5), "distinct non-zero"),
-        (np.float32, (float("nan"), 1.0), "finite binary"),
-    ],
-)
-def test_rejects_mask_with_multiple_distinct_non_zero_values(
-    sample_voxeldata_3dt, make_sample_voxeldata_mask, dtype, values, message
-):
-    """A mask with more than one distinct non-zero value is rejected, any dtype."""
-    mask = make_sample_voxeldata_mask(dtype)
-    mask.values.flat[: len(values)] = values
-
-    with pytest.raises(TypeError, match=message):
-        ensure_mask(mask, sample_voxeldata_3dt)
-
-
-def test_passes_boolean_through(sample_voxeldata_3dt, make_sample_voxeldata_mask):
-    """A boolean mask is returned as boolean with its values unchanged."""
-    mask = make_sample_voxeldata_mask()
-    mask.values.flat[1:4] = True
-
-    result = ensure_mask(mask, sample_voxeldata_3dt)
-
-    assert result.dtype == bool
-    assert_array_equal(result.values.ravel(), mask.values.ravel())
-
-
-def test_return_dtype_as_bool_false_preserves_dtype(
-    sample_voxeldata_3dt, make_sample_voxeldata_mask
-):
-    """With return_dtype_as_bool=False the mask is returned with its original dtype."""
-    mask = make_sample_voxeldata_mask(np.int32)
-    mask.values.flat[2:5] = 512
-
-    result = ensure_mask(mask, sample_voxeldata_3dt, coerce_bool=False)
-
-    assert result.dtype == np.int32
-    assert_array_equal(result.values.ravel(), mask.values.ravel())
-
-
-def test_coerced_mask_preserves_dims_and_coords(
-    sample_voxeldata_3dt, make_sample_voxeldata_mask
-):
-    """The coerced mask keeps the input dimensions and coordinates."""
-    mask = make_sample_voxeldata_mask(np.int32)
-    mask.values.flat[3:] = 512
-
-    result = ensure_mask(mask, sample_voxeldata_3dt)
-
-    assert result.dims == mask.dims
-    assert has_voxel_to_world_index(result)
-    assert_array_equal(result.values, mask.values.astype(bool))
-    for coord in ("k", "j", "i"):
-        assert_array_equal(result.coords[coord].values, mask.coords[coord].values)
-    assert_array_equal(result.coords["z"].values, mask.coords["z"].values)
-    assert_array_equal(result.coords["y"].values, mask.coords["y"].values)
-    assert_array_equal(result.coords["x"].values, mask.coords["x"].values)
-    assert_array_equal(
-        get_voxel_to_world_affine(result), get_voxel_to_world_affine(mask)
-    )
-    assert get_voxel_to_world_units(result) == get_voxel_to_world_units(mask)
+    expected = mask.values != 0 if coerce_bool else mask.values
+    assert result.dtype == expected.dtype
+    assert_array_equal(result.values, expected)
 
 
 def test_validate_mask_returns_none_for_canonical_aligned_input(

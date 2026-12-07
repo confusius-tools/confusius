@@ -8,48 +8,23 @@ from confusius.xarray import create_voxeldata
 
 
 @pytest.fixture
-def sample_voxeldata_iq_block_4d(rng):
-    """Create a sample 4D IQ block with shape (time, z, y, x).
+def sample_voxeldata_iq_block_4d(sample_voxeldata_iq_3dt):
+    """Raw `(time, k, j, i)` complex samples of the shared `sample_voxeldata_iq_3dt`.
 
-    Shape: (10, 4, 6, 8) - small enough for fast tests.
+    Shape: (10, 4, 6, 8), matching the shared `spatial_mask` fixture.
     """
-    shape = (10, 4, 6, 8)
-    return rng.random(shape) + 1j * rng.random(shape)
-
-
-@pytest.fixture
-def sample_voxeldata_iq_block_4d_small(rng):
-    """Create a smaller 4D IQ block for edge case testing.
-
-    Shape: (5, 2, 3, 4).
-    """
-    shape = (5, 2, 3, 4)
-    return rng.random(shape) + 1j * rng.random(shape)
+    return sample_voxeldata_iq_3dt.values
 
 
 @pytest.fixture
 def sample_voxeldata_iq_block_4d_long(rng):
-    """Create a 4D IQ block with long time dimension for Butterworth tests.
+    """Create a `(time, k, j, i)` IQ block with a long time axis for Butterworth tests.
 
     Shape: (100, 4, 6, 8) - enough samples for Butterworth filter padding.
     The filter needs at least ntaps * 3 samples (typically ~27 for order 4).
     """
     shape = (100, 4, 6, 8)
     return rng.random(shape) + 1j * rng.random(shape)
-
-
-@pytest.fixture
-def spatial_mask(rng, sample_voxeldata_iq_block_4d):
-    """Create a spatial mask with shape (z, y, x) matching sample_voxeldata_iq_block_4d."""
-    _, z, y, x = sample_voxeldata_iq_block_4d.shape
-    return rng.random((z, y, x)) > 0.5
-
-
-@pytest.fixture
-def spatial_mask_small(rng, sample_voxeldata_iq_block_4d_small):
-    """Create a spatial mask matching sample_voxeldata_iq_block_4d_small."""
-    _, z, y, x = sample_voxeldata_iq_block_4d_small.shape
-    return rng.random((z, y, x)) > 0.5
 
 
 @pytest.fixture
