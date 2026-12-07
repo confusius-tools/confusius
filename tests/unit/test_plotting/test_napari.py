@@ -8,13 +8,13 @@ import xarray as xr
 from matplotlib.colors import BoundaryNorm, ListedColormap
 from napari.layers import Image, Labels
 from napari.utils.colormaps import DirectLabelColormap
-
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     attach_voxel_to_world_index,
     get_voxel_to_world_affine,
     has_axis_aligned_voxel_to_world_index,
     has_voxel_to_world_index,
 )
+
 from confusius.plotting import (
     draw_napari_labels,
     extract_labels_from_layer,

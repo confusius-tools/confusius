@@ -5,36 +5,22 @@ from typing import TYPE_CHECKING, Any
 
 __all__ = [
     "FUSIAccessor",
-    "FUSIAffineAccessor",
     "FUSIConnectivityAccessor",
-    "FUSIExtractAccessor",
     "FUSIIQAccessor",
     "FUSIPlotAccessor",
     "FUSIRegistrationAccessor",
     "FUSIScaleAccessor",
-    "apply_affine",
-    "apply_flip",
-    "apply_rotation",
-    "apply_translation",
-    "apply_zoom",
     "create_voxeldata",
     "db_scale",
-    "get_bounding_box",
-    "get_geometry_center",
-    "get_relative_affine",
     "log_scale",
     "power_scale",
-    "reindex_voxels",
-    "reindex_voxels_like",
 ]
 
 from confusius.xarray.accessors import FUSIAccessor
 
 _ATTR_TO_MODULE = {
-    "FUSIAffineAccessor": "confusius.xarray.affine",
     "create_voxeldata": "confusius.xarray.create",
     "FUSIConnectivityAccessor": "confusius.xarray.connectivity",
-    "FUSIExtractAccessor": "confusius.xarray.extract",
     "FUSIIQAccessor": "confusius.xarray.iq",
     "FUSIPlotAccessor": "confusius.xarray.plotting",
     "FUSIRegistrationAccessor": "confusius.xarray.registration",
@@ -42,16 +28,6 @@ _ATTR_TO_MODULE = {
     "db_scale": "confusius.xarray.scale",
     "log_scale": "confusius.xarray.scale",
     "power_scale": "confusius.xarray.scale",
-    "apply_affine": "confusius.xarray.affine",
-    "apply_flip": "confusius.xarray.affine",
-    "apply_rotation": "confusius.xarray.affine",
-    "apply_translation": "confusius.xarray.affine",
-    "apply_zoom": "confusius.xarray.affine",
-    "get_bounding_box": "confusius.xarray.affine",
-    "get_geometry_center": "confusius.xarray.affine",
-    "get_relative_affine": "confusius.xarray.affine",
-    "reindex_voxels": "confusius.xarray.affine",
-    "reindex_voxels_like": "confusius.xarray.affine",
 }
 
 
@@ -69,22 +45,8 @@ def __dir__() -> list[str]:
 
 
 if TYPE_CHECKING:
-    from confusius.xarray.affine import (
-        FUSIAffineAccessor,
-        apply_affine,
-        apply_flip,
-        apply_rotation,
-        apply_translation,
-        apply_zoom,
-        get_bounding_box,
-        get_geometry_center,
-        get_relative_affine,
-        reindex_voxels,
-        reindex_voxels_like,
-    )
     from confusius.xarray.connectivity import FUSIConnectivityAccessor
     from confusius.xarray.create import create_voxeldata
-    from confusius.xarray.extract import FUSIExtractAccessor
     from confusius.xarray.iq import FUSIIQAccessor
     from confusius.xarray.plotting import FUSIPlotAccessor
     from confusius.xarray.registration import FUSIRegistrationAccessor

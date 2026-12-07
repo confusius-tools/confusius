@@ -254,7 +254,7 @@ z_scores = glm.compute_contrast("speed")
 # The searchlight reports a cross-validated coefficient of determination, so values at or
 # below zero mean the local neighborhood predicts the speed regressor no better than the
 # fold mean; we clip the color scale at zero. The GLM reports a z-score for the speed
-# contrast. Both maps cover the whole plane.
+# contrast. Both maps are restricted to the masked top half of the plane.
 
 # %% tags=["thumbnail"]
 background_data = data.mean("time").fusi.scale.db()

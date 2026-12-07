@@ -40,8 +40,8 @@ class FUSIPlotAccessor:
 
     Examples
     --------
-    >>> import xarray as xr
-    >>> data = xr.open_zarr("output.zarr")["iq"]
+    >>> import confusius as cf
+    >>> data = cf.load("output.zarr", variable="iq")
     >>> viewer, layers = data.fusi.plot.napari()
     """
 
@@ -78,7 +78,8 @@ class FUSIPlotAccessor:
         show_scale_bar : bool, default: True
             Whether to show the scale bar.
         dim_order : tuple[str, ...], optional
-            Dimension ordering for the spatial axes (last three dimensions). If not
+            Dimension ordering for the spatial axes (last three dimensions), given
+            as the array's voxel dimension names, e.g. `("j", "k", "i")`. If not
             provided, singleton spatial dimensions (e.g. the elevation axis of a
             single-slice acquisition) are placed first so the canvas always shows
             the two axes that actually vary; otherwise the dimensions' native
@@ -116,37 +117,28 @@ class FUSIPlotAccessor:
 
         Notes
         -----
-        If all spatial dimensions have coordinates, their spacing is used as the scale
-        parameter for napari to ensure correct world scaling. If any spatial dimension
-        is missing coordinates, no scaling is applied. The spacing is computed as the
-        median difference between consecutive coordinate values.
-
-        For unitary voxel dimensions (e.g., a single-slice elevation axis in 2D+t
-        data), the spacing cannot be inferred from consecutive coordinate
-        differences. In that case, `.fusi.spacing` derives it from the
-        voxel-to-world affine column norm instead. For unitary non-voxel dimensions
-        with no affine to fall back on, unit spacing is assumed and a warning is
-        emitted.
+        The layer's `scale` and `translate` come from the array's voxel-to-world
+        geometry (`.vd.spacing` and `.vd.origin`), and its `units` from
+        `.vd.world_units`. See [`plot_napari`][confusius.plotting.plot_napari].
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> import confusius  # Register accessor.
-        >>> data = xr.open_zarr("output.zarr")["iq"]
+        >>> import confusius as cf
+        >>> data = cf.load("output.zarr", variable="iq")
         >>> viewer, layers = data.fusi.plot.napari()
 
         >>> # Custom contrast limits
         >>> viewer, layers = data.fusi.plot.napari(contrast_limits=(0, 100))
 
         >>> # Different dimension ordering (e.g., depth, elevation, lateral)
-        >>> viewer, layers = data.fusi.plot.napari(dim_order=("y", "z", "x"))
+        >>> viewer, layers = data.fusi.plot.napari(dim_order=("j", "k", "i"))
 
         >>> # Add a second dataset as a new layer in an existing viewer
         >>> viewer, layers = data1.fusi.plot.napari()
         >>> viewer, layers = data2.fusi.plot.napari(viewer=viewer)
 
         >>> # Display ROI labels (e.g., segmentation mask)
-        >>> roi_mask = xr.open_zarr("output.zarr")["roi_mask"]
+        >>> roi_mask = cf.load("output.zarr", variable="roi_mask")
         >>> viewer, layers = roi_mask.fusi.plot.napari(layer_type="labels")
 
         >>> # Overlay labels on existing image
@@ -177,7 +169,7 @@ class FUSIPlotAccessor:
         top. The user paints integer labels directly on the image using
         napari's brush tool. After painting, pass the returned Labels layer to
         [`extract_labels_from_layer`][confusius.xarray.plotting.FUSIPlotAccessor.extract_labels_from_layer]
-        to obtain an integer label map in the same spatial coordinates as the
+        to obtain an integer label map on the same voxel grid as the
         data. Oblique or sheared input requires interpolation for display and
         nearest-neighbor interpolation back to the original grid; boundaries and
         thin regions can change. Prefer an existing axis-aligned scanner frame
@@ -207,9 +199,8 @@ class FUSIPlotAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> import confusius  # Register accessor.
-        >>> pwd = xr.open_zarr("output.zarr")["power_doppler"].compute()
+        >>> import confusius as cf
+        >>> pwd = cf.load("output.zarr", variable="power_doppler").compute()
         >>> # Display time-averaged image with an interactive Labels layer.
         >>> viewer, labels_layer = pwd.mean("time").fusi.plot.draw_napari_labels()
         >>> # … paint labels in the viewer …
@@ -244,19 +235,18 @@ class FUSIPlotAccessor:
         Returns
         -------
         xarray.DataArray
-            Integer DataArray with the same spatial dimensions and coordinates
-            as the data. Zero values indicate background (unlabelled) voxels.
+            Integer VoxelData array on the same voxel grid as the data. Zero
+            values indicate background (unlabelled) voxels.
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> import confusius  # Register accessor.
-        >>> pwd = xr.open_zarr("output.zarr")["power_doppler"].compute()
+        >>> import confusius as cf
+        >>> pwd = cf.load("output.zarr", variable="power_doppler").compute()
         >>> viewer, labels_layer = pwd.mean("time").fusi.plot.draw_napari_labels()
         >>> # … paint labels in the viewer …
         >>> label_map = pwd.mean("time").fusi.plot.extract_labels_from_layer(labels_layer)
         >>> # Use the label map for region-based analysis.
-        >>> from confusius.extract import extract_with_labels
+        >>> from voxeldata.extract import extract_with_labels
         >>> signals = extract_with_labels(pwd, label_map)
         """
         return extract_labels_from_layer(labels_layer, self._obj)
@@ -287,7 +277,7 @@ class FUSIPlotAccessor:
         Parameters
         ----------
         mask : xarray.DataArray, optional
-            Boolean mask with same spatial dimensions and coordinates as `data`.
+            Boolean VoxelData mask on the same voxel grid as `data`.
             `True` values indicate voxels to include. If not provided, all non-zero
             voxels from the data are included.
         detrend_order : int, optional
@@ -350,8 +340,8 @@ class FUSIPlotAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> data = xr.open_zarr("output.zarr")["iq"]
+        >>> import confusius as cf
+        >>> data = cf.load("output.zarr", variable="iq")
         >>> fig, ax = data.fusi.plot.carpet()
 
         >>> # With linear detrending.
@@ -536,9 +526,8 @@ class FUSIPlotAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> import confusius  # Register accessor.
-        >>> data = xr.open_zarr("output.zarr")["power_doppler"]
+        >>> import confusius as cf
+        >>> data = cf.load("output.zarr", variable="power_doppler")
         >>> plotter = data.fusi.plot.volume(slice_mode="z")
 
         >>> # dB-scale data with upper threshold to suppress far-field noise.
@@ -659,13 +648,12 @@ class FUSIPlotAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> import confusius  # Register accessor.
-        >>> mask = xr.open_zarr("output.zarr")["roi_mask"]
+        >>> import confusius as cf
+        >>> mask = cf.load("output.zarr", variable="roi_mask")
         >>> plotter = mask.fusi.plot.contours(colors={1: "red", 2: "blue"})
 
         >>> # Overlay contours on an existing volume plot.
-        >>> volume = xr.open_zarr("output.zarr")["power_doppler"]
+        >>> volume = cf.load("output.zarr", variable="power_doppler")
         >>> plotter = volume.fusi.plot.volume(slice_mode="z")
         >>> plotter.add_contours(mask, colors="yellow")
         """
@@ -830,10 +818,9 @@ class FUSIPlotAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> import confusius  # Register accessor.
-        >>> fixed = xr.open_zarr("fixed.zarr")["power_doppler"]
-        >>> moving = xr.open_zarr("moving.zarr")["power_doppler"]
+        >>> import confusius as cf
+        >>> fixed = cf.load("fixed.zarr", variable="power_doppler")
+        >>> moving = cf.load("moving.zarr", variable="power_doppler")
         >>> plotter = fixed.fusi.plot.composite(moving)
 
         >>> # Same-grid comparison without resampling, with joint scaling.
@@ -1072,10 +1059,9 @@ class FUSIPlotAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> import confusius  # Register accessor.
-        >>> anatomical = xr.open_zarr("output.zarr")["power_doppler"]
-        >>> t_map = xr.open_zarr("output.zarr")["t_stat"]
+        >>> import confusius as cf
+        >>> anatomical = cf.load("output.zarr", variable="power_doppler")
+        >>> t_map = cf.load("output.zarr", variable="t_stat")
         >>> plotter = t_map.fusi.plot.stat_map(bg_volume=anatomical, slice_mode="z")
 
         >>> # Blend the overlay with the background instead of fully covering it.
@@ -1083,7 +1069,7 @@ class FUSIPlotAccessor:
 
         >>> # Non-diverging statistic (e.g. R²): sequential range and colormap
         >>> # picked automatically since r2_map has only non-negative values.
-        >>> r2_map = xr.open_zarr("output.zarr")["r2"]
+        >>> r2_map = cf.load("output.zarr", variable="r2")
         >>> plotter = r2_map.fusi.plot.stat_map(anatomical)
         """
         return plot_stat_map(

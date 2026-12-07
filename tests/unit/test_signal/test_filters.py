@@ -413,11 +413,11 @@ class TestFilterButterworth:
         # more samples than its padlen, which grows with order).
         result = filter_butterworth(sample_voxeldata_3dt_pose, high_cutoff=0.3, order=1)
 
-        for pose in sample_voxeldata_3dt_pose.coords["pose"].values:
+        for grid in sample_voxeldata_3dt_pose.coords["pose"].values:
             expected = filter_butterworth(
-                sample_voxeldata_3dt_pose.sel(pose=pose), high_cutoff=0.3, order=1
+                sample_voxeldata_3dt_pose.sel(pose=grid), high_cutoff=0.3, order=1
             )
-            xr.testing.assert_allclose(result.sel(pose=pose), expected)
+            xr.testing.assert_allclose(result.sel(pose=grid), expected)
 
 
 class TestFilterCosine:

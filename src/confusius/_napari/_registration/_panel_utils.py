@@ -11,9 +11,9 @@ import xarray as xr
 from qtpy.QtCore import QRegularExpression
 from qtpy.QtGui import QValidator
 from qtpy.QtWidgets import QDoubleSpinBox, QSizePolicy, QWidget
+from voxeldata.geometry import attach_voxel_to_world_index
 
 from confusius._dims import TIME_DIM, VOXEL_DIMS, WORLD_DIMS
-from confusius._utils.geometry import attach_voxel_to_world_index
 
 if TYPE_CHECKING:
     import napari
@@ -197,6 +197,7 @@ def _reconstruct_layer_dataarray(layer: Layer) -> xr.DataArray:
 def _is_registration_source_layer(layer: Layer) -> bool:
     """Return whether `layer` can be converted to a registration source.
 
+    Only Image layers are registration sources; Labels layers serve as masks.
     ConfUSIus-managed layers carry the original `xarray.DataArray` in metadata. For
     plain napari image layers we can reconstruct one from eager NumPy data. Lazy
     non-NumPy layers (for example the video viewer's frame-on-demand array) are
@@ -213,6 +214,10 @@ def _is_registration_source_layer(layer: Layer) -> bool:
     bool
         Whether `layer` can be converted into a registration source.
     """
+    # Labels layers opened from a file carry their DataArray in metadata too, which
+    # listed label maps as moving and fixed images.
+    if layer._type_string != "image":
+        return False
     if layer.metadata.get("xarray") is not None:
         return True
     if layer.metadata.get("confusius_cached_registration_xarray") is not None:

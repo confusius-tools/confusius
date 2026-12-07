@@ -28,7 +28,9 @@ without leaving the viewer.
 
 Use **Load Data** for both fUSI files and behavioral videos. When loading fUSI files,
 enable **Load lazily** beforehand to keep large fUSI arrays Dask-backed. This option is
-disabled for video paths, since videos already decode frames on demand.
+disabled for video paths, since videos already decode frames on demand. Zarr stores
+holding several variables, such as atlases, open as one layer per variable, and
+[multi-pose recordings](overview.md#multi-pose-recordings) open as one layer per pose.
 
 !!! info "Time overlay"
     When a loaded scan contains a time dimension, the current time coordinate is
@@ -101,17 +103,17 @@ last video hides the video viewer.
    `.nii` / `.nii.gz` for NIfTI and `.zarr` for Zarr.
 4. Click **Save**. A notification confirms success.
 
-!!! warning "Multi-pose data"
-    Saving multi-pose data from the plugin is not yet supported. Use the Python API to
-    consolidate poses first or select a single pose before saving.
+!!! info "Multi-pose recordings"
+    Each [pose layer](overview.md#multi-pose-recordings) is saved on its own, as a
+    single-pose file. To write every pose to one file, use the Python API.
 
 Three save modes are applied automatically depending on what is available:
 
 | Mode | When applied |
 |------|-------------|
-| **Direct** | The layer was loaded via ConfUSIus (DataArray in metadata). Saved verbatim, all coordinates and attributes preserved. |
-| **Template** | A template layer is selected. Coordinates are borrowed from the template DataArray. |
-| **Reconstruct** | No template and no DataArray in metadata (e.g. a freshly drawn labels layer). Coordinates are reconstructed from the napari layer state (`scale`, `translate`, `axis_labels`). |
+| **Direct** | The layer was loaded via ConfUSIus (DataArray in metadata). The DataArray the layer was created from is saved, with its coordinates and attributes: oblique data keeps its own grid, although it is displayed resampled. Edits painted on a Labels layer are saved. |
+| **Template** | A template layer is selected. Coordinates and attributes are borrowed from the template DataArray. |
+| **Reconstruct** | No template and no DataArray in metadata (e.g. a freshly drawn labels layer). Coordinates are reconstructed from the napari layer state (`scale`, `translate`, `axis_labels`, `units`). |
 
 ## Signals Panel
 
@@ -255,18 +257,16 @@ Select a layer from the **Layer** dropdown, check the metrics you want, and clic
 
 === "Temporal metrics"
 
-    Temporal metrics are rendered as plots in the bottom dock (the same dock used by the
-    Signals Panel, in separate tabs). Computed plots are cached and survive dock
-    closure: closing and reopening the bottom dock restores the last computed result.
-
     **DVARS**
-    : Plots the standardized temporal derivative of variance over time. A vertical cursor
-      follows the napari time slider. See [DVARS](../user-guide/quality-control.md#dvars)
-      for interpretation.
+    : Adds the relative DVARS trace to the [signal plot](#signals-panel) as
+      `DVARS (<layer>)`, where it behaves like any other signal. See
+      [DVARS](../user-guide/quality-control.md#dvars) for interpretation.
 
     **Carpet plot**
-    : Displays the full voxel time series as a 2D raster (time × voxels). See [Carpet
-      Plot](../user-guide/quality-control.md#carpet-plot) for interpretation.
+    : Displays the full voxel time series as a 2D raster (time × voxels) in the bottom
+      dock. The plot is cached: closing and reopening the dock restores the last
+      computed result. See [Carpet Plot](../user-guide/quality-control.md#carpet-plot)
+      for interpretation.
 
     !!! tip "Click to navigate"
         Left-click anywhere on a temporal metric plot (DVARS or carpet) to jump the
@@ -296,20 +296,22 @@ Use **Between scans** for registering different recordings, or **Within-scan** f
 volume-wise motion correction within a single recording. The panel supports modifying
 registration parameters, live preview, and saving/loading/applying computed transforms.
 
-!!! warning "Multi-pose data"
-    Registration of multi-pose data from the plugin is not yet supported. Use the
-    Python API to consolidate poses first or select a single pose before registering.
+!!! info "Multi-pose recordings"
+    [Multi-pose recordings](overview.md#multi-pose-recordings) open as one layer per
+    pose; register the pose layers individually.
 
 ### Between scans
 
 Use **Between scans** when you want to register one layer onto another, for example two
 recordings from different animals or a functional recording onto an angiography.
 
-1. Select the **Moving layer** and **Fixed layer**.
+1. Select the **Moving layer** and **Fixed layer**. Both must use the same world
+   units.
 2. Choose a transform model.
-3. Optionally choose a **Scale** for to compress the intensity dynamics.
-3. Optionally choose an **Initialization** transform if layers are very misaligned.
-4. Click **Run registration**.
+3. Optionally choose a **Fixed** and **Moving intensity scaling** to compress the
+   intensity dynamics.
+4. Optionally choose an **Initialization** transform if layers are very misaligned.
+5. Click **Run registration**.
 
 Available transform models are:
 
@@ -327,6 +329,7 @@ large-scale and local deformation at once.
 
 | Parameter | What it does | When it is useful |
 |---|---|---|
+| **Moving mask** / **Fixed mask** | Restricts the similarity metric to the nonzero voxels of a Labels layer. Click **+** to create one aligned to the layer. | Exclude regions that should not drive the alignment, such as the skull or areas outside the brain. |
 | **Transform** | Chooses the motion model being optimized. | Start with `translation` or `rigid` for simple alignment; use `affine` for global scale/shear differences; use `bspline` only after a good global initialization. |
 | **Mesh size** | Sets the B-spline control-grid density. | Increase it only when `bspline` needs to capture finer local mismatches; too fine a grid can lead to unrealistic warping. |
 | **Metric** | Chooses the similarity criterion (`correlation` or `mattes_mi`). | `correlation` is a good default for power Doppler data; `mattes_mi` is more robust when intensity distributions differ. |
@@ -402,3 +405,21 @@ finish. The animation below uses a short open-field recording chunk and shows th
 filling in progressively.
 
 ![ConfUSIus Registration panel — within-scan motion correction](../images/gui/plugin-registration-volumewise.gif)
+
+### Transforms
+
+Switch the panel from **Register** to **Transforms** to save, load, and reapply
+transforms. The **Transform** dropdown lists registration results, loaded transforms,
+and manual napari layer transforms.
+
+| Control | Description |
+|---------|-------------|
+| **Apply to** | Layer to resample with the selected transform. |
+| **Save** | Write the selected transform to disk: `.json` for affine transforms, `.nii.gz` for B-spline transforms. |
+| **Load** | Read a transform from a `.json`, `.nii`, `.nii.gz`, or `.zarr` file. |
+| **Forward** | Apply the transform onto its target grid. |
+| **Inverse** | Apply the inverse transform onto its source grid. For B-spline transforms the inverse is approximate: the transform is sampled on the source grid and the resulting displacement field is inverted. |
+
+B-spline transforms saved by earlier ConfUSIus versions may load with a warning and
+without their affine initialization: run the registration again to save a current
+file.

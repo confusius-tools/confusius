@@ -73,7 +73,9 @@ class TestConsolidateTimeCoordinate:
         time_coord = _time_coord(np.arange(3.0), units="s")
         assert consolidate_time_coordinate(time_coord) is time_coord
 
-    def test_pose_dependent_coordinate_becomes_whole_volume_time(self):
+    # NumPy scalars other than float64 are not `float` instances; they were ignored.
+    @pytest.mark.parametrize("duration", [0.25, np.float32(0.25)])
+    def test_pose_dependent_coordinate_becomes_whole_volume_time(self, duration):
         # Slices of 0.25 s at t and t + 0.25 (center reference): the volume spans
         # [t - 0.125, t + 0.375], so its center is t + 0.125.
         values = np.stack([np.arange(3.0), np.arange(3.0) + 0.25], axis=1)
@@ -81,7 +83,7 @@ class TestConsolidateTimeCoordinate:
             values,
             dims=["time", "pose"],
             attrs={
-                "volume_acquisition_duration": 0.25,
+                "volume_acquisition_duration": duration,
                 "volume_acquisition_reference": "center",
             },
         )
@@ -93,5 +95,5 @@ class TestConsolidateTimeCoordinate:
     def test_rejects_other_dimensions(self):
         with pytest.raises(ValueError, match="dimensions"):
             consolidate_time_coordinate(
-                xr.DataArray(np.zeros((2, 3)), dims=["pose", "time"])
+                xr.DataArray(np.zeros((2, 3)), dims=["channel", "time"])
             )

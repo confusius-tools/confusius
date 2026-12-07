@@ -7,7 +7,7 @@ import numpy as np
 import numpy.typing as npt
 import xarray as xr
 
-from confusius.validation import ensure_mask, ensure_voxeldata
+from confusius.validation import canonicalize_voxeldata, ensure_mask
 
 if TYPE_CHECKING:
     from dask.array import Array
@@ -314,7 +314,7 @@ def ensure_iq_voxeldata(
     TypeError
         If `iq` is not complex-valued.
     """
-    return ensure_voxeldata(
+    return canonicalize_voxeldata(
         iq,
         require_time=True,
         allow_pose=False,

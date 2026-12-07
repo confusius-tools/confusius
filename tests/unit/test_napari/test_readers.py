@@ -17,17 +17,17 @@ import pytest
 import xarray as xr
 from dask.callbacks import Callback
 from napari.layers import Image
+from voxeldata.geometry import (
+    attach_voxel_to_world_index,
+    has_axis_aligned_voxel_to_world_index,
+    has_voxel_to_world_index,
+)
 
 from confusius._napari._io._readers import (
     read_iconeus_raw,
     read_nifti,
     read_scan,
     read_zarr,
-)
-from confusius._utils.geometry import (
-    attach_voxel_to_world_index,
-    has_axis_aligned_voxel_to_world_index,
-    has_voxel_to_world_index,
 )
 from confusius.io.loadsave import save
 from confusius.xarray import create_voxeldata
@@ -180,6 +180,29 @@ class TestReadIconeusRawGating:
 
 class TestReaderLayerData:
     """The ReaderFunction returns physically correct napari LayerData."""
+
+    def test_multivariable_store_gives_one_layer_per_variable(
+        self, tmp_path: Path, sample_voxeldata_3d: xr.DataArray
+    ) -> None:
+        """Every VoxelData variable of a store becomes a layer named after it."""
+        import voxeldata
+
+        path = tmp_path / "pair.zarr"
+        labels = (sample_voxeldata_3d > sample_voxeldata_3d.mean()).astype("int32")
+        voxeldata.save(
+            xr.Dataset({"power": sample_voxeldata_3d, "labels": labels}), path
+        )
+
+        reader = read_zarr(str(path))
+        assert reader is not None
+        layers = reader(str(path))
+
+        assert [(layer[1]["name"], layer[2]) for layer in layers] == [
+            ("pair.zarr [power]", "image"),
+            ("pair.zarr [labels]", "labels"),
+        ]
+        npt.assert_array_equal(layers[0][0], sample_voxeldata_3d.values)
+        npt.assert_array_equal(layers[1][0], labels.values)
 
     def test_3d_scale_and_translate(self, zarr_3d_path: Path) -> None:
         """3D scale matches fusi.spacing; translate matches fusi.origin; layer type is image."""

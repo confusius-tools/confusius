@@ -286,9 +286,9 @@ def sitk_linear_transform_to_affine(
         f"_sitk_linear_transform_to_affine called with non-linear transform '{name}'"
     )
 
-    if name == "CompositeTransform":
-        import SimpleITK as sitk
+    import SimpleITK as sitk
 
+    if name == "CompositeTransform":
         # SimpleITK's CompositeTransform applies the last-added transform first
         # (outermost first). GetNthTransform(0) is the outermost, so the full
         # composite is T_0(T_1(...(T_n(p)))) = A_0 @ A_1 @ ... @ A_n @ p.
@@ -299,7 +299,9 @@ def sitk_linear_transform_to_affine(
             A = A @ sitk_linear_transform_to_affine(transform.GetNthTransform(i))
         return A
 
-    if name == "IdentityTransform":
+    # SimpleITK names its identity transform "Transform", not "IdentityTransform",
+    # so detect it by its transform type instead of its name.
+    if transform.GetTransformEnum() == sitk.sitkIdentity:
         return np.eye(ndim + 1)
 
     if "Translation" in name:

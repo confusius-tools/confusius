@@ -9,6 +9,7 @@ import xarray as xr
 
 from confusius._dims import POSE_DIM, TIME_DIM
 from confusius._utils.stack import find_stack_level
+from confusius._utils.timing import get_positive_duration
 from confusius.timing import convert_time_reference
 
 
@@ -55,8 +56,10 @@ def build_consolidated_time_coordinate(
         If inferred whole-array durations vary across time points. In that case, the
         returned coordinate omits `volume_acquisition_duration`.
     """
-    slice_duration = slice_time_attrs.get("volume_acquisition_duration")
-    if not isinstance(slice_duration, int | float) or slice_duration <= 0:
+    slice_duration = get_positive_duration(
+        slice_time_attrs.get("volume_acquisition_duration")
+    )
+    if slice_duration is None:
         warnings.warn(
             "Cannot infer whole-array timing from per-pose timestamps because "
             "`volume_acquisition_duration` is missing or non-positive. Keeping the "
@@ -74,12 +77,12 @@ def build_consolidated_time_coordinate(
     )
     slice_onsets = convert_time_reference(
         slice_time_values,
-        float(slice_duration),
+        slice_duration,
         from_reference=slice_reference,
         to_reference="start",
     )
     volume_onsets = slice_onsets.min(axis=1)
-    volume_durations = slice_onsets.max(axis=1) - volume_onsets + float(slice_duration)
+    volume_durations = slice_onsets.max(axis=1) - volume_onsets + slice_duration
     volume_times = convert_time_reference(
         volume_onsets,
         volume_durations,
@@ -138,11 +141,12 @@ def consolidate_time_coordinate(time_coord: xr.DataArray) -> xr.DataArray:
     """
     if time_coord.dims == (TIME_DIM,):
         return time_coord
-    if time_coord.dims != (TIME_DIM, POSE_DIM):
+    if set(time_coord.dims) != {TIME_DIM, POSE_DIM}:
         raise ValueError(
             "time coordinate must have dimensions ('time',) or ('time', 'pose'), got "
             f"{time_coord.dims}"
         )
+    time_coord = time_coord.transpose(TIME_DIM, POSE_DIM)
     first_pose_time = xr.DataArray(
         np.asarray(time_coord.isel({POSE_DIM: 0}).values),
         dims=[TIME_DIM],

@@ -10,15 +10,16 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
+from voxeldata.geometry import (
+    get_array_spacing,
+    get_voxel_to_world_units,
+    has_axis_aligned_voxel_to_world_index,
+    has_voxel_to_world_index,
+    require_single_geometry_affine,
+)
 
 from confusius._dims import POSE_DIM, VOXEL_DIMS, WORLD_DIMS
 from confusius._utils.atlas import build_atlas_cmap_and_norm
-from confusius._utils.geometry import (
-    get_voxel_to_world_index_spacing,
-    has_axis_aligned_voxel_to_world_index,
-    has_voxel_to_world_index,
-    require_scalar_pose_affine,
-)
 from confusius._utils.mask import select_masked_features
 from confusius._utils.plotting import (
     blend_red_cyan,
@@ -45,7 +46,7 @@ from confusius.plotting._utils import (
 from confusius.plotting.colormap import ThresholdedColormap
 from confusius.signal import clean
 from confusius.validation import (
-    ensure_voxeldata,
+    canonicalize_voxeldata,
     validate_matching_coordinates,
     validate_time_series,
 )
@@ -230,11 +231,17 @@ def compute_shared_slice_axis_grid_geometry(
     ------
     ValueError
         If `data` does not carry voxel-to-world geometry, or if its geometry is
-        pose-dependent.
+        pose-dependent. For oblique data, also if a voxel dimension is irregularly
+        spaced or the affine is singular along a world axis.
     """
-    affine = require_scalar_pose_affine(
+    affine = require_single_geometry_affine(
         data, "Slice-axis-aligned resampling for display"
     )
+    if not has_axis_aligned_voxel_to_world_index(data):
+        # Oblique data is resampled onto this grid, which needs regular voxel spacing
+        # and a non-singular affine. Run the checks `plot_napari` runs, for a clear
+        # error instead of a failure deep in the grid arithmetic or the resampling.
+        compute_oblique_axis_aligned_grid_geometry(data, WORLD_DIMS)
     world_dims = WORLD_DIMS
     slice_row = world_dims.index(slice_world_dim)
     linear = affine[:3, :3]
@@ -595,17 +602,19 @@ def _build_axis_label(da: xr.DataArray, dim: str) -> str:
     """
     # `isel`ing away a dim the custom VoxelToWorldIndex is attached to can drop the
     # index outright (an xarray custom-index limitation, most visible for
-    # pose-stacked oblique geometry) even though the geometry is fully recoverable
+    # grid-stacked oblique geometry) even though the geometry is fully recoverable
     # -- restore it first so plottability reflects the panel's true geometry, not
     # an isel artifact. Not always possible: an already-materialized world-space
     # panel (z/y/x dims, k/j/i intentionally dropped by
     # `_materialize_axis_aligned_world_grid_for_display`) genuinely has no voxel
     # dim left to restore, so fall back to `da` as-is in that case.
     try:
-        da = ensure_voxeldata(da)
+        da = canonicalize_voxeldata(da)
     except (TypeError, ValueError):
         pass
-    if dim != POSE_DIM and has_voxel_to_world_index(da):
+    # Only voxel and world axes are in-plane distances: `time` and other leading
+    # dimensions of an indexed array keep their own label and units.
+    if dim in (*VOXEL_DIMS, *WORLD_DIMS) and has_voxel_to_world_index(da):
         return f"{dim} in-plane (mm)"
 
     label = dim
@@ -869,6 +878,7 @@ class VolumePlotter:
         self._resample_fill_value = resample_fill_value
         self._hover_manager = _HoverManager()
         self._slice_axis_grid: SliceAxisGrid | None = None
+        self._world_units: str | None = None
 
     def _resample_pose_slices_to_world_grid(
         self,
@@ -884,7 +894,7 @@ class VolumePlotter:
         extra dim (e.g. `"region"`) -- already has the whole array resampled and
         materialized upfront in `_prepare_slice_inputs`, since neither case can
         vary the voxel-to-world affine per panel (only `pose` can, see
-        `require_scalar_pose_affine`). A per-pose affine stack can't be resampled
+        `require_single_geometry_affine`). A per-pose affine stack can't be resampled
         as a whole (`resample_volume` requires a scalar affine), so `pose` is
         deferred here, per-panel, after `.isel` has collapsed each panel to its own
         single affine. `match_coordinates` matches these panels by the facet's own
@@ -1226,7 +1236,7 @@ class VolumePlotter:
 
         Resamples/materializes the whole array up front for every `slice_mode`
         except `pose`; only `pose` can vary the voxel-to-world affine per panel
-        (`require_scalar_pose_affine`), so it's the only case that must wait for
+        (`require_single_geometry_affine`), so it's the only case that must wait for
         `_resample_pose_slices_to_world_grid`'s per-panel resample after `.isel` has
         collapsed each panel to its own scalar affine.
 
@@ -1254,12 +1264,25 @@ class VolumePlotter:
         ------
         ValueError
             If `self.slice_mode` is not a valid dimension/world coordinate of `data`, if
-            the result is not 3D after squeezing, or if `data`'s spatial geometry cannot
+            `data` uses other world units than an array already drawn by this plotter,
+            if the result is not 3D after squeezing, or if `data`'s spatial geometry cannot
             be resampled for display (e.g. pose-dependent geometry for a spatial
             `self.slice_mode`, or geometry that would not collapse to a 2D plane for a
-            non-pose extra `self.slice_mode`).
+            non-grid extra `self.slice_mode`).
         """
-        data = ensure_voxeldata(data)
+        data = canonicalize_voxeldata(data)
+        # Everything drawn by one plotter shares its axes' world coordinates: an
+        # overlay or contour in other units would be placed at the wrong scale, or
+        # silently fall outside the panels.
+        world_units = get_voxel_to_world_units(data)
+        if self._world_units is None:
+            self._world_units = world_units
+        elif world_units != self._world_units:
+            raise ValueError(
+                f"World units must match across the arrays drawn by one plotter; got "
+                f"{world_units!r} after {self._world_units!r}. Convert one array with "
+                "`.vd.convert_world_units()` first."
+            )
         data = coerce_complex_to_magnitude(data, caller="VolumePlotter")
         # Data is computed here to avoid repeated computations of the same Dask graph
         # downstream (per-panel .isel, etc.).
@@ -1272,7 +1295,7 @@ class VolumePlotter:
         if self.slice_mode != POSE_DIM:
             if POSE_DIM in data.dims and data.sizes[POSE_DIM] == 1:
                 data = data.squeeze(dim=POSE_DIM)
-            require_scalar_pose_affine(data, f"slice_mode={self.slice_mode!r}")
+            require_single_geometry_affine(data, f"slice_mode={self.slice_mode!r}")
 
         resolved_interpolation = (
             self._resample_interpolation if interpolation is None else interpolation
@@ -1301,7 +1324,7 @@ class VolumePlotter:
             # so the two can differ. Captured here, before materialize strips the
             # index.
             voxel_dim = VOXEL_DIMS[WORLD_DIMS.index(self.slice_mode)]
-            slice_spacing = get_voxel_to_world_index_spacing(data)[voxel_dim]
+            slice_spacing = get_array_spacing(data)[voxel_dim]
         elif self.slice_mode != POSE_DIM:
             # Non-pose extra dim (e.g. "region"): slicing along it never touches
             # the voxel-to-world affine (only `pose` can vary geometry), so unlike
@@ -1977,10 +2000,10 @@ class VolumePlotter:
 
         Examples
         --------
-        >>> import xarray as xr
+        >>> import confusius as cf
         >>> from confusius.plotting import plot_volume
-        >>> anatomical = xr.open_zarr("output.zarr")["power_doppler"]
-        >>> t_map = xr.open_zarr("output.zarr")["t_stat"]
+        >>> anatomical = cf.load("output.zarr", variable="power_doppler")
+        >>> t_map = cf.load("output.zarr", variable="t_stat")
         >>> plotter = plot_volume(anatomical, show_colorbar=False)
         >>> plotter = plotter.add_stat_map(t_map, threshold=3.0)
         """
@@ -2393,6 +2416,8 @@ class VolumePlotter:
             If the plotter's `slice_mode` is not a dimension of `mask`.
         ValueError
             If `mask` is not 3D or 4D with a leading `mask` dimension.
+        ValueError
+            If `mask` uses other world units than the arrays already drawn.
         """
         import matplotlib.colors as mcolors
         from skimage.measure import find_contours
@@ -2701,12 +2726,11 @@ def plot_contours(
 
         - **Flat label map**: Spatial dims only, e.g. `(k, j, i)`. Background voxels
           labeled `0`; each unique non-zero integer identifies a distinct,
-          non-overlapping region. The `regions` coordinate of the output holds the
-          integer label values.
-        - **Stacked mask format**: Has a leading `masks` dimension followed by
-          spatial dims, e.g. `(masks, k, j, i)`. Each layer has values in `{0,
-          region_id}` and regions may overlap. The `regions` coordinate of the
-          output holds the `masks` coordinate values (e.g., region label).
+          non-overlapping region.
+        - **Stacked mask format**: Has a leading `mask` dimension followed by
+          spatial dims, e.g. `(mask, k, j, i)`. Each layer has values in `{0,
+          region_id}` and regions may overlap. Regions are named after the `mask`
+          coordinate values (e.g., region label).
 
     colors : dict[int | str, str] or str, optional
         Color specification for contour lines. A `dict` maps each label (integer index
@@ -2783,9 +2807,9 @@ def plot_contours(
 
     Examples
     --------
-    >>> import xarray as xr
+    >>> import confusius as cf
     >>> from confusius.plotting import plot_contours
-    >>> mask = xr.open_zarr("output.zarr")["roi_mask"]
+    >>> mask = cf.load("output.zarr", variable="roi_mask")
     >>> plotter = plot_contours(mask, slice_mode="z")
 
     >>> # Custom colors per label.
@@ -2793,7 +2817,7 @@ def plot_contours(
 
     >>> # Overlay contours on an existing volume plot.
     >>> from confusius.plotting import plot_volume
-    >>> volume = xr.open_zarr("output.zarr")["power_doppler"]
+    >>> volume = cf.load("output.zarr", variable="power_doppler")
     >>> plotter = plot_volume(volume, slice_mode="z")
     >>> plotter.add_contours(mask, colors="yellow")
     """
@@ -3010,9 +3034,9 @@ def plot_volume(
 
     Examples
     --------
-    >>> import xarray as xr
+    >>> import confusius as cf
     >>> from confusius.plotting import plot_volume
-    >>> data = xr.open_zarr("output.zarr")["power_doppler"]
+    >>> data = cf.load("output.zarr", variable="power_doppler")
     >>> plotter = plot_volume(data, slice_mode="z")
 
     >>> # Select specific z slices.
@@ -3236,10 +3260,10 @@ def plot_composite(
 
     Examples
     --------
-    >>> import xarray as xr
+    >>> import confusius as cf
     >>> from confusius.plotting import plot_composite
-    >>> fixed = xr.open_zarr("fixed.zarr")["power_doppler"]
-    >>> moving = xr.open_zarr("moving.zarr")["power_doppler"]
+    >>> fixed = cf.load("fixed.zarr", variable="power_doppler")
+    >>> moving = cf.load("moving.zarr", variable="power_doppler")
     >>> plotter = plot_composite(fixed, moving, slice_mode="z")
 
     >>> # Skip resampling when the two volumes are already aligned.
@@ -3504,10 +3528,10 @@ def plot_stat_map(
 
     Examples
     --------
-    >>> import xarray as xr
+    >>> import confusius as cf
     >>> from confusius.plotting import plot_stat_map
-    >>> anatomical = xr.open_zarr("output.zarr")["power_doppler"]
-    >>> t_map = xr.open_zarr("output.zarr")["t_stat"]
+    >>> anatomical = cf.load("output.zarr", variable="power_doppler")
+    >>> t_map = cf.load("output.zarr", variable="t_stat")
     >>> plotter = plot_stat_map(t_map, bg_volume=anatomical, slice_mode="z")
 
     >>> # Suppress subthreshold voxels and cap the colormap range explicitly.
@@ -3524,7 +3548,7 @@ def plot_stat_map(
 
     >>> # Non-diverging statistic (e.g. R²): sequential range and colormap picked
     >>> # automatically since r2_map has only non-negative values.
-    >>> r2_map = xr.open_zarr("output.zarr")["r2"]
+    >>> r2_map = cf.load("output.zarr", variable="r2")
     >>> plotter = plot_stat_map(r2_map, bg_volume=anatomical)
 
     >>> # No background: plot the statistical map on its own.
@@ -3644,7 +3668,9 @@ def _prepare_carpet_data(
     if mask is None:
         mask = non_zero
     else:
-        mask = mask & non_zero
+        # Compare with zero first: a bitwise AND with an integer label map would only
+        # keep odd labels.
+        mask = (mask != 0) & non_zero
 
     signals = select_masked_features(data, mask)
 
@@ -3809,11 +3835,11 @@ def plot_carpet(
     data : xarray.DataArray
         Input data array with a `time` dimension: a VoxelData array, or
         an already-extracted signals array (e.g.
-        [`extract_with_labels`][confusius.extract.extract_with_labels] output).
+        [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels] output).
     mask : xarray.DataArray, optional
-        Boolean mask with the same non-`time` dimensions and coordinates as `data`.
-        True values indicate elements to include. If not provided, all non-zero
-        elements from the data are included.
+        Boolean mask or integer label map with the same non-`time` dimensions and
+        coordinates as `data`. True or non-zero values indicate elements to include.
+        If not provided, all non-zero elements from the data are included.
     detrend_order : int, optional
         Polynomial order for detrending:
 
@@ -3874,9 +3900,9 @@ def plot_carpet(
 
     Examples
     --------
-    >>> import xarray as xr
+    >>> import confusius as cf
     >>> from confusius.plotting import plot_carpet
-    >>> data = xr.open_zarr("output.zarr")["iq"]
+    >>> data = cf.load("output.zarr", variable="iq")
     >>> fig, ax = plot_carpet(data)
 
     >>> # With linear detrending
@@ -3884,10 +3910,7 @@ def plot_carpet(
 
     >>> # With mask
     >>> import numpy as np
-    >>> mask = xr.DataArray(
-    ...     np.abs(data.isel(time=0)) > threshold,
-    ...     dims=["z", "y", "x"],
-    ... )
+    >>> mask = np.abs(data.isel(time=0)) > threshold
     >>> fig, ax = plot_carpet(data, mask=mask)
     """
     prep = _prepare_carpet_data(

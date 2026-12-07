@@ -207,3 +207,24 @@ class TestShowPlots:
         panel._show_plots()
 
         assert calls == []
+
+
+class TestEnsureQcPlots:
+    def test_closing_the_dock_before_the_deferred_resize_is_harmless(
+        self, viewer, qtbot
+    ):
+        """The deferred dock resize does nothing once its dock is gone.
+
+        Regression test: closing the QC Plots dock within 200 ms of opening it raised
+        "wrapped C/C++ object ... has been deleted" from the deferred resize.
+        """
+        from confusius._napari._qc._panel import QCPanel
+
+        panel = QCPanel(viewer)
+        qc_plots = panel._ensure_qc_plots()
+
+        viewer.window.remove_dock_widget(qc_plots)
+        # pytest-qt fails the test on an exception raised in a Qt callback.
+        qtbot.wait(250)
+
+        assert qc_plots.parent() is None

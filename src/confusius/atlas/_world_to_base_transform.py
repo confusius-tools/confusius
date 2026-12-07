@@ -15,14 +15,15 @@ import numpy as np
 import numpy.typing as npt
 import xarray as xr
 from scipy.interpolate import interpn
-
-from confusius._dims import WORLD_DIMS
-from confusius._utils.geometry import (
+from voxeldata.affine import get_bounding_box
+from voxeldata.geometry import (
     get_voxel_to_world_spatial_dims,
     has_voxel_to_world_index,
 )
+
+from confusius._dims import WORLD_DIMS
 from confusius.registration.bspline import sample_displacement_field_like
-from confusius.xarray import create_voxeldata, get_bounding_box
+from confusius.xarray import create_voxeldata
 
 WorldToBaseTransform = npt.NDArray[np.float64] | xr.DataArray
 """Pull transform mapping the atlas's world coordinates back to base atlas space.
@@ -76,7 +77,7 @@ def _transform_points(
         Pull transform mapping points from `reference` space into some moving/base
         space.
     points : (N, D) numpy.ndarray
-        World points in DataArray dim order `(z, y, x)`.
+        World points in world axis order `(z, y, x)`.
     reference : xarray.DataArray
         Reference grid on which nonlinear transforms live.
 
@@ -158,12 +159,10 @@ def _compose_world_to_base_transforms(
     voxel_dims = get_voxel_to_world_spatial_dims(new_template)
     shape = tuple(new_template.sizes[dim] for dim in voxel_dims)
     spacing = np.asarray(
-        [new_template.fusi.spacing[dim] for dim in voxel_dims], dtype=np.float64
+        [new_template.vd.spacing[dim] for dim in voxel_dims], dtype=np.float64
     )
-    origin = np.asarray(
-        [new_template.fusi.origin[dim] for dim in dims], dtype=np.float64
-    )
-    direction = np.asarray(new_template.fusi.direction, dtype=np.float64)
+    origin = np.asarray([new_template.vd.origin[dim] for dim in dims], dtype=np.float64)
+    direction = np.asarray(new_template.vd.direction, dtype=np.float64)
     voxel_positions = np.stack(
         np.meshgrid(*(np.arange(size) for size in shape), indexing="ij"), axis=-1
     ).reshape(-1, len(dims))
@@ -227,8 +226,8 @@ def _interpolate_displacement_field(
         raise ValueError("field must have a voxel-to-world index.")
 
     voxel_dims = get_voxel_to_world_spatial_dims(field)
-    spacing = field.fusi.spacing
-    origin = field.fusi.origin
+    spacing = field.vd.spacing
+    origin = field.vd.origin
     world_dims = WORLD_DIMS
     shape = [field.sizes[dim] for dim in voxel_dims]
 
@@ -343,7 +342,7 @@ def _apply_world_to_base_transform(
         field = sample_displacement_field_like(transform, template)
 
     initial_guess_affine: npt.NDArray[np.float64] | None = None
-    pre_affine = transform.attrs.get("affines", {}).get("bspline_initialization")
+    pre_affine = transform.vd.affines.get("bspline_initialization")
     if pre_affine is not None:
         initial_guess_affine = cast(
             npt.NDArray[np.float64],
@@ -369,7 +368,7 @@ def _drop_vertices_outside_grid(
     Parameters
     ----------
     vertices : (N, 3) numpy.ndarray
-        Warped mesh vertices in DataArray dim order `(z, y, x)`.
+        Warped mesh vertices in world axis order `(z, y, x)`.
     faces : (M, 3) numpy.ndarray
         Zero-indexed triangle face indices into `vertices`.
     reference : xarray.DataArray

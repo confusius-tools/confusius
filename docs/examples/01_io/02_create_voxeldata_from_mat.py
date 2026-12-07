@@ -85,9 +85,9 @@ print(f"Data shape: {doppler.shape}")
 # coordinates. The timestamps have small acquisition jitter, so we pass them as an exact
 # coordinate. Following the authors' analysis code, we use the acoustic wavelength from
 # `UF.Lambda` for axial (`y`) spacing and the 0.3 mm probe pitch for lateral (`x`)
-# spacing. With no explicit `x0`/`y0`, ConfUSIus applies its default convention of using
+# spacing. With no explicit `origin`, ConfUSIus applies its default convention of using
 # the probe surface as the origin. See the [Spatial
-# Conventions](../../../user-guide/voxeldata.md) guide for details.
+# Conventions](../../../user-guide/voxeldata.md#spatial-conventions) guide for details.
 
 # %%
 power_doppler = cf.create_voxeldata(

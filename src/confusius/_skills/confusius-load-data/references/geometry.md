@@ -2,8 +2,7 @@
 
 ## Spatial coordinates
 
-`VoxelData` is an `xarray.DataArray` with canonical dimensions `(...extra, time, pose,
-k, j, i)` and a `VoxelToWorldIndex` defining world coordinates `z/y/x`. `time` and
+`VoxelData` is an `xarray.DataArray` with dimensions `(*nonspatial_dims, k, j, i)` and a `VoxelToWorldIndex` defining world coordinates `z/y/x`. `time` and
 `pose` are optional; all three spatial dimensions are required, including for slices and
 lines.
 
@@ -85,7 +84,7 @@ Use ConfUSIus's NIfTI loader rather than manually interpreting NIfTI header affi
 Spatial selections preserve voxel labels, so the affine continues to map them correctly.
 Do not reset labels without updating the affine.
 
-Use `confusius.xarray.reindex_voxels(data)` to restore dense zero-based labels while
+Use `data.vd.reindex_voxels()` to restore dense zero-based labels while
 preserving world positions, particularly before exporting array-space affines to other
 packages.
 
@@ -102,34 +101,45 @@ A_flipped = A @ F
 When reversing an **existing VoxelData** with `data.isel(i=slice(None, None, -1))`,
 labels already track the reversal; do not modify the affine again.
 
-Read geometry through `data.fusi.affine.voxel_to_world` and `data.fusi.affine.units`;
-modify it using `set_voxel_to_world` and `set_units`. Do not edit `z/y/x` coordinate
-attributes directly. Changing units metadata does not rescale coordinates.
+Read geometry through `data.vd.voxel_to_world` and `data.vd.world_units`;
+modify it using `set_voxel_to_world` and `set_world_units`. Do not edit `z/y/x` coordinate
+attributes directly. `set_world_units` only relabels the unit; use
+`data.vd.convert_world_units("mm")` to convert, which rescales the affine and named
+frames. `set_voxel_to_world` drops named frames unless `named_affines` is passed.
 
-`data.fusi.origin`, `.spacing`, and `.direction` describe the sampled **array-space
+`data.vd.origin`, `.spacing`, and `.direction` describe the sampled **array-space
 grid**, accounting for voxel-label offsets, strides, and reversals. They may differ from
 the original affine parameters.
 
 ## Multiple probe poses
 
-A `pose` dimension represents distinct probe positions, not components or repetitions.
-It requires one affine per pose, with `voxel_to_world.shape == (npose, 4, 4)`, even for
-a single pose. Spatial scale magnitudes must agree across poses; origins and
-orientations may differ. Do not silently resample mismatched grids.
+The `pose` dimension identifies probe poses. It always needs one affine per pose:
+pass an `(npose, 4, 4)` voxel-to-world stack, repeating the affine when poses share
+a grid, including for a single pose. Use another dimension name for anything that is
+not a probe position. Origins, orientations, and spatial scales may differ;
+`.vd.origin` then needs a selected pose, and so does `.vd.spacing` when scales
+differ. Pose labels only need to be unique; relabel them with
+`data.vd.assign_geometry_coords(pose=[...])`, not `assign_coords`. Do not silently
+resample mismatched grids. Leading dimensions may have any order; optional
+canonicalization places extra axes first and keeps `time` and `pose` in their input
+order.
 
-For recordings, timestamps must be pose-dependent with shape `(ntime, npose)`:
+Sequential probe poses need their own timestamps, represented by a `time`
+coordinate with dimensions `(time, pose)` or `(pose, time)`. Simultaneous poses
+may share a 1D time coordinate:
 
 - Provide measured `time` for irregular acquisitions.
 - For regular acquisitions, provide `dt` (repeat interval of the **same pose**) and one
   `t0` per pose, giving `time[t, p] = t0[p] + t * dt`.
-- For simultaneous poses, repeat equal timestamps across pose columns.
+- For simultaneous poses, share a 1D time coordinate or repeat timestamps across grids.
 
 `volume_acquisition_duration` describes each pose's acquisition window, not the entire
 sweep. Determine it from the acquisition protocol rather than relying on the fallback
 inferred from inter-pose timing.
 
-World coordinates depend on `(pose, k, j, i)`. Select one pose before world-coordinate
-selection. For time-label selection:
+With per-pose geometry, select one pose, in a separate call, before world-coordinate
+selection.
+With per-pose timestamps, select one pose before time-label selection:
 
 ```python
 one = data.isel(pose=0).set_xindex("time")

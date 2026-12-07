@@ -16,8 +16,8 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 from sklearn.base import BaseEstimator
+from voxeldata.extract import unmask
 
-from confusius.extract import unmask
 from confusius.glm._contrasts import Contrast
 from confusius.glm._models import OLSModel, RegressionResults
 from confusius.glm._utils import (
@@ -26,7 +26,7 @@ from confusius.glm._utils import (
     select_contrast_map,
 )
 from confusius.glm.first_level import FirstLevelModel
-from confusius.validation import ensure_voxeldata
+from confusius.validation import canonicalize_voxeldata
 from confusius.validation.coordinates import validate_matching_coordinates
 
 if TYPE_CHECKING:
@@ -168,14 +168,19 @@ class SecondLevelModel(BaseEstimator):
 
     Examples
     --------
-    >>> import numpy as np, xarray as xr
+    >>> import numpy as np
+    >>> from confusius.xarray import create_voxeldata
     >>> maps = [
-    ...     xr.DataArray(np.random.randn(2, 3, 4), dims=["z", "y", "x"])
+    ...     create_voxeldata(
+    ...         np.random.randn(2, 3, 4),
+    ...         dims=("k", "j", "i"),
+    ...         spacing=(0.4, 0.1, 0.1),
+    ...     )
     ...     for _ in range(10)
     ... ]
     >>> model = SecondLevelModel()
-    >>> model.fit(maps)  # doctest: +SKIP
-    >>> z_map = model.compute_contrast("intercept")  # doctest: +SKIP
+    >>> model.fit(maps)
+    >>> z_map = model.compute_contrast("intercept")
     """
 
     def fit(
@@ -220,8 +225,8 @@ class SecondLevelModel(BaseEstimator):
         ValueError
             If `second_level_input` is empty, if `FirstLevelModel` objects are passed
             without `first_level_contrast`, if a map is not valid VoxelData, if maps
-            have inconsistent spatial shapes or mismatched spatial coordinates, or if
-            `design_matrix` row count does not match the number of inputs.
+            are not on the same voxel grid, or if `design_matrix` row count does not
+            match the number of inputs.
         TypeError
             If `second_level_input` is not a list of `FirstLevelModel` or
             `xarray.DataArray`.
@@ -278,10 +283,10 @@ class SecondLevelModel(BaseEstimator):
         self.design_matrix_: pd.DataFrame = dm
         self._input_attrs: dict[str, object] = intersect_attrs(maps)
 
-        # _resolve_input always canonicalizes maps via ensure_voxeldata, so ref is
+        # _resolve_input always canonicalizes maps via canonicalize_voxeldata, so ref is
         # always VoxelData; an all-True mask on its grid lets compute_contrast
         # reconstruct maps via unmask, matching FirstLevelModel's pattern.
-        self._effective_mask_: xr.DataArray = ensure_voxeldata(
+        self._effective_mask_: xr.DataArray = canonicalize_voxeldata(
             ref.copy(data=np.ones(ref.shape, dtype=bool)), allow_extra_dims=False
         )
 
@@ -324,13 +329,13 @@ class SecondLevelModel(BaseEstimator):
                 m.compute_contrast(first_level_contrast, output_type="effect")
                 for m in second_level_input
             ]
-            maps = [ensure_voxeldata(m, allow_pose=False) for m in maps]
+            maps = [canonicalize_voxeldata(m, allow_pose=False) for m in maps]
             _validate_second_level_maps(maps)
             return maps
 
         if all(isinstance(m, xr.DataArray) for m in second_level_input):
             maps = [m for m in second_level_input if isinstance(m, xr.DataArray)]
-            maps = [ensure_voxeldata(m, allow_pose=False) for m in maps]
+            maps = [canonicalize_voxeldata(m, allow_pose=False) for m in maps]
             _validate_second_level_maps(maps)
             return maps
 

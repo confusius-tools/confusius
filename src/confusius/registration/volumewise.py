@@ -7,14 +7,14 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
+from voxeldata.masks import check_spatial_alignment
 
 from confusius._utils.io import is_h5py_backed
 from confusius.registration._utils import validate_intensity_scaling
 from confusius.registration.diagnostics import RegistrationDiagnostics
 from confusius.registration.motion import create_motion_dataframe
 from confusius.registration.volume import register_volume
-from confusius.validation import ensure_voxeldata
-from confusius.validation.mask import check_spatial_alignment
+from confusius.validation import canonicalize_voxeldata
 
 if TYPE_CHECKING:
     from threading import Event
@@ -170,7 +170,8 @@ def register_volumewise(
     Returns
     -------
     xarray.DataArray
-        Registered data with the same coordinates as input, input attributes,
+        Registered data with the same coordinates as input (a scalar-selected voxel
+        dimension, as in `data.isel(k=0)`, is restored), input attributes,
         and added motion metadata in `attrs["reference_time"]` (the index of the
         frame used as target, or `None` when `fixed` was given) and
         `attrs["motion_params"]`. `motion_params` always carries per-frame
@@ -236,7 +237,7 @@ def register_volumewise(
             "for serial processing."
         )
 
-    data_moved = ensure_voxeldata(
+    data_moved = canonicalize_voxeldata(
         data,
         require_time=True,
         allow_pose=False,
@@ -253,7 +254,7 @@ def register_volumewise(
                 "'fixed' must be a spatial-only VoxelData array without a time "
                 f"dimension; got dims {fixed.dims}."
             )
-        ref_da = ensure_voxeldata(
+        ref_da = canonicalize_voxeldata(
             fixed, require_time=False, allow_pose=False, allow_extra_dims=False
         )
         # Output reuses `data`'s shape and coordinates, so the target must live on
@@ -394,4 +395,9 @@ def register_volumewise(
         # trace, which adds up over long recordings, so it is gated behind the flag.
         result.attrs["registration_diagnostics"] = list(diagnostics)
 
+    # A scalar-selected voxel dimension (e.g. `data.isel(k=0)`) is restored for the
+    # registration and kept in the result, so the input order only applies to the
+    # dimensions the input has. Transposing with `data.dims` alone raised.
+    if set(result.dims) != set(data.dims):
+        return result
     return result.transpose(*data.dims)

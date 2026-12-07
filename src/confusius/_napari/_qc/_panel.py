@@ -283,7 +283,14 @@ class QCPanel(QWidget):
 
                 main_win.resizeDocks([dock], [300], Qt.Orientation.Vertical)
 
-            QTimer.singleShot(200, _resize_dock)
+            # The dock owns the timer, so deleting the dock (closing it, or the
+            # viewer) within the delay also deletes the timer and cancels the resize.
+            # A bare `QTimer.singleShot` still ran it and raised "wrapped C/C++ object
+            # ... has been deleted".
+            resize_timer = QTimer(dock)
+            resize_timer.setSingleShot(True)
+            resize_timer.timeout.connect(_resize_dock)
+            resize_timer.start(200)
         else:
             # Already in a live dock; make sure it's visible.
             parent = self._qc_plots.parent()

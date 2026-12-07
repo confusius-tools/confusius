@@ -20,18 +20,20 @@ import numpy.typing as npt
 import xarray as xr
 from dask.utils import parse_bytes
 from pydantic import ValidationError
-
-from confusius._dims import VOXEL_DIMS, WORLD_DIMS
-from confusius._utils.coordinates import (
+from voxeldata.affine import reindex_voxels
+from voxeldata.coordinates import (
     get_coordinate_spacing_info,
     get_representative_step,
 )
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
+    get_array_spacing,
     get_voxel_to_world_affine,
-    get_voxel_to_world_index_spacing,
     get_voxel_to_world_units,
 )
+
+from confusius._dims import VOXEL_DIMS, WORLD_DIMS
 from confusius._utils.stack import find_stack_level
+from confusius._utils.timing import get_positive_duration
 from confusius.bids import (
     create_bids_slice_timing_from_coordinate,
     create_slice_time_coordinate_from_bids,
@@ -49,8 +51,7 @@ from confusius.timing import (
     convert_time_reference,
     convert_time_units,
 )
-from confusius.validation import ensure_voxeldata
-from confusius.xarray.affine import reindex_voxels
+from confusius.validation import canonicalize_voxeldata
 from confusius.xarray.create import create_voxeldata
 
 if TYPE_CHECKING:
@@ -1299,7 +1300,7 @@ def convert_from_nifti(
         - `"qform"` forces the qform to define the in-memory coordinate geometry.
 
         The non-selected valid header affine is still preserved in
-        `data_array.attrs["affines"]` as a world-to-world transform.
+        `data_array.vd.affines` as a world-to-world transform.
     sidecar : dict[str, Any], optional
         Metadata using fUSI-BIDS field names and units, as returned by
         `convert_to_nifti` or read from a BIDS JSON sidecar. Entries override
@@ -1345,7 +1346,7 @@ def convert_from_nifti(
     >>> img = nib.Nifti1Image(np.random.rand(64, 64, 32).astype(np.float32), np.eye(4))
     >>> da = cf.io.convert_from_nifti(img)
     >>> print(da.dims)
-    ("k", "j", "i")
+    ('k', 'j', 'i')
     """
     import nibabel as nib
 
@@ -1462,6 +1463,7 @@ def convert_from_nifti(
         extra_coords=extra_coords,
         voxel_to_world=voxel_to_world,
         units=units,
+        affines=attrs.pop("affines", None),
         attrs=attrs,
     )
     # With no explicit name, xarray keeps the Dask array's graph key as the name.
@@ -1537,7 +1539,7 @@ def load_nifti(
         - `"qform"` forces the qform to define the in-memory coordinate geometry.
 
         The non-selected valid header affine is still preserved in
-        `data_array.attrs["affines"]` as a world-to-world transform.
+        `data_array.vd.affines` as a world-to-world transform.
 
     Returns
     -------
@@ -1568,10 +1570,10 @@ def load_nifti(
     that should stay chunked and parallel. For larger repeated random-access workloads,
     prefer Zarr or uncompressed `.nii`.
 
-    World-to-world affines are stored in `da.attrs["affines"]`, a dict keyed by
+    World-to-world affines are stored in `da.vd.affines`, a dict keyed by
     affine name. Each value is a 4×4 affine in ConfUSIus `(z, y, x)` convention that
     maps **world coordinates** (as stored in `da.coords`) to world-space
-    coordinates. Apply as `da.attrs["affines"]["world_to_sform"] @ np.array([pz, py,
+    coordinates. Apply as `da.vd.affines["world_to_sform"] @ np.array([pz, py,
     px, 1.0])` to get `[wz, wy, wx, 1]`, where `pz`, `py`, `px` come from
     `da.coords["z"]`, `da.coords["y"]`, `da.coords["x"]` respectively.
 
@@ -1588,12 +1590,12 @@ def load_nifti(
       identity `"world_to_qform"` entry is written.
 
     The primary form's identity entry is what keeps that form recoverable after
-    [`apply`][confusius.xarray.FUSIAffineAccessor.apply] re-anchors the world
+    [`apply`][voxeldata.accessors.VoxelDataAccessor.apply] re-anchors the world
     frame elsewhere: it is re-expressed along with the other entries, so
     [`save_nifti`][confusius.io.save_nifti] can still write the original header form.
-    - If both codes are zero: a warning is emitted, coordinates are built from
-      `pixdim` only (origin 0, step = voxel size), and no `"affines"` entry is
-      stored in `da.attrs`.
+
+    If both codes are zero, a warning is emitted, coordinates are built from `pixdim`
+    only (origin 0, step = voxel size), and `da.vd.affines` stays empty.
 
     Choosing `coordinate_affine="sform"` or `"qform"` *forces* that header affine:
     unlike `"auto"`, there is no fallback to the other form or to `pixdim` when the
@@ -1613,7 +1615,7 @@ def load_nifti(
     >>> import confusius as cf
     >>> da = cf.io.load_nifti("brain.nii.gz")
     >>> print(da.dims)
-    ("time", "k", "j", "i")
+    ('time', 'k', 'j', 'i')
     >>> da = cf.io.load_nifti("brain.nii.gz", coordinate_affine="qform")
     """
     path = check_path(path)
@@ -1696,8 +1698,8 @@ def _infer_frame_acquisition_duration(
     float or None
         Frame acquisition duration in seconds, or `None` when it cannot be inferred.
     """
-    duration = time_attrs.get("volume_acquisition_duration")
-    if isinstance(duration, int | float) and duration > 0:
+    duration = get_positive_duration(time_attrs.get("volume_acquisition_duration"))
+    if duration is not None:
         return float(
             convert_time_units(
                 duration, time_attrs.get("units"), "s", raise_on_unknown=True
@@ -1779,8 +1781,10 @@ def _extract_nifti_slice_timing_metadata(
         slice_time_coord = slice_time_coord.expand_dims("time")
 
     slice_values = slice_time_coord.values
-    slice_duration = slice_time_coord.attrs.get("volume_acquisition_duration")
-    if isinstance(slice_duration, int | float) and slice_duration > 0:
+    slice_duration = get_positive_duration(
+        slice_time_coord.attrs.get("volume_acquisition_duration")
+    )
+    if slice_duration is not None:
         # Apply the reference offset while timestamps and duration share native units.
         slice_values = convert_time_reference(
             slice_values,
@@ -1953,7 +1957,7 @@ def _prepare_data_for_nifti(
 
     data = np.transpose(data, target_order)
 
-    # convert_to_nifti canonicalizes data_array via ensure_voxeldata first, which
+    # convert_to_nifti canonicalizes data_array via canonicalize_voxeldata first, which
     # restores any voxel dim fixed away by a prior scalar isel, so k/j/i are always
     # present here.
     has_time_axis = "time" in current_dims or bool(extras)
@@ -1969,7 +1973,7 @@ def _prepare_data_for_nifti(
 def _get_spatial_spacings(data_array: xr.DataArray) -> list[float]:
     """Return signed spatial spacings for NIfTI header serialization.
 
-    `convert_to_nifti` calls `ensure_voxeldata` before reaching this point, so
+    `convert_to_nifti` calls `canonicalize_voxeldata` before reaching this point, so
     spacing always comes from the `VoxelToWorldIndex`.
 
     Parameters
@@ -1982,7 +1986,7 @@ def _get_spatial_spacings(data_array: xr.DataArray) -> list[float]:
     list[float]
         Signed spatial spacings for the NIfTI `x`, `y`, and `z` axes.
     """
-    voxel_spacings = get_voxel_to_world_index_spacing(data_array)
+    voxel_spacings = get_array_spacing(data_array)
     spacings = [voxel_spacings.get(dim) for dim in reversed(VOXEL_DIMS)]
     return [1.0 if spacing is None else float(spacing) for spacing in spacings]
 
@@ -2109,7 +2113,7 @@ def _resolve_nifti_affine_key(
     Parameters
     ----------
     stored_affines : dict[str, Any]
-        Affines stored in `data_array.attrs["affines"]`.
+        Affines stored in `data_array.vd.affines`.
     form_name : {"qform", "sform"}
         Name of the NIfTI xform field being resolved.
     selected_key : str, optional
@@ -2135,7 +2139,7 @@ def _resolve_nifti_affine_key(
 
     if selected_key is not None:
         raise ValueError(
-            f"{form_name}={selected_key!r} not found in data_array.attrs['affines']."
+            f"{form_name}={selected_key!r} not found in data_array.vd.affines."
         )
 
     return None
@@ -2187,7 +2191,7 @@ def _build_nifti_voxel_to_world_affine(
     validation raises for irregular coordinates, but with a generic message, so
     that case is checked explicitly first for a clear NIfTI-specific error. An
     empty voxel coordinate needs no such check here: `convert_to_nifti` calls
-    `ensure_voxeldata` first, which already rejects zero-length dimensions.
+    `canonicalize_voxeldata` first, which already rejects zero-length dimensions.
     """
     voxel_dims = tuple(dim for dim in VOXEL_DIMS if dim in data_array.dims)
     for dim in voxel_dims:
@@ -2260,7 +2264,7 @@ def _prepare_nifti_xforms(
     Returns
     -------
     stored_affines : dict[str, Any]
-        Affines stored in `data_array.attrs["affines"]`.
+        Affines stored in `data_array.vd.affines`.
     qform_affine : (4, 4) numpy.ndarray
         Final qform affine to write to the NIfTI header.
     sform_affine : (4, 4) numpy.ndarray or None
@@ -2274,7 +2278,7 @@ def _prepare_nifti_xforms(
         Keys from `stored_affines` that were actually written into the NIfTI header and
         should therefore be omitted from `ConfUSIusAffines` in the sidecar.
     """
-    stored_affines: dict[str, Any] = data_array.attrs.get("affines", {})
+    stored_affines = data_array.vd.affines
     selected_keys = {"qform": qform, "sform": sform}
     explicit_codes = {"qform": qform_code, "sform": sform_code}
     default_affine_keys = {
@@ -2387,7 +2391,7 @@ def _validate_affine_matrix(
     affine_array = np.asarray(affine, dtype=float)
     if affine_array.shape != (4, 4):
         raise ValueError(
-            f"data_array.attrs['affines'][{name!r}] must have shape (4, 4), got "
+            f"data_array.vd.affines[{name!r}] must have shape (4, 4), got "
             f"{affine_array.shape}."
         )
 
@@ -2409,9 +2413,9 @@ def _build_nifti_sidecar_metadata(
     timing_metadata : dict[str, Any]
         Timing-related metadata returned by `_build_nifti_timing_metadata`.
     stored_affines : dict[str, Any]
-        Affines stored in `data_array.attrs["affines"]`.
+        Affines stored in `data_array.vd.affines`.
     written_header_affine_keys : set of str
-        Keys from `data_array.attrs["affines"]` that were actually written into the
+        Keys from `data_array.vd.affines` that were actually written into the
         NIfTI qform and/or sform header fields.
 
     Returns
@@ -2588,7 +2592,7 @@ def convert_to_nifti(
         NIfTI format version to use. Version 2 is a simple extension to support
         larger files and arrays with dimension sizes greater than 32,767.
     qform : str, optional
-        Key in `data_array.attrs["affines"]` to write into the NIfTI qform. When not
+        Key in `data_array.vd.affines` to write into the NIfTI qform. When not
         provided, `"world_to_qform"` is used if present; otherwise qform falls back
         to the coordinate-defining voxel geometry (`voxel_to_world`) directly.
 
@@ -2596,7 +2600,7 @@ def convert_to_nifti(
         because the NIfTI qform cannot represent shear. In that case, the geometry is
         written to sform instead.
     sform : str, optional
-        Key in `data_array.attrs["affines"]` to write into the NIfTI sform. When not
+        Key in `data_array.vd.affines` to write into the NIfTI sform. When not
         provided, `"world_to_sform"` is used if present; otherwise sform also falls
         back to `voxel_to_world` directly (like qform), unless disabled via
         `sform_code=0` or `attrs["sform_code"] = 0`.
@@ -2626,8 +2630,11 @@ def convert_to_nifti(
     Raises
     ------
     ValueError
-        If the input is not valid VoxelData, has a `pose` dimension, exceeds NIfTI's
-        dimension limit, or requests an invalid affine or transform code.
+        If the input is not valid VoxelData, has a `pose` dimension or any other
+        geometry dimension (one affine per label), uses world units
+        that a NIfTI header cannot declare (anything but `"m"`, `"mm"`, or `"um"`),
+        exceeds NIfTI's dimension limit, or requests an invalid affine or transform
+        code.
 
     Examples
     --------
@@ -2641,7 +2648,24 @@ def convert_to_nifti(
     ... )
     >>> img, metadata = cf.io.convert_to_nifti(da)
     """
-    data_array = ensure_voxeldata(data_array, allow_pose=False)
+    data_array = canonicalize_voxeldata(data_array, allow_pose=False)
+    geometry_dims = data_array.vd.geometry_dims
+    if geometry_dims:
+        # A NIfTI header holds one affine, so stacked geometry has no faithful
+        # encoding; the header code would otherwise fail on the affine stack.
+        raise ValueError(
+            "A NIfTI file stores a single voxel-to-world affine, but the data has "
+            f"one per label of {geometry_dims!r}. Select a single label first."
+        )
+    world_units = get_voxel_to_world_units(data_array)
+    if world_units not in _CONFUSIUS_TO_NIFTI_SPACE_UNITS:
+        # Without a spatial unit in the header, the file would reload as millimeters
+        # with unchanged numbers, silently rescaling the geometry.
+        raise ValueError(
+            f"NIfTI cannot store world units {world_units!r}; supported units are "
+            f"{sorted(_CONFUSIUS_TO_NIFTI_SPACE_UNITS)}. Convert the array with "
+            '.vd.convert_world_units("mm") first.'
+        )
     data, has_time_axis, extra_dims = _prepare_data_for_nifti(data_array)
     if copy:
         # order="K" keeps the transposed view's Fortran layout, which is also NIfTI's
@@ -2724,7 +2748,7 @@ def save_nifti(
         NIfTI format version to use. Version 2 is a simple extension to support
         larger files and arrays with dimension sizes greater than 32,767.
     qform : str, optional
-        Key in `data_array.attrs["affines"]` to write into the NIfTI qform. When not
+        Key in `data_array.vd.affines` to write into the NIfTI qform. When not
         provided, `"world_to_qform"` is used if present; otherwise qform falls back
         to the coordinate-defining voxel geometry (`voxel_to_world`) directly.
 
@@ -2732,7 +2756,7 @@ def save_nifti(
         because the NIfTI qform cannot represent shear. In that case, the geometry is
         written to sform instead.
     sform : str, optional
-        Key in `data_array.attrs["affines"]` to write into the NIfTI sform. When not
+        Key in `data_array.vd.affines` to write into the NIfTI sform. When not
         provided, `"world_to_sform"` is used if present; otherwise sform also falls
         back to `voxel_to_world` directly (like qform), unless disabled via
         `sform_code=0` or `attrs["sform_code"] = 0`.
@@ -2753,7 +2777,9 @@ def save_nifti(
         If the array is not valid VoxelData, the output extension is unsupported,
         or a `pose` dimension is present without a `{chunk}` template. Also raised
         if the template does not contain exactly one filename placeholder, has no
-        `pose` dimension, or pose labels are not unique non-negative integers.
+        `pose` dimension, or pose labels are not unique non-negative integers, and
+        for any other geometry dimension (one affine per label), since a NIfTI file
+        stores a single affine.
 
     Notes
     -----
@@ -2764,8 +2790,8 @@ def save_nifti(
     and is converted to milliseconds in JSON, including ConfUSIus-prefixed B-mode and
     axial-velocity integration durations. Missing time units default to seconds.
 
-    A warning is issued if spatial dimensions `(x, y, z)` have inconsistent units, as
-    NIfTI only supports a single spatial unit in the `xyzt_units` header field.
+    The array's world units (`.vd.world_units`) are written to the `xyzt_units` header
+    field.
 
     Examples
     --------
@@ -2778,7 +2804,7 @@ def save_nifti(
     ...     spacing=(0.4, 0.1, 0.1),
     ... )
     >>> cf.io.save_nifti(da, "output.nii.gz")
-    >>> da.attrs["affines"] = {"world_to_template": np.eye(4)}
+    >>> da = da.vd.set_affine("world_to_template", np.eye(4))
     >>> cf.io.save_nifti(da, "output.nii.gz", sform="world_to_template")
     """
     path = Path(path)
@@ -2791,7 +2817,7 @@ def save_nifti(
         raise ValueError("Output file must have .nii or .nii.gz extension.")
 
     if chunk_template:
-        data_array = ensure_voxeldata(data_array)
+        data_array = canonicalize_voxeldata(data_array)
         if "pose" not in data_array.dims:
             raise ValueError("A {chunk} filename template requires a 'pose' dimension.")
         pose_labels = data_array.coords["pose"].values
@@ -2800,7 +2826,12 @@ def save_nifti(
             or np.any(pose_labels < 0)
             or np.unique(pose_labels).size != pose_labels.size
         ):
-            raise ValueError("Chunk pose labels must be unique non-negative integers.")
+            raise ValueError(
+                "A {chunk} filename template numbers files by pose label, which "
+                "requires unique non-negative integers, got "
+                f"{pose_labels.tolist()!r}. Relabel the poses with "
+                "`.vd.assign_geometry_coords(pose=[...])` before saving."
+            )
         # Each NIfTI has only one spatial qform/sform and its own timing sidecar.
         for pose in pose_labels:
             save_nifti(
@@ -2813,6 +2844,14 @@ def save_nifti(
                 sform_code=sform_code,
             )
         return
+
+    if isinstance(data_array, xr.DataArray) and "pose" in data_array.dims:
+        # The generic validation error does not say how poses can be saved.
+        raise ValueError(
+            "A NIfTI file holds a single pose, but the DataArray has a 'pose' "
+            "dimension. Use a {chunk} placeholder in the filename to save one file "
+            "per pose, or select a single pose first."
+        )
 
     nifti_img, bids_attrs = convert_to_nifti(
         data_array,
