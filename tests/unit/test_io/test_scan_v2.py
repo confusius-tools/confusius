@@ -532,10 +532,10 @@ class TestLoadScanV2:
 
     def test_affines_for_untranslated_pose(self, scan_v2: xr.DataArray) -> None:
         """A typical coronal pose with no translation gives identity world_to_lab/probe."""
-        assert set(scan_v2.vd.affines) == {"world_to_lab", "world_to_probe"}
-        np.testing.assert_array_equal(scan_v2.vd.affines["world_to_lab"], np.eye(4))
+        assert set(scan_v2.vd.transforms) == {"lab", "probe"}
+        np.testing.assert_array_equal(scan_v2.vd.transforms["lab"], np.eye(4))
         np.testing.assert_allclose(
-            scan_v2.vd.affines["world_to_probe"], np.eye(4), atol=1e-12
+            scan_v2.vd.transforms["probe"], np.eye(4), atol=1e-12
         )
 
     def test_scan_format_attr(self, scan_v2: xr.DataArray) -> None:
@@ -732,7 +732,7 @@ class TestLoadScanV2Acquisition:
 
         ConfUSIus world coordinates for SCAN data are lab space, so probe_to_lab is
         folded into the primary voxel-to-world affine at construction and only its
-        inverse is exposed, as `world_to_probe`. This reconstructs the known local
+        inverse is exposed, as `probe`. This reconstructs the known local
         (pre-fold) affine from the fixture's own voxel-size/depth-origin constants and
         checks probe_to_lab @ local == the loaded primary affine.
         """
@@ -769,7 +769,7 @@ class TestLoadScanV2Acquisition:
             atol=1e-9,
         )
         np.testing.assert_allclose(
-            scan_v2_acq.vd.affines["world_to_probe"],
+            scan_v2_acq.vd.transforms["probe"],
             np.linalg.inv(probe_to_lab),
             atol=1e-9,
         )
@@ -805,9 +805,7 @@ class TestLoadScanV2WithBPS:
         """
         da = load_scan(scan_v2_acq_path, bps_path=bps_path)
         expected = np.linalg.inv(load_bps(bps_path))
-        np.testing.assert_allclose(
-            da.vd.affines["world_to_brain"], expected, atol=1e-12
-        )
+        np.testing.assert_allclose(da.vd.transforms["brain"], expected, atol=1e-12)
 
     def test_implausible_pose_rejected_before_bps(
         self, tmp_path: Path, bps_path: Path

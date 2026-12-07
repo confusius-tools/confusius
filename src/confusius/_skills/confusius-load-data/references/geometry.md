@@ -104,8 +104,9 @@ labels already track the reversal; do not modify the affine again.
 Read geometry through `data.vd.voxel_to_world` and `data.vd.world_units`;
 modify it using `set_voxel_to_world` and `set_world_units`. Do not edit `z/y/x` coordinate
 attributes directly. `set_world_units` only relabels the unit; use
-`data.vd.convert_world_units("mm")` to convert, which rescales the affine and named
-frames. `set_voxel_to_world` drops named frames unless `named_affines` is passed.
+`data.vd.convert_world_units("mm")` to convert, which rescales the affine and
+space transforms. `set_voxel_to_world` drops space transforms unless `transforms` is
+passed.
 
 `data.vd.origin`, `.spacing`, and `.direction` describe the sampled **array-space
 grid**, accounting for voxel-label offsets, strides, and reversals. They may differ from

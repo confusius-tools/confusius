@@ -198,7 +198,7 @@ class TestLoadNifti:
         np.testing.assert_array_equal(
             get_voxel_to_world_affine(actual), get_voxel_to_world_affine(expected)
         )
-        np.testing.assert_array_equal(actual.vd.affines["world_to_sform"], np.eye(4))
+        np.testing.assert_array_equal(actual.vd.transforms["sform"], np.eye(4))
         np.testing.assert_array_equal(actual.pose, ordered)
         assert actual.chunks is not None
         assert max(actual.chunks[0]) == 1
@@ -1014,15 +1014,15 @@ class TestLoadNifti:
         assert "y" in da.coords
         assert "x" in da.coords
         # Qform non-dimension coords are no longer created; only the ConfUSIus-
-        # convention transform is stored in da.vd.affines.
+        # convention transform is stored in da.vd.transforms.
         assert "z_qform" not in da.coords
-        assert "world_to_qform" in da.vd.affines
-        assert da.vd.affines["world_to_qform"].shape == (4, 4)
+        assert "qform" in da.vd.transforms
+        assert da.vd.transforms["qform"].shape == (4, 4)
 
     def test_load_nifti_qform_anchored_to_sform_world_frame(
         self, tmp_path: Path
     ) -> None:
-        """world_to_qform maps the sform-defined world frame, not qform's own.
+        """qform maps the sform-defined world space, not qform's own.
 
         With qform == identity, qform world coordinates equal voxel indices, so
         world_to_qform applied to a world coordinate must recover that voxel's (z,
@@ -1039,7 +1039,7 @@ class TestLoadNifti:
         img.to_filename(nifti_path)
 
         da = load_nifti(nifti_path)
-        A = da.vd.affines["world_to_qform"]
+        A = da.vd.transforms["qform"]
 
         # NIfTI shape is (x=5, y=4, z=3). A is in ConfUSIus (z, y, x) convention.
         x_1d = _world_coord_1d(da, "x")
@@ -1068,10 +1068,10 @@ class TestLoadNifti:
         assert "z_qform" not in da.coords
         # Primary z coord (NIfTI col 2, size 2) should reflect qform spacing of 4.0.
         np.testing.assert_allclose(_world_coord_1d(da, "z"), [0.0, 4.0])
-        # qform is primary, so its entry is identity (world frame == qform frame);
+        # qform is primary, so its entry is identity (world space == qform frame);
         # the invalid sform gets no entry at all.
-        np.testing.assert_array_equal(da.vd.affines["world_to_qform"], np.eye(4))
-        assert "world_to_sform" not in da.vd.affines
+        np.testing.assert_array_equal(da.vd.transforms["qform"], np.eye(4))
+        assert "sform" not in da.vd.transforms
 
     def test_load_nifti_coordinate_affine_sform_forces_sform(
         self, tmp_path: Path
@@ -1093,8 +1093,8 @@ class TestLoadNifti:
             get_voxel_to_world_affine(da)[:3, :3], np.diag([4.0, 3.0, 2.0])
         )
         # sform is primary (identity entry); qform is the distinct secondary.
-        np.testing.assert_array_equal(da.vd.affines["world_to_sform"], np.eye(4))
-        assert "world_to_qform" in da.vd.affines
+        np.testing.assert_array_equal(da.vd.transforms["sform"], np.eye(4))
+        assert "qform" in da.vd.transforms
 
     def test_load_nifti_coordinate_affine_qform_forces_qform(
         self, tmp_path: Path
@@ -1116,15 +1116,15 @@ class TestLoadNifti:
             get_voxel_to_world_affine(da)[:3, :3], np.diag([7.0, 6.0, 5.0])
         )
         # qform is primary (identity entry); sform is the distinct secondary.
-        np.testing.assert_array_equal(da.vd.affines["world_to_qform"], np.eye(4))
-        assert "world_to_sform" in da.vd.affines
+        np.testing.assert_array_equal(da.vd.transforms["qform"], np.eye(4))
+        assert "sform" in da.vd.transforms
 
     def test_load_nifti_rotated_affine_voxel_to_world(self, tmp_path: Path) -> None:
         """A rotated sform composes fully into `voxel_to_world` (no decomposition).
 
         The voxel-to-world index represents rotations exactly, so the sform's 90°
         rotation (mapping voxel x->world y, voxel y->world -x) is not dropped into
-        a residual "world_to_sform" entry -- it lands directly in
+        a residual "sform" entry -- it lands directly in
         `voxel_to_world`, and the primary sform's own entry is identity.
         """
         # 90° rotation around z maps x→y, y→-x with spacing [2, 3, 4].
@@ -1152,7 +1152,7 @@ class TestLoadNifti:
         np.testing.assert_allclose(
             get_voxel_to_world_affine(da), expected_voxel_to_world
         )
-        np.testing.assert_array_equal(da.vd.affines["world_to_sform"], np.eye(4))
+        np.testing.assert_array_equal(da.vd.transforms["sform"], np.eye(4))
 
     def test_load_nifti_sheared_affine_correct_spacing(self, tmp_path: Path) -> None:
         """Sheared affine uses decompose44 spacings, not (wrong) column norms."""
@@ -1234,7 +1234,7 @@ class TestLoadNifti:
             da = load_nifti(nifti_path)
 
         # No affines stored — neither sform/qform code nor affines dict.
-        assert not da.vd.affines
+        assert not da.vd.transforms
         assert "sform_code" not in da.attrs
         assert "qform_code" not in da.attrs
         # Coordinates built from pixdim only: origin 0, step = voxel size.
@@ -1542,14 +1542,14 @@ class TestLoadNifti:
 
         da = load_nifti(nifti_path)
 
-        assert bool(da.vd.affines)
-        assert "bspline_initialization" in da.vd.affines
+        assert bool(da.vd.transforms)
+        assert "bspline_initialization" in da.vd.transforms
         np.testing.assert_allclose(
-            da.vd.affines["bspline_initialization"], extra_affine
+            da.vd.transforms["bspline_initialization"], extra_affine
         )
         # The secondary NIfTI header affine (qform, since sform is primary) must
         # still be present alongside the sidecar entry.
-        assert "world_to_qform" in da.vd.affines
+        assert "qform" in da.vd.transforms
 
     def test_load_nifti_invalid_sidecar_warns(self, tmp_path: Path) -> None:
         """Loading warns when the sidecar violates fUSI-BIDS validation rules."""
@@ -1807,7 +1807,7 @@ class TestSaveNifti:
         """Invalid named geometry is rejected before it can reach a saver."""
         da = sample_voxeldata_3d.drop_vars("time")
         with pytest.raises(ValueError, match="must have shape"):
-            da.vd.set_affine("world_to_qform", np.zeros((3, 3)))
+            da.vd.set_transform("qform", np.zeros((3, 3)))
 
     def test_save_rejects_pose_dimension(
         self, tmp_path, sample_voxeldata_3dt_pose
@@ -2367,8 +2367,8 @@ class TestSaveNifti:
         da = sample_voxeldata_3d.drop_vars("time").copy()
         da.vd.set_voxel_to_world(
             da.vd.voxel_to_world,
-            named_affines={
-                "world_to_template": np.array(
+            transforms={
+                "template": np.array(
                     [
                         [1.0, 0.0, 0.0, 4.0],
                         [0.0, 1.0, 0.0, 5.0],
@@ -2387,7 +2387,7 @@ class TestSaveNifti:
         with open(sidecar_path) as f:
             sidecar = json.load(f)
 
-        assert sidecar["ConfUSIusAffines"]["world_to_template"] == [
+        assert sidecar["ConfUSIusAffines"]["template"] == [
             [1.0, 0.0, 0.0, 4.0],
             [0.0, 1.0, 0.0, 5.0],
             [0.0, 0.0, 1.0, 6.0],
@@ -2425,10 +2425,10 @@ class TestSaveNifti:
         da = sample_voxeldata_3d.drop_vars("time").copy()
         da.vd.set_voxel_to_world(
             da.vd.voxel_to_world,
-            named_affines={
-                "world_to_template": template_affine,
-                "world_to_scanner": scanner_affine,
-                "world_to_lab": lab_affine,
+            transforms={
+                "template": template_affine,
+                "scanner": scanner_affine,
+                "lab": lab_affine,
             },
             inplace=True,
         )
@@ -2437,8 +2437,8 @@ class TestSaveNifti:
         save_nifti(
             da,
             output_path,
-            sform="world_to_template",
-            qform="world_to_scanner",
+            sform="template",
+            qform="scanner",
         )
 
         sidecar_path = tmp_path / "selected_affines.json"
@@ -2446,7 +2446,7 @@ class TestSaveNifti:
             sidecar = json.load(f)
 
         assert sidecar["ConfUSIusAffines"] == {
-            "world_to_lab": [
+            "lab": [
                 [1.0, 0.0, 0.0, -1.0],
                 [0.0, 1.0, 0.0, -2.0],
                 [0.0, 0.0, 1.0, -3.0],
@@ -2472,7 +2472,7 @@ class TestSaveNifti:
                 "y": np.arange(3, dtype=float),
                 "x": np.arange(2, dtype=float),
             },
-            affines={"world_to_qform": qform_affine},
+            transforms={"qform": qform_affine},
             attrs={},
         )
 
@@ -2483,7 +2483,7 @@ class TestSaveNifti:
         with open(sidecar_path) as f:
             sidecar = json.load(f)
 
-        assert sidecar["ConfUSIusAffines"]["world_to_qform"] == [
+        assert sidecar["ConfUSIusAffines"]["qform"] == [
             [1.0, 0.0, 0.0, 4.0],
             [0.0, 1.0, 0.0, 5.0],
             [0.0, 0.0, 1.0, 6.0],
@@ -3148,21 +3148,21 @@ class TestSaveNifti:
                 "y": np.arange(3) * 1.0,
                 "x": np.arange(2) * 1.0,
             },
-            affines={
-                "world_to_qform": different_affine,
-                "world_to_template": selected_affine,
+            transforms={
+                "qform": different_affine,
+                "template": selected_affine,
             },
             attrs={},
         )
         output_path = tmp_path / "selected_qform.nii.gz"
-        save_nifti(da, output_path, qform="world_to_template")
+        save_nifti(da, output_path, qform="template")
 
         loaded = nib.nifti1.Nifti1Image.from_filename(output_path)
         q = loaded.header.get_qform()
         np.testing.assert_allclose(q[:3, :3], np.eye(3), atol=1e-6)
 
     def test_default_qform_key_from_attrs_used_when_no_kwarg(self, tmp_path):
-        """When `qform` is omitted, `world_to_qform` is used if present."""
+        """When `qform` is omitted, `qform` is used if present."""
         data = np.zeros((4, 3, 2), dtype=np.float32)
         world_to_qform = np.eye(4)
         da = _create_nifti_voxeldata(
@@ -3173,7 +3173,7 @@ class TestSaveNifti:
                 "y": np.arange(3) * 3.0,
                 "x": np.arange(2) * 3.0,
             },
-            affines={"world_to_qform": world_to_qform},
+            transforms={"qform": world_to_qform},
             attrs={},
         )
         output_path = tmp_path / "default_qform_key.nii.gz"
@@ -3203,7 +3203,7 @@ class TestSaveNifti:
                 "y": np.arange(3) * 1.0,
                 "x": np.arange(2) * 1.0,
             },
-            affines={"world_to_qform": sheared_affine},
+            transforms={"qform": sheared_affine},
             attrs={},
         )
         output_path = tmp_path / "sheared_qform_promoted.nii.gz"
@@ -3257,9 +3257,9 @@ class TestSaveNifti:
                 "y": np.arange(3) * 1.0,
                 "x": np.arange(2) * 1.0,
             },
-            affines={
-                "world_to_qform": sheared_affine,
-                "world_to_template": world_to_template,
+            transforms={
+                "qform": sheared_affine,
+                "template": world_to_template,
             },
             attrs={},
         )
@@ -3267,7 +3267,7 @@ class TestSaveNifti:
         with pytest.warns(
             UserWarning, match="sform is already used for a different affine"
         ):
-            save_nifti(da, output_path, sform="world_to_template")
+            save_nifti(da, output_path, sform="template")
 
         loaded = nib.nifti1.Nifti1Image.from_filename(output_path)
         assert loaded.header.get_qform(coded=True)[1] == 0
@@ -3279,7 +3279,7 @@ class TestSaveNifti:
         with open(sidecar_path) as f:
             sidecar = json.load(f)
         np.testing.assert_allclose(
-            sidecar["ConfUSIusAffines"]["world_to_qform"], sheared_affine.tolist()
+            sidecar["ConfUSIusAffines"]["qform"], sheared_affine.tolist()
         )
 
     def test_named_sform_sets_sform_code(self, tmp_path):
@@ -3294,11 +3294,11 @@ class TestSaveNifti:
                 "y": np.arange(3) * 2.0,
                 "x": np.arange(2) * 2.0,
             },
-            affines={"world_to_template": world_to_sform},
+            transforms={"template": world_to_sform},
             attrs={},
         )
         output_path = tmp_path / "named_sform.nii.gz"
-        save_nifti(da, output_path, sform="world_to_template")
+        save_nifti(da, output_path, sform="template")
 
         loaded = nib.nifti1.Nifti1Image.from_filename(output_path)
         assert loaded.header.get_sform(coded=True)[1] == 2
@@ -3315,11 +3315,11 @@ class TestSaveNifti:
                 "y": np.arange(3) * 1.0,
                 "x": np.arange(2) * 1.0,
             },
-            affines={"world_to_sform": world_to_sform},
+            transforms={"sform": world_to_sform},
             attrs={"sform_code": 1},
         )
         output_path = tmp_path / "sform_code_override.nii.gz"
-        save_nifti(da, output_path, sform="world_to_sform", sform_code=2)
+        save_nifti(da, output_path, sform="sform", sform_code=2)
 
         loaded = nib.nifti1.Nifti1Image.from_filename(output_path)
         assert loaded.header.get_sform(coded=True)[1] == 2
@@ -3355,7 +3355,7 @@ class TestSaveNifti:
                 "y": np.arange(3) * 1.0,
                 "x": np.arange(2) * 1.0,
             },
-            affines={"world_to_sform": world_to_sform},
+            transforms={"sform": world_to_sform},
             attrs={"qform_code": 2, "sform_code": 2},
         )
         output_path = tmp_path / "codes_from_attrs.nii.gz"
@@ -3376,20 +3376,18 @@ class TestSaveNifti:
                 "y": np.arange(3) * 1.0,
                 "x": np.arange(2) * 1.0,
             },
-            affines={"world_to_template": np.eye(4)},
+            transforms={"template": np.eye(4)},
             attrs={},
         )
 
         with pytest.raises(
             ValueError,
-            match=r"qform='world_to_scanner' not found in data_array\.vd\.affines",
+            match=r"qform='scanner' not found in data_array\.vd\.transforms",
         ):
-            save_nifti(
-                da, tmp_path / "invalid_qform_key.nii.gz", qform="world_to_scanner"
-            )
+            save_nifti(da, tmp_path / "invalid_qform_key.nii.gz", qform="scanner")
 
     def test_no_sform_kwarg_falls_back_to_voxel_to_world(self, tmp_path):
-        """Without `sform=` and no attrs `world_to_sform`, sform still gets
+        """Without `sform=` and no attrs `sform`, sform still gets
         written -- falling back to `voxel_to_world` directly with code=2
         (ALIGNED_ANAT), same as qform's own fallback."""
         data = np.zeros((4, 3, 2), dtype=np.float32)
@@ -3915,7 +3913,7 @@ class TestRoundtrip:
         )
 
     def test_roundtrip_qform_after_apply_affine_with_singleton_dim(self, tmp_path):
-        """Applying `world_to_qform` before saving still round-trips the qform.
+        """Applying `qform` before saving still round-trips the qform.
 
         Regression (#244): the scan has a singleton spatial axis, whose saved
         spacing cannot come from coordinate steps and falls back to the
@@ -3923,8 +3921,8 @@ class TestRoundtrip:
         the coordinates, otherwise the saved qform carries the stale voxel size
         on that axis.
 
-        Sform (primary here) starts with an identity `world_to_sform` entry, which
-        `apply_affine` re-expresses against the new qform-anchored world frame, so
+        Sform (primary here) starts with an identity `sform` entry, which
+        `apply_affine` re-expresses against the new qform-anchored world space, so
         both header forms survive the round trip.
         """
         sform = np.diag([2.0, 3.0, 4.0, 1.0])
@@ -3939,7 +3937,7 @@ class TestRoundtrip:
         img.to_filename(in_path)
 
         da = load_nifti(in_path)
-        da = apply_affine(da, da.vd.affines["world_to_qform"])
+        da = apply_affine(da, da.vd.transforms["qform"])
         out_path = tmp_path / "out.nii.gz"
         save_nifti(da, out_path)
         reloaded = nib.nifti1.Nifti1Image.from_filename(out_path)
@@ -3952,9 +3950,9 @@ class TestRoundtrip:
         )
 
     def test_roundtrip_qform_after_applying_added_sform_key(self, tmp_path):
-        """Applying a user-added `world_to_sform` by key keeps the original qform.
+        """Applying a user-added `sform` by key keeps the original qform.
 
-        Regression (#397): a qform-only file gets a `world_to_sform` entry, which is
+        Regression (#397): a qform-only file gets a `sform` entry, which is
         then applied in place. The saved header must still carry the original qform
         (code preserved) alongside the new sform.
         """
@@ -3971,8 +3969,8 @@ class TestRoundtrip:
         world_to_sform = np.eye(4)
         world_to_sform[0, 1] = 0.3
         world_to_sform[:3, 3] = [1.0, 2.0, 3.0]
-        da.vd.set_affine("world_to_sform", world_to_sform, inplace=True)
-        da.vd.apply("world_to_sform", inplace=True)
+        da.vd.set_transform("sform", world_to_sform, inplace=True)
+        da.vd.apply("sform", inplace=True)
         out_path = tmp_path / "out.nii.gz"
         save_nifti(da, out_path)
         reloaded = nib.nifti1.Nifti1Image.from_filename(out_path)

@@ -20,7 +20,9 @@ def test_constructor_forwards_ordered_geometry_dependencies(
     validate_voxeldata(data)
     canonical = canonicalize_voxeldata(data.isel(j=1))
     assert canonical.vd.geometry_dims == ("time", "view")
-    np.testing.assert_array_equal(canonical.vd.affines["lab"], data.vd.affines["lab"])
+    np.testing.assert_array_equal(
+        canonical.vd.transforms["lab"], data.vd.transforms["lab"]
+    )
     np.testing.assert_allclose(
         canonical.isel(time=2, view=1).z.squeeze("j"), data.isel(time=2, view=1, j=1).z
     )
@@ -68,7 +70,9 @@ def test_zarr_roundtrip_preserves_named_geometry_axes(
     assert restored.vd.geometry_dims == ("time", dim)
     np.testing.assert_array_equal(restored.transpose(*data.dims).values, data.values)
     np.testing.assert_allclose(restored.vd.voxel_to_world, data.vd.voxel_to_world)
-    np.testing.assert_array_equal(restored.vd.affines["lab"], data.vd.affines["lab"])
+    np.testing.assert_array_equal(
+        restored.vd.transforms["lab"], data.vd.transforms["lab"]
+    )
     assert restored.time.attrs == data.time.attrs
     assert "voxel_to_world_geometry_dims" not in restored.attrs
     np.testing.assert_allclose(
@@ -102,7 +106,7 @@ def test_named_multiaxis_timestamps_roundtrip(
         i=source.i,
         voxel_to_world=source.vd.voxel_to_world,
         geometry_dims=source.vd.geometry_dims,
-        affines=source.vd.affines,
+        transforms=source.vd.transforms,
         volume_acquisition_duration=duration,
     )
     assert data.vd.geometry_dims == ("time", "view")
@@ -122,7 +126,9 @@ def test_named_multiaxis_timestamps_roundtrip(
     )
     assert restored.time.attrs == data.time.attrs
     assert restored.vd.geometry_dims == data.vd.geometry_dims
-    np.testing.assert_array_equal(restored.vd.affines["lab"], data.vd.affines["lab"])
+    np.testing.assert_array_equal(
+        restored.vd.transforms["lab"], data.vd.transforms["lab"]
+    )
     np.testing.assert_array_equal(restored.transpose(*data.dims).values, data.values)
 
 
@@ -149,8 +155,8 @@ def test_zarr_affine_stack_requires_dependency_metadata(
     raw = data.drop_vars(["z", "y", "x"])
     raw.attrs = {
         "voxel_to_world": data.vd.voxel_to_world.tolist(),
-        "voxel_to_world_named_affines": {
-            name: value.tolist() for name, value in data.vd.affines.items()
+        "voxel_to_world_named_transforms": {
+            name: value.tolist() for name, value in data.vd.transforms.items()
         },
     }
     path = tmp_path / "missing-dependencies.zarr"

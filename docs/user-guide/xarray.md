@@ -336,7 +336,7 @@ covers geometry, extraction, and reconstruction:
 | Accessor | Description |
 |---|---|
 | `.vd.spacing`, `.vd.origin`, `.vd.direction`, `.vd.voxel_to_world`, `.vd.bounding_box`, `.vd.geometry_center` | [Read the geometry](#reading-geometry) of the voxel grid. |
-| `.vd.affines`, `.vd.set_affine`, `.vd.remove_affine`, `.vd.apply`, `.vd.get_relative_affine` | Manage [named reference frames](#reference-frames) and switch world space. |
+| `.vd.transforms`, `.vd.set_transform`, `.vd.remove_transform`, `.vd.apply`, `.vd.get_relative_transform` | Manage [reference spaces](#reference-spaces) and switch world space. |
 | `.vd.translate`, `.vd.rotate`, `.vd.zoom`, `.vd.flip`, `.vd.set_voxel_to_world` | [Move the grid](#world-space-transforms-without-resampling) without resampling. |
 | `.vd.reindex_voxels`, `.vd.reindex_voxels_like` | [Rebase voxel labels](#rebasing-voxel-coordinates-to-dense-positions). |
 | `.vd.world_units`, `.vd.convert_world_units`, `.vd.geometry_dims`, `.vd.assign_geometry_coords` | [Units and geometry labels](#units-and-geometry-labels). |
@@ -432,37 +432,37 @@ fewer than two timestamps, and never substitutes the acquisition duration. The
 example recording is such a case: its time steps vary between 0.300 and 0.387 s, so
 `pwd.vd.dt` is `None`. For a pose-dependent `time`, select a pose first.
 
-### Reference Frames
+### Reference spaces
 
-Named affines relating the world space to [reference
-spaces](voxeldata.md#reference-spaces) are read from `.vd.affines` and managed with
-[`set_affine`][voxeldata.accessors.VoxelDataAccessor.set_affine] and
-[`remove_affine`][voxeldata.accessors.VoxelDataAccessor.remove_affine].
+Space transforms mapping the world space to [reference
+spaces](voxeldata.md#reference-spaces) are read from `.vd.transforms` and managed with
+[`set_transform`][voxeldata.accessors.VoxelDataAccessor.set_transform] and
+[`remove_transform`][voxeldata.accessors.VoxelDataAccessor.remove_transform].
 [`apply`][voxeldata.accessors.VoxelDataAccessor.apply] re-expresses the world
-coordinates through an affine—either a `(4, 4)` array, or the name of a frame stored
-in `.vd.affines`, which then [becomes the world
+coordinates through an affine—either a `(4, 4)` array, or the name of a space whose transform is stored
+in `.vd.transforms`, which then [becomes the world
 space](voxeldata.md#switching-world-spaces):
 
 ```python
-list(pwd.vd.affines)
-# ['world_to_qform']
+list(pwd.vd.transforms)
+# ['qform']
 
-# By name: the "world_to_qform" reference space becomes the world space.
-in_qform = pwd.vd.apply("world_to_qform")
+# By name: the "qform" reference space becomes the world space.
+in_qform = pwd.vd.apply("qform")
 
 # By array: apply an arbitrary (4, 4) world-space affine directly.
 shifted = pwd.vd.apply(my_affine)
 
-# Add a frame of your own.
-pwd = pwd.vd.set_affine("world_to_lab", world_to_lab)
+# Add a space of your own.
+pwd = pwd.vd.set_transform("lab", world_to_lab)
 ```
 
-To compute the affine relating two DataArrays' world spaces through a frame they both
-carry (e.g. a shared `"world_to_lab"` from two poses of the same acquisition), use
-[`get_relative_affine`][voxeldata.accessors.VoxelDataAccessor.get_relative_affine]:
+To compute the affine relating two DataArrays' world spaces through a space they both
+carry (e.g. a shared `"lab"` from two poses of the same acquisition), use
+[`get_relative_transform`][voxeldata.accessors.VoxelDataAccessor.get_relative_transform]:
 
 ```python
-moving_to_fixed = moving.vd.get_relative_affine(fixed, via="world_to_lab")
+moving_to_fixed = moving.vd.get_relative_transform(fixed, via="lab")
 ```
 
 It raises `KeyError` when either array lacks the frame and `ValueError` when their
@@ -480,7 +480,7 @@ flipped = pwd.vd.flip("x")
 ```
 
 Only geometry changes: samples, voxel labels, and lazy signal data are untouched.
-Named frames are re-expressed in the new world frame. Rotation, zoom, and flip
+Space transforms are re-expressed in the new world space. Rotation, zoom, and flip
 use the center of the box enclosing all grids by default. Pass `center="origin"`
 for the first sampled voxel (select geometry dimensions first), an explicit
 world `(z, y, x)` point, or an axis-keyed mapping such as `.vd.origin` or
@@ -495,8 +495,8 @@ example](../examples/_built/io/transforms_101.md) for geometric intuition.
 To replace a DataArray's voxel-to-world geometry outright (e.g. after computing a new
 affine by hand), use
 [`set_voxel_to_world`][voxeldata.accessors.VoxelDataAccessor.set_voxel_to_world]. It
-drops the named frames, with a warning, unless they are passed again through
-`named_affines`:
+drops the space transforms, with a warning, unless they are passed again through
+`transforms`:
 
 ```python
 pwd = pwd.vd.set_voxel_to_world(new_voxel_to_world)
@@ -547,7 +547,7 @@ aligned = data.vd.reindex_voxels_like(reference)
 
 Arrays in different [world units](voxeldata.md#world-units) cannot be combined.
 [`convert_world_units`][voxeldata.accessors.VoxelDataAccessor.convert_world_units]
-converts one of them, rescaling its affine and named frames:
+converts one of them, rescaling its affine and space transforms:
 
 ```python
 pwd_um = pwd.vd.convert_world_units("um")

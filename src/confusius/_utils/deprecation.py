@@ -31,7 +31,7 @@ def warn_deprecated(old: str, new: str, *, removed_in: str) -> None:
 
 
 def move_legacy_affines_attr(data: xr.DataArray) -> xr.DataArray:
-    """Move named frames from the legacy `attrs["affines"]` onto the VoxelData index.
+    """Move space transforms from the legacy `attrs["affines"]` onto the VoxelData index.
 
     Parameters
     ----------
@@ -53,14 +53,14 @@ def move_legacy_affines_attr(data: xr.DataArray) -> xr.DataArray:
     if "affines" not in data.attrs:
         return data
     warn_deprecated(
-        'Storing named frames in attrs["affines"]',
-        ".vd.set_affine()",
+        'Storing space transforms in attrs["affines"]',
+        ".vd.set_transform()",
         removed_in="0.12.0",
     )
     legacy = data.attrs["affines"]
     result = data.copy(deep=False)
     result.attrs = {k: v for k, v in data.attrs.items() if k != "affines"}
     for name, affine in legacy.items():
-        if name not in result.vd.affines:
-            result = result.vd.set_affine(name, affine)
+        if name not in result.vd.transforms:
+            result = result.vd.set_transform(name, affine)
     return result

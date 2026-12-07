@@ -282,7 +282,7 @@ def save_atlas(ds: xr.Dataset, path: str | Path, **kwargs: Any) -> None:
         to_save = to_save.assign_coords(component=np.arange(to_save.sizes["component"]))
 
     # An atlas is a VoxelData Dataset: its variables share one grid, so VoxelData
-    # stores the geometry and named frames as metadata on each of them rather than as
+    # stores the geometry and space transforms as metadata on each of them rather than as
     # dense z/y/x coordinate arrays, and converts numpy-valued attributes (such as an
     # affine `world_to_base`) to JSON. Write the store first (the path must not exist
     # yet), then copy the mesh files into its meshes/ subdirectory.

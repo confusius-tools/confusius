@@ -35,7 +35,7 @@ icon: lucide/images
     Moving, fixed, and transform arrays must use the same
     [world units](voxeldata.md#world-units): convert one with
     `.vd.convert_world_units()` first. B-spline transforms keep their affine
-    initialization in `.vd.affines["bspline_initialization"]`.
+    initialization in `.vd.transforms["bspline_initialization"]`.
 
     Please refer to the [API Reference](../api/registration.md)
     for more information.

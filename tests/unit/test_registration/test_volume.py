@@ -557,12 +557,12 @@ class TestRegisterVolumeOutput:
         fixed = sample_voxeldata_2d_registration.copy()
         moving.vd.set_voxel_to_world(
             moving.vd.voxel_to_world,
-            named_affines={"world_to_lab": np.diag([2.0, 2.0, 1.0, 1.0])},
+            transforms={"lab": np.diag([2.0, 2.0, 1.0, 1.0])},
             inplace=True,
         )
         fixed.vd.set_voxel_to_world(
             fixed.vd.voxel_to_world,
-            named_affines={"world_to_lab": np.diag([3.0, 3.0, 1.0, 1.0])},
+            transforms={"lab": np.diag([3.0, 3.0, 1.0, 1.0])},
             inplace=True,
         )
 
@@ -575,8 +575,8 @@ class TestRegisterVolumeOutput:
 
         assert "registration" not in result.attrs
         assert_allclose(
-            result.vd.affines["world_to_lab"],
-            fixed.vd.affines["world_to_lab"],
+            result.vd.transforms["lab"],
+            fixed.vd.transforms["lab"],
         )
 
     def test_resample_true_inherits_fixed_voxel_to_world_geometry(self):
@@ -1598,7 +1598,9 @@ class TestInitialization:
         )
         assert diagnostics.status == "completed"
         assert isinstance(bspline_tx, xr.DataArray)
-        assert_array_equal(bspline_tx.vd.affines["bspline_initialization"], pre_affine)
+        assert_array_equal(
+            bspline_tx.vd.transforms["bspline_initialization"], pre_affine
+        )
 
     def test_bspline_without_affine_initialization_has_no_pre_affine(
         self, sample_voxeldata_2d_registration
@@ -1613,7 +1615,7 @@ class TestInitialization:
             learning_rate=0.1,
         )
         assert isinstance(bspline_tx, xr.DataArray)
-        affines = bspline_tx.vd.affines
+        affines = bspline_tx.vd.transforms
         assert "bspline_initialization" not in affines
 
     @pytest.mark.filterwarnings(
@@ -2335,12 +2337,12 @@ class TestResampleLike:
         reference = sample_voxeldata_2d_registration.copy()
         moving.vd.set_voxel_to_world(
             moving.vd.voxel_to_world,
-            named_affines={"world_to_lab": np.diag([2.0, 2.0, 1.0, 1.0])},
+            transforms={"lab": np.diag([2.0, 2.0, 1.0, 1.0])},
             inplace=True,
         )
         reference.vd.set_voxel_to_world(
             reference.vd.voxel_to_world,
-            named_affines={"world_to_lab": np.diag([3.0, 3.0, 1.0, 1.0])},
+            transforms={"lab": np.diag([3.0, 3.0, 1.0, 1.0])},
             inplace=True,
         )
 
@@ -2348,8 +2350,8 @@ class TestResampleLike:
 
         assert "registration" not in result.attrs
         assert_allclose(
-            result.vd.affines["world_to_lab"],
-            reference.vd.affines["world_to_lab"],
+            result.vd.transforms["lab"],
+            reference.vd.transforms["lab"],
         )
 
     def test_inherits_reference_voxel_to_world_geometry(self):

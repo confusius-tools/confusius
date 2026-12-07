@@ -25,7 +25,7 @@ spatial calibration. Do not infer the DAT format from its extension alone. Check
 `confusius.io` for additional loaders.
 
 Zarr atlases and per-pose recordings written before ConfUSIus 0.11 fail to load, and
-other recordings holding named frames load without them, with a warning. Do not patch
+other recordings holding space transforms load without them, with a warning. Do not patch
 their metadata by hand: run the metadata migration script linked from the 0.11.0
 changelog.
 

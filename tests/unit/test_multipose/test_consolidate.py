@@ -155,27 +155,27 @@ class TestConsolidatePoses:
         _assert_world_positions_preserved(da, result)
 
     def test_constant_per_grid_frame_collapses_to_shared_frame(self) -> None:
-        """An identical world frame on every grid remains valid after merging."""
+        """An identical world space on every grid remains valid after merging."""
         da, _ = _make_rotated_sweep()
         frame = np.eye(4)
         frame[:3, 3] = [5.0, -2.0, 1.0]
         frames = np.broadcast_to(frame, (da.sizes["pose"], 4, 4)).copy()
-        da = da.vd.set_affine("world_to_shared", frames)
+        da = da.vd.set_transform("shared", frames)
 
         result = consolidate_poses(da)
 
-        np.testing.assert_array_equal(result.vd.affines["world_to_shared"], frame)
+        np.testing.assert_array_equal(result.vd.transforms["shared"], frame)
 
     def test_scan_affines_pass_through(self, scan_3d: xr.DataArray) -> None:
         """Consolidation keeps the single (4, 4) SCAN affines unchanged.
 
-        `world_to_lab` and `world_to_probe` are not per-pose stacks, so they are not
+        `lab` and `probe` are not per-pose stacks, so they are not
         re-linked to the consolidated primary geometry.
         """
         result = consolidate_poses(scan_3d)
-        assert set(result.vd.affines) == {"world_to_lab", "world_to_probe"}
-        for key, value in scan_3d.vd.affines.items():
-            np.testing.assert_array_equal(result.vd.affines[key], value)
+        assert set(result.vd.transforms) == {"lab", "probe"}
+        for key, value in scan_3d.vd.transforms.items():
+            np.testing.assert_array_equal(result.vd.transforms[key], value)
 
     def test_4dscan_updates_time_coord_from_pose_timing(
         self, scan_4d: xr.DataArray
@@ -317,13 +317,13 @@ class TestConsolidatePoses:
         treating it as a per-pose-linked affine.
         """
         da = load_scan(scan_3d_path, bps_path=bps_path)
-        world_to_brain = da.vd.affines["world_to_brain"]
+        world_to_brain = da.vd.transforms["brain"]
         assert np.asarray(world_to_brain).shape == (4, 4)
 
         result = consolidate_poses(da)
 
         np.testing.assert_allclose(
-            result.vd.affines["world_to_brain"], world_to_brain, rtol=1e-10
+            result.vd.transforms["brain"], world_to_brain, rtol=1e-10
         )
 
     def test_unlinked_extra_per_pose_affine_raises(self, scan_3d: xr.DataArray) -> None:
@@ -336,10 +336,10 @@ class TestConsolidatePoses:
         # `link @ probe_to_lab` cannot reproduce the perturbed pose.
         unlinked = ptl.copy()
         unlinked[1, :3, 3] += np.array([0.5, 0.0, 0.0])
-        scan_3d.vd.set_affine("world_to_unlinked", unlinked, inplace=True)
+        scan_3d.vd.set_transform("unlinked", unlinked, inplace=True)
 
         with pytest.raises(
-            ValueError, match="Cannot consolidate pose-dependent named affine"
+            ValueError, match="Cannot consolidate pose-dependent space transform"
         ):
             consolidate_poses(scan_3d)
 
@@ -347,12 +347,12 @@ class TestConsolidatePoses:
         """A static `(4, 4)` affine is carried through consolidation unchanged."""
         static = np.eye(4, dtype=np.float64)
         static[:3, 3] = [1.0, 2.0, 3.0]
-        scan_3d.vd.set_affine("world_to_static", static, inplace=True)
+        scan_3d.vd.set_transform("static", static, inplace=True)
 
         result = consolidate_poses(scan_3d)
 
-        assert "world_to_static" in result.vd.affines
-        np.testing.assert_array_equal(result.vd.affines["world_to_static"], static)
+        assert "static" in result.vd.transforms
+        np.testing.assert_array_equal(result.vd.transforms["static"], static)
 
     def test_no_pose_dim_raises(self, scan_2d: xr.DataArray) -> None:
         """consolidate_poses raises ValueError when there is no pose dimension."""
@@ -461,8 +461,8 @@ class TestConsolidatePoses:
         """Consolidating around a secondary affine requires rebasing onto it first.
 
         consolidate_poses always reads positions from primary (index-based)
-        geometry. To consolidate around a different, secondary named affine
-        linked in attrs["affines"] (e.g. "world_to_brain" alongside a primary
+        geometry. To consolidate around a different, secondary space transform
+        linked in attrs["affines"] (e.g. "brain" alongside a primary
         "probe_to_lab"-equivalent index) rather than the current primary,
         `.vd.apply(<key>)` rebases the primary index onto it first,
         giving the same consolidated result as data whose primary geometry was
@@ -492,16 +492,18 @@ class TestConsolidatePoses:
             dims=["pose", "k", "j", "i"],
             pose=np.arange(npose),
             voxel_to_world=np.stack([spacing_diag] * npose),
-            affines={"my_affine": translations},
+            transforms={"my_affine": translations},
             attrs={},
         )
 
         result_primary = consolidate_poses(da_primary)
         result_rebased = consolidate_poses(da_secondary.vd.apply("my_affine"))
         np.testing.assert_array_equal(result_primary.values, result_rebased.values)
-        # The applied key stays as identity: the consolidated world frame still is
+        # The applied key stays as identity: the consolidated world space still is
         # the "my_affine" space.
-        np.testing.assert_array_equal(result_rebased.vd.affines["my_affine"], np.eye(4))
+        np.testing.assert_array_equal(
+            result_rebased.vd.transforms["my_affine"], np.eye(4)
+        )
         np.testing.assert_array_equal(
             result_primary.coords["k"].values, result_rebased.coords["k"].values
         )

@@ -59,7 +59,7 @@ def test_fusi_direction_forwards_to_vd(sample_voxeldata_3d_oblique):
 
 
 def test_fusi_affine_accessor_forwards_to_vd(sample_voxeldata_3d):
-    data = sample_voxeldata_3d.vd.set_affine("world_to_lab", np.diag([2, 2, 2, 1]))
+    data = sample_voxeldata_3d.vd.set_transform("lab", np.diag([2, 2, 2, 1]))
     shift = np.eye(4)
     shift[0, 3] = 5.0
     with DEPRECATED:
@@ -75,9 +75,7 @@ def test_fusi_affine_accessor_forwards_to_vd(sample_voxeldata_3d):
     with DEPRECATED:
         assert data.fusi.affine.geometry_center == data.vd.geometry_center
     with DEPRECATED:
-        np.testing.assert_array_equal(
-            data.fusi.affine.to(data, via="world_to_lab"), np.eye(4)
-        )
+        np.testing.assert_array_equal(data.fusi.affine.to(data, via="lab"), np.eye(4))
     with DEPRECATED:
         np.testing.assert_array_equal(
             data.fusi.affine.apply(shift).vd.voxel_to_world,
@@ -95,14 +93,12 @@ def test_fusi_affine_accessor_forwards_to_vd(sample_voxeldata_3d):
 
 
 def test_fusi_affine_set_voxel_to_world_keeps_named_frames(sample_voxeldata_3d):
-    """Unlike `.vd.set_voxel_to_world()`, the former API kept named frames."""
-    data = sample_voxeldata_3d.vd.set_affine("world_to_lab", np.diag([2, 2, 2, 1]))
+    """Unlike `.vd.set_voxel_to_world()`, the former API kept space transforms."""
+    data = sample_voxeldata_3d.vd.set_transform("lab", np.diag([2, 2, 2, 1]))
     with DEPRECATED:
         result = data.fusi.affine.set_voxel_to_world(np.diag([3, 3, 3, 1]))
     np.testing.assert_array_equal(result.vd.voxel_to_world, np.diag([3, 3, 3, 1]))
-    np.testing.assert_array_equal(
-        result.vd.affines["world_to_lab"], np.diag([2, 2, 2, 1])
-    )
+    np.testing.assert_array_equal(result.vd.transforms["lab"], np.diag([2, 2, 2, 1]))
 
 
 def test_fusi_extract_canonicalizes_like_before(sample_voxeldata_3dt, mask):
@@ -142,26 +138,26 @@ def test_extract_module_canonicalizes_like_before(sample_voxeldata_3dt, mask):
 
 
 @pytest.mark.parametrize(
-    "name",
+    ("name", "new"),
     [
-        "apply_affine",
-        "apply_flip",
-        "apply_rotation",
-        "apply_translation",
-        "apply_zoom",
-        "get_bounding_box",
-        "get_geometry_center",
-        "get_relative_affine",
-        "reindex_voxels",
-        "reindex_voxels_like",
+        ("apply_affine", "apply_affine"),
+        ("apply_flip", "apply_flip"),
+        ("apply_rotation", "apply_rotation"),
+        ("apply_translation", "apply_translation"),
+        ("apply_zoom", "apply_zoom"),
+        ("get_bounding_box", "get_bounding_box"),
+        ("get_geometry_center", "get_geometry_center"),
+        ("get_relative_affine", "get_relative_transform"),
+        ("reindex_voxels", "reindex_voxels"),
+        ("reindex_voxels_like", "reindex_voxels_like"),
     ],
 )
-def test_xarray_geometry_functions_forward_to_voxeldata(name):
+def test_xarray_geometry_functions_forward_to_voxeldata(name, new):
     namespace = importlib.import_module("confusius.xarray")
     assert name not in namespace.__all__
-    with pytest.warns(FutureWarning, match=rf"voxeldata\.affine\.{name}"):
+    with pytest.warns(FutureWarning, match=rf"voxeldata\.affine\.{new}\b"):
         function = getattr(namespace, name)
-    assert function is getattr(voxeldata.affine, name)
+    assert function is getattr(voxeldata.affine, new)
 
 
 def test_ensure_voxeldata_forwards_to_canonicalize(sample_voxeldata_3d):
@@ -178,14 +174,14 @@ def test_legacy_affines_attr_moves_onto_index():
             np.zeros((2, 3, 4)),
             dims=("k", "j", "i"),
             spacing=(1.0, 1.0, 1.0),
-            attrs={"affines": {"world_to_lab": np.diag([2.0, 2.0, 2.0, 1.0])}},
+            attrs={"affines": {"lab": np.diag([2.0, 2.0, 2.0, 1.0])}},
         )
     assert "affines" not in data.attrs
     np.testing.assert_array_equal(
-        data.vd.affines["world_to_lab"], np.diag([2.0, 2.0, 2.0, 1.0])
+        data.vd.transforms["lab"], np.diag([2.0, 2.0, 2.0, 1.0])
     )
 
-    legacy = data.assign_attrs(affines={"world_to_brain": np.eye(4)})
+    legacy = data.assign_attrs(affines={"brain": np.eye(4)})
     with DEPRECATED:
         result = canonicalize_voxeldata(legacy)
-    assert set(result.vd.affines) == {"world_to_lab", "world_to_brain"}
+    assert set(result.vd.transforms) == {"lab", "brain"}

@@ -69,7 +69,7 @@ class FUSIAffineAccessor:
         return self._obj.vd.set_voxel_to_world(
             voxel_to_world,
             units=units,
-            named_affines=dict(self._obj.vd.affines),
+            transforms=dict(self._obj.vd.transforms),
             inplace=inplace,
         )
 
@@ -134,14 +134,14 @@ class FUSIAffineAccessor:
         return self._obj.vd.geometry_center
 
     def to(self, other: xr.DataArray, via: str) -> np.ndarray:
-        """Relative affine. Deprecated: use `.vd.get_relative_affine()`.
+        """Relative affine. Deprecated: use `.vd.get_relative_transform()`.
 
         Parameters
         ----------
         other : xarray.DataArray
             Target VoxelData array.
         via : str
-            Named frame shared by both arrays.
+            Space transform shared by both arrays.
 
         Returns
         -------
@@ -149,9 +149,9 @@ class FUSIAffineAccessor:
             Affine from this array's world space to `other`'s.
         """
         warn_deprecated(
-            ".fusi.affine.to()", ".vd.get_relative_affine()", removed_in="0.12.0"
+            ".fusi.affine.to()", ".vd.get_relative_transform()", removed_in="0.12.0"
         )
-        return self._obj.vd.get_relative_affine(other, via=via)
+        return self._obj.vd.get_relative_transform(other, via=via)
 
     def apply(self, affine: Any, inplace: bool = False) -> xr.DataArray:
         """Apply an affine to the geometry. Deprecated: use `.vd.apply()`.
@@ -159,7 +159,7 @@ class FUSIAffineAccessor:
         Parameters
         ----------
         affine : numpy.ndarray or str
-            Affine, or the name of a named frame.
+            Affine, or the name of a space transform.
         inplace : bool, default: False
             Whether to modify the array in place.
 

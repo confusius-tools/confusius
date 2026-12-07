@@ -94,7 +94,7 @@ def create_voxeldata(
     direction: npt.ArrayLike | None = None,
     voxel_to_world: npt.ArrayLike | None = None,
     geometry_dims: tuple[str, ...] | None = None,
-    affines: Mapping[str, npt.ArrayLike] | None = None,
+    transforms: Mapping[str, npt.ArrayLike] | None = None,
     units: str = "mm",
     name: str | None = None,
     attrs: dict[str, Any] | None = None,
@@ -169,8 +169,9 @@ def create_voxeldata(
         A `pose` dimension must be one of them: every pose carries its own affine.
         If not provided, 3D stacks use `("pose",)` when a `pose` dimension is present.
         Timing dependencies are independent of geometry dependencies.
-    affines : mapping[str, numpy.typing.ArrayLike], optional
-        Named world-frame transforms stored on the VoxelData index.
+    transforms : mapping[str, numpy.typing.ArrayLike], optional
+        Space transforms stored on the VoxelData index, keyed by target space name:
+        each entry maps world space to the space named by its key.
     units : str, default: "mm"
         Physical unit shared by every derived world coordinate.
     name : str, optional
@@ -288,7 +289,7 @@ def create_voxeldata(
         direction=direction,
         voxel_to_world=voxel_to_world,
         geometry_dims=geometry_dims,
-        affines=affines,
+        transforms=transforms,
         units=units,
         name=name,
         attrs=attrs,

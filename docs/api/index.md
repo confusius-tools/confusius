@@ -133,7 +133,7 @@ guide](../user-guide/getting-started) for more detailed explanations and usage e
 
     ---
 
-    The `.vd` accessor of the VoxelData package: voxel-to-world affines, named frames,
+    The `.vd` accessor of the VoxelData package: voxel-to-world affines, space transforms,
     world transforms, and units.
 
 - **[:lucide-database: Datasets](datasets.md)**

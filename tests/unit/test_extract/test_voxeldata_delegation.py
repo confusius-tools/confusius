@@ -46,7 +46,7 @@ def test_voxeldata_accessors_preserve_timestamps_without_defaults(
 
 
 def test_voxeldata_unmask_preserves_mask_named_frames(sample_voxeldata_3d_oblique):
-    """Delegated reconstruction retains the mask's index-owned world frames."""
+    """Delegated reconstruction retains the mask's index-owned world spaces."""
     mask = sample_voxeldata_3d_oblique.copy(
         data=np.zeros(sample_voxeldata_3d_oblique.shape, dtype=bool)
     )
@@ -59,13 +59,13 @@ def test_voxeldata_unmask_preserves_mask_named_frames(sample_voxeldata_3d_obliqu
             [0.0, 0.0, 0.0, 1.0],
         ]
     )
-    mask = mask.vd.set_affine("reference", frame)
+    mask = mask.vd.set_transform("reference", frame)
     signals = xr.DataArray([3.0, 8.0], dims="space")
     result = signals.vd.unmask(mask, fill_value=-1.0)
     expected = np.full(mask.shape, -1.0)
     expected.flat[[0, -1]] = [3.0, 8.0]
     np.testing.assert_array_equal(result, expected)
-    np.testing.assert_array_equal(result.vd.affines["reference"], frame)
+    np.testing.assert_array_equal(result.vd.transforms["reference"], frame)
     np.testing.assert_array_equal(result.vd.voxel_to_world, mask.vd.voxel_to_world)
 
 

@@ -76,7 +76,7 @@ stat.attrs["long_name"] = "t statistic"
 # to 0, and [`convert_to_nifti`][confusius.io.convert_to_nifti] writes only the `qform`.
 
 # %%
-stat = stat.vd.apply("world_to_qform")
+stat = stat.vd.apply("qform")
 stat.attrs["sform_code"] = 0
 
 img, metadata = stat.fusi.to_nifti()

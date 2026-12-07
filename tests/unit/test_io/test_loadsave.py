@@ -320,9 +320,9 @@ class TestSaveZarrSanitizesAttrs:
     """Non-JSON-serializable attrs are handled when saving to Zarr."""
 
     def test_nested_numpy_affines_round_trip(self, tmp_path, saveable_volume):
-        """`.vd.affines` numpy arrays survive a round-trip and reload as arrays."""
+        """`.vd.transforms` numpy arrays survive a round-trip and reload as arrays."""
         affines = {
-            "world_to_custom": np.eye(4),
+            "custom": np.eye(4),
             "translated": np.array(
                 [
                     [1.0, 0.0, 0.0, 2.0],
@@ -333,14 +333,14 @@ class TestSaveZarrSanitizesAttrs:
             ),
         }
         da = saveable_volume.vd.set_voxel_to_world(
-            saveable_volume.vd.voxel_to_world, named_affines=affines
+            saveable_volume.vd.voxel_to_world, transforms=affines
         )
         path = tmp_path / "affines.zarr"
         save(da, path)
 
         loaded = load(path)
         for key, expected in affines.items():
-            restored = loaded.vd.affines[key]
+            restored = loaded.vd.transforms[key]
             assert isinstance(restored, np.ndarray)
             npt.assert_array_equal(restored, expected)
 
@@ -372,10 +372,10 @@ class TestSaveZarrSanitizesAttrs:
     def test_save_does_not_mutate_input_attrs(self, tmp_path, saveable_volume):
         """The caller's DataArray keeps its original numpy attrs after saving."""
         da = saveable_volume.vd.set_voxel_to_world(
-            saveable_volume.vd.voxel_to_world, named_affines={"m": np.eye(4)}
+            saveable_volume.vd.voxel_to_world, transforms={"m": np.eye(4)}
         )
         save(da, tmp_path / "nomutate.zarr")
-        assert isinstance(da.vd.affines["m"], np.ndarray)
+        assert isinstance(da.vd.transforms["m"], np.ndarray)
 
 
 class TestLoadZarr:
@@ -443,19 +443,17 @@ class TestLoadZarr:
             assert isinstance(result.data, dask_array.Array)
             npt.assert_array_equal(result.compute(), np.zeros((4, 3, 2)))
 
-    def test_zarr_warns_about_legacy_named_affines(self, tmp_path, saveable_volume):
+    def test_zarr_warns_about_legacy_affines_attr(self, tmp_path, saveable_volume):
         """Frames left in the legacy `attrs["affines"]` format are flagged, not read."""
         path = tmp_path / "legacy.zarr"
-        legacy = saveable_volume.assign_attrs(
-            affines={"world_to_brain": np.eye(4).tolist()}
-        )
+        legacy = saveable_volume.assign_attrs(affines={"brain": np.eye(4).tolist()})
         # Bypass ConfUSIus, which would migrate the frames onto the index.
         vd.save(legacy, path)
 
         with pytest.warns(UserWarning, match="legacy attrs\\['affines'\\]"):
             loaded = load(path)
 
-        assert loaded.vd.affines == {}
+        assert loaded.vd.transforms == {}
 
     def test_zarr_backend_indexing_can_be_requested(self, single_var_zarr):
         """Explicit chunks=None opts into backend indexing instead of Dask."""

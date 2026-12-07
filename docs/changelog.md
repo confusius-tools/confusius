@@ -15,7 +15,7 @@ Current development version for the next ConfUSIus release.
 - ConfUSIus now takes its spatial geometry, mask and label extraction, and Zarr
   persistence from the standalone
   [`voxeldata`](https://github.com/confusius-tools/voxeldata) package
-  (`voxeldata[io]>=0.0.11`). Geometry and extraction move from `.fusi` to the flat
+  (`voxeldata[io]>=0.0.12`). Geometry and extraction move from `.fusi` to the flat
   [`.vd`][voxeldata.accessors.VoxelDataAccessor] accessor, while `.fusi` keeps fUSI
   analysis, plotting, and I/O. The earlier calls still work but raise a
   `FutureWarning` and will be removed in 0.12.0; replace them as follows
@@ -26,34 +26,39 @@ Current development version for the next ConfUSIus release.
     | `.fusi.affine.voxel_to_world`, `.fusi.affine.set_voxel_to_world()` | `.vd.voxel_to_world`, `.vd.set_voxel_to_world()` |
     | `.fusi.affine.units`, `.fusi.affine.set_units()` | `.vd.world_units`, `.vd.set_world_units()` |
     | `.fusi.affine.apply()` | `.vd.apply()` |
-    | `.fusi.affine.to(other, via=...)` | `.vd.get_relative_affine(other, via=...)` |
+    | `.fusi.affine.to(other, via=...)` | `.vd.get_relative_transform(other, via=...)` |
     | `.fusi.affine.bounding_box`, `.fusi.affine.geometry_center` | `.vd.bounding_box`, `.vd.geometry_center` |
     | `.fusi.affine.reindex_voxels()`, `.fusi.affine.reindex_voxels_like()` | `.vd.reindex_voxels()`, `.vd.reindex_voxels_like()` |
     | `.fusi.translate()`, `.fusi.rotate()`, `.fusi.zoom()`, `.fusi.flip()` | `.vd.translate()`, `.vd.rotate()`, `.vd.zoom()`, `.vd.flip()` |
     | `.fusi.origin`, `.fusi.spacing`, `.fusi.direction` | `.vd.origin`, `.vd.spacing`, `.vd.direction` |
     | `.fusi.spacing["time"]` | `.vd.dt` |
     | `.fusi.extract.with_mask()`, `.fusi.extract.with_labels()`, `.fusi.extract.unmask()` | `.vd.extract_with_mask()`, `.vd.extract_with_labels()`, `.vd.unmask()` |
-    | `attrs["affines"][name]` | `.vd.affines[name]`, `.vd.set_affine()`, `.vd.remove_affine()` |
+    | `attrs["affines"][name]` | `.vd.transforms[name]`, `.vd.set_transform()`, `.vd.remove_transform()` |
 
 - ConfUSIus no longer re-exports VoxelData functions. The `confusius.extract` module
   and `apply_affine`, `apply_translation`, `apply_rotation`, `apply_zoom`,
   `apply_flip`, `get_bounding_box`, `get_geometry_center`, `get_relative_affine`,
   `reindex_voxels`, and `reindex_voxels_like` in `confusius.xarray` are deprecated
-  and will be removed in 0.12.0: import the same functions from `voxeldata`, such as
+  and will be removed in 0.12.0: import them from `voxeldata`, where
+  `get_relative_affine` is now `get_relative_transform`, such as
   [`voxeldata.extract_with_mask`][voxeldata.extract.mask.extract_with_mask] or
   [`voxeldata.apply_affine`][voxeldata.affine.apply_affine], or use the matching
   `.vd` methods. `FUSIAffineAccessor` and `FUSIExtractAccessor` are no longer exported,
   and `check_mask_dtype` and `check_spatial_alignment` are removed from
   `confusius.validation.mask`; import them from `voxeldata`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Named frames live on the VoxelData index, not in attributes. Frames left in
-  `attrs["affines"]` are moved onto the index by `create_voxeldata` and
-  `canonicalize_voxeldata` with a `FutureWarning`; ConfUSIus 0.12.0 will ignore them.
+- Transforms to other spaces, formerly named frames, live on the VoxelData index as
+  space transforms, not in attributes. Each maps world space to the space named by
+  its key, so keys drop the `world_to_` prefix: NIfTI header affines load as `qform`
+  and `sform`, and SCAN recordings carry `lab`, `probe`, and `brain`. Transforms left
+  in `attrs["affines"]` are moved onto the index, under their old names, by
+  `create_voxeldata` and `canonicalize_voxeldata` with a `FutureWarning`; ConfUSIus
+  0.12.0 will ignore them.
   [`.vd.set_voxel_to_world()`][voxeldata.accessors.VoxelDataAccessor.set_voxel_to_world]
-  drops existing frames with a warning unless `named_affines` is passed. Arrays
-  without any named frame now raise `KeyError`, not `ValueError`, when a frame is
-  requested. A B-spline control grid stores its affine initialization in
-  `.vd.affines["bspline_initialization"]`
+  drops existing space transforms with a warning unless `transforms` is passed.
+  Arrays without any space transform now raise `KeyError`, not `ValueError`, when
+  one is requested. A B-spline control grid stores its affine initialization in
+  `.vd.transforms["bspline_initialization"]`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - `.vd.origin` and `.vd.spacing` describe the spatial grid only: they have no `time`
   or `pose` entry. Read the time step from `.vd.dt`
@@ -77,20 +82,20 @@ Current development version for the next ConfUSIus release.
   `pose` is detected the same way instead of returning mismatched geometry
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - [`stack_poses`][confusius.multipose.stack_poses] requires every pose to carry the
-  same named frames. Frames that differ between poses are stacked per pose rather
+  same space transforms. Transforms that differ between poses are stacked per pose rather
   than taken from the first one
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Arrays in different world units no longer combine silently: arithmetic,
-  extraction, `.vd.get_relative_affine()`, and overlays or contours added to a
+  extraction, `.vd.get_relative_transform()`, and overlays or contours added to a
   volume plot raise. Convert one array with
   [`.vd.convert_world_units()`][voxeldata.accessors.VoxelDataAccessor.convert_world_units]
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Zarr atlases, recordings with per-pose geometry, and recordings holding named
-  frames must be upgraded in place when they were written by an earlier version:
+- Zarr atlases, recordings with per-pose geometry, and recordings holding space
+  transforms must be upgraded in place when they were written by an earlier version:
   run the [metadata migration script](downloads/migrate_voxeldata_zarr.py) as
   `python migrate_voxeldata_zarr.py store.zarr` with the store closed. Only metadata
   changes; signal chunks are untouched. Without it, atlases and per-pose recordings
-  fail to load, and other recordings load without their named frames, with a warning
+  fail to load, and other recordings load without their space transforms, with a warning
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Zarr loading without `variable=` on a store with several data variables still
   returns the first one, but warns: ConfUSIus 0.12.0 will require `variable=`.
@@ -111,7 +116,7 @@ Current development version for the next ConfUSIus release.
 
 - Geometry may depend on any named dimension, not only `pose`: pass `geometry_dims`
   to [`create_voxeldata`][confusius.xarray.create_voxeldata] with a stacked
-  `voxel_to_world`. Named frames can be passed as `affines`, and timestamps may
+  `voxel_to_world`. Space transforms can be passed as `transforms`, and timestamps may
   depend on several dimensions. Zarr round-trips keep all of them
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Masks and label maps are shared across a geometry dimension when its grids are
@@ -122,7 +127,7 @@ Current development version for the next ConfUSIus release.
   Dataset stores: `voxeldata.load_dataset` reads their arrays with their geometry
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - [`.vd.convert_world_units()`][voxeldata.accessors.VoxelDataAccessor.convert_world_units]
-  rescales the affine and named frames to another length unit, while
+  rescales the affine and space transforms to another length unit, while
   `.vd.set_world_units()` only relabels the unit
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - `pose` labels only need to be unique: they may be strings or unsorted numbers,
@@ -842,7 +847,7 @@ Released 2026-08-31.
   keys such as `world_to_sform`, function/parameter names, docs) to describe the
   coordinate *space*, reserving "physical units" for the mm-vs-voxel-index unit
   distinction (standard ITK/NIfTI usage). `affine_to` was renamed to
-  [`get_relative_affine`][voxeldata.affine.get_relative_affine].
+  `get_relative_affine`.
 
 **Follow-on API cleanup ([#322](https://github.com/confusius-tools/confusius/pull/322)):**
 

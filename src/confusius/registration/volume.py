@@ -10,7 +10,7 @@ import xarray as xr
 from confusius.registration._utils import (
     abort_on_sigint,
     expand_thin_dims,
-    replace_named_affines,
+    replace_transforms,
     set_sitk_thread_count,
     validate_fill_value,
     validate_intensity_scaling,
@@ -652,7 +652,7 @@ def register_volume(
     -------
     registered : xarray.DataArray
         When `resample=True`, the moving volume resampled onto the fixed grid with
-        coordinates matching `fixed` and named frames inherited from `fixed`.
+        coordinates matching `fixed` and space transforms inherited from `fixed`.
         When `resample=False`, the original moving volume with its original coordinates
         and attributes.
     transform : (4, 4) numpy.ndarray or xarray.DataArray or None
@@ -666,7 +666,7 @@ def register_volume(
         world positions of the control points are its derived `z`/`y`/`x`
         coordinates. The spline order is stored in
         `attrs["order"]` and the control-grid orientation is available through
-        `.vd.direction`. When supplied, `.vd.affines["bspline_initialization"]`
+        `.vd.direction`. When supplied, `.vd.transforms["bspline_initialization"]`
         holds the fixed-to-moving affine applied to the output of the spline during
         resampling.
     diagnostics : confusius.registration.RegistrationDiagnostics
@@ -1005,10 +1005,10 @@ def register_volume(
     )
     if resample:
         # result already carries fixed's own VoxelToWorldIndex (reused from
-        # fixed.coords above), so only the named world-frame metadata --
-        # fixed's relationship to other world reference frames -- needs swapping
+        # fixed.coords above), so only the named world-space metadata --
+        # fixed's relationship to other world reference spaces -- needs swapping
         # in for moving's.
-        replace_named_affines(result, fixed)
+        replace_transforms(result, fixed)
 
     if transform_type == "bspline":
         from confusius.registration.bspline import sitk_bspline_to_dataarray

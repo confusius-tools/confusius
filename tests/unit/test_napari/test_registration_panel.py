@@ -93,7 +93,7 @@ def _make_bspline_transform() -> xr.DataArray:
         extra_coords={"component": np.array(["k", "j", "i"], dtype=np.str_)},
         spacing=(1.0, 0.2, 0.1),
         origin=(0.0, 0.0, 0.0),
-        affines={"bspline_initialization": np.eye(4).tolist()},
+        transforms={"bspline_initialization": np.eye(4).tolist()},
         attrs={"transform_type": "bspline_transform", "order": 3},
     )
 
@@ -208,8 +208,8 @@ class TestRefreshLayers:
 
 class TestTransformPayloads:
     def test_legacy_bspline_payload_keeps_initialization_with_deprecation(self):
-        """A payload keeping frames in legacy `attrs["affines"]` still loads them."""
-        transform = _make_bspline_transform().vd.set_affine(
+        """A payload keeping space transforms in legacy `attrs["affines"]` still loads them."""
+        transform = _make_bspline_transform().vd.set_transform(
             "bspline_initialization", np.eye(4)
         )
         payload = make_bspline_transform_payload(
@@ -223,13 +223,13 @@ class TestTransformPayloads:
             diagnostics=_FakeDiagnostics(),
         )
         attrs = payload["bspline"]["attrs"]
-        attrs["affines"] = attrs.pop("voxel_to_world_named_affines")
+        attrs["affines"] = attrs.pop("voxel_to_world_named_transforms")
 
         with pytest.warns(FutureWarning, match="removed in ConfUSIus 0.12.0"):
             loaded = get_bspline_transform_from_payload(payload)
 
         np.testing.assert_array_equal(
-            loaded.vd.affines["bspline_initialization"], np.eye(4)
+            loaded.vd.transforms["bspline_initialization"], np.eye(4)
         )
         np.testing.assert_allclose(loaded.values, transform.values)
 
@@ -237,7 +237,7 @@ class TestTransformPayloads:
         transform = _make_bspline_transform()
         init = np.eye(4)
         init[:3, 3] = [1.0, -2.0, 3.0]
-        transform = transform.vd.set_affine("bspline_initialization", init)
+        transform = transform.vd.set_transform("bspline_initialization", init)
         payload = make_bspline_transform_payload(
             transform,
             reference=transform.isel(component=0, drop=True),
@@ -263,8 +263,8 @@ class TestTransformPayloads:
         )
         np.testing.assert_allclose(roundtripped.values, transform.values)
         np.testing.assert_array_equal(
-            roundtripped.vd.affines["bspline_initialization"],
-            transform.vd.affines["bspline_initialization"],
+            roundtripped.vd.transforms["bspline_initialization"],
+            transform.vd.transforms["bspline_initialization"],
         )
 
 

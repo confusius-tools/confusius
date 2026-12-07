@@ -97,7 +97,7 @@ def _attach_iq_output_geometry(
     """Build a processed-IQ output DataArray, carrying over `iq`'s voxel-to-world geometry.
 
     Processing only ever resamples the `time` axis (via sliding windows); the spatial
-    voxel labels, grid affine, units, and named world frames are copied from `iq`.
+    voxel labels, grid affine, units, and space transforms are copied from `iq`.
 
     Parameters
     ----------
@@ -129,7 +129,7 @@ def _attach_iq_output_geometry(
         j=iq.coords["j"],
         i=iq.coords["i"],
         voxel_to_world=get_voxel_to_world_affine(iq),
-        affines=iq.vd.affines,
+        transforms=iq.vd.transforms,
         units=get_voxel_to_world_units(iq),
         name=name,
         attrs=attrs,

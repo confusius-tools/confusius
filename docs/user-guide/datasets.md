@@ -486,7 +486,7 @@ applies to template fetchers.
     [`fetch_template_pepe_mariani_2026`][confusius.datasets.fetch_template_pepe_mariani_2026]
     to download and load the template directly. Its native voxel grid and scanner-space
     `qform` are retained for registration. The `sform` encodes the full Allen atlas
-    alignment, including shear. Use `world_to_sform` to resample the atlas onto the
+    alignment, including shear. Use `sform` to resample the atlas onto the
     template's native grid:
 
     ```python
@@ -496,7 +496,7 @@ applies to template fetchers.
     atlas = fetch_brainglobe_atlas("allen_mouse_100um")
     resampled_atlas = atlas.atlas.resample_like(
         template,
-        template.vd.affines["world_to_sform"],
+        template.vd.transforms["sform"],
     )
     ```
 

@@ -172,11 +172,11 @@ class TestStackPoses:
         "frame_names", [("lab", None), (None, "lab"), ("lab", "atlas")]
     )
     def test_mismatched_named_frames_raise(self, frame_names):
-        """Stacking rejects missing or differently named reference frames."""
+        """Stacking rejects missing or differently named reference spaces."""
         poses = [_make_pose(np.eye(4)), _make_pose(np.eye(4))]
         for position, name in enumerate(frame_names):
             if name is not None:
-                poses[position] = poses[position].vd.set_affine(name, np.eye(4))
+                poses[position] = poses[position].vd.set_transform(name, np.eye(4))
 
-        with pytest.raises(ValueError, match="same named affine frames"):
+        with pytest.raises(ValueError, match="same space transforms"):
             stack_poses(poses)

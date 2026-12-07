@@ -52,7 +52,7 @@ def _make_consolidated_da(
         time=time_coord,
         spacing=(0.2, 0.3, 0.4),
         origin=(0.0, 0.0, 0.0),
-        affines={"world_to_lab": np.eye(4)},
+        transforms={"lab": np.eye(4)},
         attrs={},
         name="scan_data",
     )
@@ -205,7 +205,7 @@ class TestCorrectSliceTiming:
             ),
             spacing=(0.2, 0.1, 0.1),
             origin=(0.0, 0.0, 0.0),
-            affines={"world_to_lab": np.eye(4)},
+            transforms={"lab": np.eye(4)},
             attrs={},
         ).assign_coords(
             slice_time=xr.DataArray(

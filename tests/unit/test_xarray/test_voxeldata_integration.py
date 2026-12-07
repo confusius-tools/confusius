@@ -1,6 +1,5 @@
 """Integration boundaries between VoxelData geometry and fUSI acquisition semantics."""
 
-
 import numpy as np
 import pytest
 import voxeldata
@@ -111,13 +110,13 @@ def test_stack_probe_poses_preserves_distinct_named_frames():
             np.full((1, 2, 3), value),
             dims=("k", "j", "i"),
             spacing=(1.0, 1.0, 1.0),
-            affines={"world_to_lab": frame},
+            transforms={"lab": frame},
         )
         for value, frame in enumerate((first_frame, second_frame))
     ]
     result = stack_poses(poses, pose=[10, 20])
     np.testing.assert_array_equal(
-        result.vd.affines["world_to_lab"], np.stack([first_frame, second_frame])
+        result.vd.transforms["lab"], np.stack([first_frame, second_frame])
     )
     np.testing.assert_array_equal(result.isel(pose=1).values, np.ones((1, 2, 3)))
     assert "affines" not in result.attrs
@@ -134,16 +133,16 @@ def test_zarr_roundtrip_preserves_grid_geometry_and_named_frames(tmp_path):
         dims=("pose", "k", "j", "i"),
         pose=[10, 20],
         voxel_to_world=geometry,
-        affines={"world_to_lab": frames},
+        transforms={"lab": frames},
     )
     path = tmp_path / "grids.zarr"
     io.save(data, path)
     restored = io.load(path)
     np.testing.assert_array_equal(restored.values, data.values)
     np.testing.assert_array_equal(restored.vd.voxel_to_world, geometry)
-    np.testing.assert_array_equal(restored.vd.affines["world_to_lab"], frames)
+    np.testing.assert_array_equal(restored.vd.transforms["lab"], frames)
     assert "affines" not in restored.attrs
-    assert "voxel_to_world_named_affines" not in restored.attrs
+    assert "voxel_to_world_named_transforms" not in restored.attrs
     assert isinstance(restored.vd.index, voxeldata.VoxelToWorldIndex)
 
 

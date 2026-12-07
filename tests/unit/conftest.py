@@ -732,7 +732,7 @@ def sample_named_geometry_voxeldata(sample_voxeldata_3d_oblique):
     Returns
     -------
     xarray.DataArray
-        Distinct signal samples, affine translations, and named frames.
+        Distinct signal samples, affine translations, and space transforms.
     """
     shape = (2, 3, 2, *sample_voxeldata_3d_oblique.shape)
     geometry = np.broadcast_to(
@@ -748,7 +748,7 @@ def sample_named_geometry_voxeldata(sample_voxeldata_3d_oblique):
         time=[0.0, 1.0, 2.0],
         voxel_to_world=geometry,
         geometry_dims=("time", "view"),
-        affines={"lab": frames},
+        transforms={"lab": frames},
     )
 
 

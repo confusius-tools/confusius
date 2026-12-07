@@ -104,7 +104,7 @@ registered, affine, diagnostics = cf.registration.register_volume(
     show_progress=False,
 )
 
-world_to_sform = template.vd.affines["world_to_sform"]
+world_to_sform = template.vd.transforms["sform"]
 subject_to_atlas = world_to_sform @ np.linalg.inv(affine)
 
 atlas = cf.datasets.fetch_brainglobe_atlas("allen_mouse_100um", check_latest=False)

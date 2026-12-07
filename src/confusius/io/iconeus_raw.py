@@ -329,7 +329,7 @@ def _build_iconeus_raw_voxel_to_world(
 ) -> npt.NDArray[np.float64]:
     """Build a voxel-to-world affine for an Iconeus RAW acquisition.
 
-    The HRAW metadata describes the probe frame: lateral and elevation voxels are
+    The HRAW metadata describes the probe space: lateral and elevation voxels are
     centered on zero, and depth increases away from the probe starting at
     `depth_near`.
 

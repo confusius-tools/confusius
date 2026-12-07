@@ -188,7 +188,7 @@ def compute_shared_slice_axis_grid_geometry(
     Mapping[Hashable, float],
     SliceAxisGrid,
 ]:
-    """Compute a `resample_volume` target grid axis-aligned to the world frame.
+    """Compute a `resample_volume` target grid axis-aligned to the world space.
 
     Forces all 3 output axes onto the global (identity) direction, so display
     cells are always rectangular -- callers pass `numpy.eye(3)` directly as

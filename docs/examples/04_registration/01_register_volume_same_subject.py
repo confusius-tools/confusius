@@ -62,7 +62,7 @@ def _load_angio_for_registration(session: str) -> xr.DataArray:
         / f"sub-rat75_ses-{session}_acq-{acq}_rec-minframe2d_pwd.nii.gz"
     )
     angio = cf.load(path).fusi.scale.db().compute()
-    return angio.vd.apply("world_to_qform")
+    return angio.vd.apply("qform")
 
 
 fixed = _load_angio_for_registration(sessions[0])
@@ -239,7 +239,7 @@ _ = ax.set_title(diagnostics_bspline.stop_condition)
 # [`sample_displacement_field_like`][confusius.registration.sample_displacement_field_like],
 # which returns one displacement vector per voxel of the reference grid.
 # Sampling `bspline_transform` includes the rigid pre-affine it was initialized with,
-# stored in `bspline_transform.vd.affines["bspline_initialization"]`, giving the
+# stored in `bspline_transform.vd.transforms["bspline_initialization"]`, giving the
 # *combined* rigid + B-spline warp; removing that frame leaves only the *local*
 # B-spline deformation.
 #
@@ -256,9 +256,9 @@ composite_field = cf.registration.sample_displacement_field_like(
     bspline_transform, fixed
 )
 
-# Local-only field: drop the rigid pre-affine, stored as a named frame, before
+# Local-only field: drop the rigid pre-affine, stored as a space transform, before
 # sampling.
-local_bspline = bspline_transform.vd.remove_affine("bspline_initialization")
+local_bspline = bspline_transform.vd.remove_transform("bspline_initialization")
 local_field = cf.registration.sample_displacement_field_like(local_bspline, fixed)
 
 # For display, invert the pull fields so the arrows show apparent motion toward

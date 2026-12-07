@@ -25,32 +25,32 @@ from confusius.multipose.timing import build_consolidated_time_coordinate
 from confusius.validation import canonicalize_voxeldata
 
 
-def _consolidate_named_affines(
+def _consolidate_transforms(
     affines: dict[str, npt.NDArray[np.float64]],
 ) -> dict[str, npt.NDArray[np.float64]]:
-    """Retain named world frames that are shared across the consolidated grids.
+    """Retain space transforms that are shared across the consolidated grids.
 
     Parameters
     ----------
     affines : dict[str, numpy.ndarray]
-        Input world-to-frame transforms.
+        Input space transforms, keyed by target space name.
 
     Returns
     -------
     dict[str, numpy.ndarray]
-        Shared world-to-frame transforms without a pose axis.
+        Shared space transforms without a pose axis.
 
     Raises
     ------
     ValueError
-        If a named frame varies across grids and cannot describe the merged volume.
+        If a space transform varies across grids and cannot describe the merged volume.
     """
     result = {}
     for name, affine in affines.items():
         if affine.ndim == 3:
             if not np.allclose(affine, affine[0]):
                 raise ValueError(
-                    f"Cannot consolidate pose-dependent named affine {name!r}. "
+                    f"Cannot consolidate pose-dependent space transform {name!r}. "
                     "Apply a common frame or explicitly remove this frame first."
                 )
             affine = affine[0]
@@ -134,14 +134,14 @@ def consolidate_poses(
     coordinates, which requires `da`'s primary voxel-to-world geometry to itself be
     pose-dependent (a `(npose, 4, 4)` affine stack, one affine per pose).
     This is the case for SCAN data, where lab space (a fixed scanner frame shared by
-    every pose) is the canonical world frame — see
+    every pose) is the canonical world space — see
     [`load_scan`][confusius.io.load_scan] — and for
     [`stack_poses`][confusius.multipose.stack_poses] output. If the per-pose
-    affines are identical and the probe positions are instead held by a named frame
-    in `da.vd.affines` (e.g. a stack of NIfTI DataArrays whose `world_to_qform`
+    affines are identical and the probe positions are instead held by a space transform
+    in `da.vd.transforms` (e.g. a stack of NIfTI DataArrays whose `qform`
     frames differ across poses), rebase onto that frame first with
     [`.vd.apply`][voxeldata.accessors.VoxelDataAccessor.apply], e.g.
-    `da.vd.apply("world_to_qform")`, before calling this function.
+    `da.vd.apply("qform")`, before calling this function.
 
     The swept voxel dimension is detected from `da`'s own geometry: the per-pose
     translation's dominant direction (via SVD) is matched against each voxel
@@ -317,7 +317,7 @@ def consolidate_poses(
         for dim, labels in other_labels.items()
     )
 
-    new_affines = _consolidate_named_affines(da.vd.affines)
+    new_affines = _consolidate_transforms(da.vd.transforms)
     new_attrs = dict(da.attrs)
     base_coords: dict[Hashable, Any] = {
         sweep_dim: np.arange(len(sorted_flat)),
@@ -395,7 +395,7 @@ def consolidate_poses(
             ),
             new_affine,
             units=get_voxel_to_world_units(da),
-            named_affines=new_affines,
+            transforms=new_affines,
         )
 
     return attach_voxel_to_world_index(
@@ -408,5 +408,5 @@ def consolidate_poses(
         ),
         new_affine,
         units=get_voxel_to_world_units(da),
-        named_affines=new_affines,
+        transforms=new_affines,
     )

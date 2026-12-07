@@ -67,7 +67,11 @@ def release_server(tmp_path, monkeypatch, s3_requests, s3_failures, s3_barrier):
             if isinstance(action, int):
                 self.send_error(action)
                 return
-            if s3_barrier and self.path != "/last_versions.conf" and not self.path.endswith("/manifest.json"):
+            if (
+                s3_barrier
+                and self.path != "/last_versions.conf"
+                and not self.path.endswith("/manifest.json")
+            ):
                 s3_barrier[0].wait(timeout=5)
             if self.headers.get("Range") or action == "disconnect":
                 content = Path(self.translate_path(self.path)).read_bytes()
@@ -78,18 +82,20 @@ def release_server(tmp_path, monkeypatch, s3_requests, s3_failures, s3_barrier):
                     start = int(first)
                     end = int(last) if last else len(content) - 1
                     self.send_response(206)
-                    self.send_header("Content-Range", f"bytes {start}-{end}/{len(content)}")
+                    self.send_header(
+                        "Content-Range", f"bytes {start}-{end}/{len(content)}"
+                    )
                 else:
                     self.send_response(200)
                 self.send_header("Content-Length", str(end - start + 1))
                 self.end_headers()
                 if action == "disconnect":
-                    self.wfile.write(content[:512 * 1024])
+                    self.wfile.write(content[: 512 * 1024])
                     self.wfile.flush()
                     self.close_connection = True
                     self.connection.shutdown(socket.SHUT_RDWR)
                 else:
-                    self.wfile.write(content[start:end + 1])
+                    self.wfile.write(content[start : end + 1])
                 return
             super().do_GET()
 

@@ -201,7 +201,7 @@ _SAMPLE_SPECS = {
         initial_status="Checking sample cache...",
         files_resolver=_resolve_rat_registration_pair,
         gamma=0.4,
-        affine_key="world_to_qform",
+        affine_key="qform",
     ),
 }
 """Registered napari sample definitions."""
@@ -250,7 +250,7 @@ def _load_sample_dataarray(path: Path, affine_key: str | None) -> xr.DataArray:
     path : pathlib.Path
         Path to the sample file.
     affine_key : str, optional
-        Key in `da.vd.affines` to apply after loading. If not provided,
+        Key in `da.vd.transforms` to apply after loading. If not provided,
         the DataArray is returned in its default loaded coordinate frame.
 
     Returns

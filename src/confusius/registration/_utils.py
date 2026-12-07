@@ -251,8 +251,8 @@ def _is_python_signal_handler(handler: object) -> TypeGuard[SignalHandler]:
     return callable(handler)
 
 
-def replace_named_affines(result: xr.DataArray, reference: xr.DataArray) -> None:
-    """Replace the output index's named frames with those of the reference grid.
+def replace_transforms(result: xr.DataArray, reference: xr.DataArray) -> None:
+    """Replace the output index's space transforms with those of the reference grid.
 
     Parameters
     ----------
@@ -263,12 +263,12 @@ def replace_named_affines(result: xr.DataArray, reference: xr.DataArray) -> None
 
     Notes
     -----
-    Resampled outputs live in the reference world frame, not the source frame.
+    Resampled outputs live in the reference world space, not the source world space.
     """
     result.vd.set_voxel_to_world(
         result.vd.voxel_to_world,
         geometry_dims=result.vd.geometry_dims,
-        named_affines=reference.vd.affines,
+        transforms=reference.vd.transforms,
         inplace=True,
     )
 

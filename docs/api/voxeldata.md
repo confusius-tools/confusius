@@ -23,7 +23,7 @@ See [The VoxelData Model](../user-guide/voxeldata.md) for the concepts, and
 
 The index behind the world coordinates `z`, `y`, and `x`, returned by `.vd.index`.
 Most code never needs it: the accessor exposes its affine, units, geometry
-dimensions, and named frames.
+dimensions, and space transforms.
 
 ::: voxeldata.geometry.VoxelToWorldIndex
 
@@ -43,7 +43,7 @@ The functions below are the module-level forms of the accessor methods.
 
 ::: voxeldata.affine.get_geometry_center
 
-::: voxeldata.affine.get_relative_affine
+::: voxeldata.affine.get_relative_transform
 
 ::: voxeldata.affine.reindex_voxels
 

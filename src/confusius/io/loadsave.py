@@ -32,7 +32,7 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
       provided, [`load_iconeus_raw`][confusius.io.load_iconeus_raw] looks for the
       matching `.hraw` sidecar next to the RAW file.
     - **Zarr** (`.zarr`): opened via VoxelData's `load_array`, which restores spatial
-      geometry and named frames. Must be a store previously written by
+      geometry and space transforms. Must be a store previously written by
       [`save`][confusius.io.save] or VoxelData (identified by
       `attrs["voxel_to_world"]`); for an
       arbitrary/foreign Zarr store, use [`xarray.open_zarr`][xarray.open_zarr] directly
@@ -84,8 +84,8 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
     Warns
     -----
     UserWarning
-        If a Zarr store keeps named frames in the legacy `attrs["affines"]` format,
-        which is not read: the array is loaded without named frames. Upgrade the
+        If a Zarr store keeps space transforms in the legacy `attrs["affines"]` format,
+        which is not read: the array is loaded without space transforms. Upgrade the
         store with the migration script linked from the changelog.
 
     Notes
@@ -142,11 +142,11 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
         data_array = vd.load_array(
             path, variable=variable, preserve_dim_order=True, **kwargs
         )
-        if "affines" in data_array.attrs and not data_array.vd.affines:
+        if "affines" in data_array.attrs and not data_array.vd.transforms:
             warnings.warn(
-                f"{name} stores named affines in the legacy attrs['affines'] "
+                f"{name} stores space transforms in the legacy attrs['affines'] "
                 "format, which is no longer read: the loaded array has no named "
-                "affine frames. Upgrade the store with the migration script "
+                "space transforms. Upgrade the store with the migration script "
                 "linked from the ConfUSIus 0.11.0 changelog.",
                 stacklevel=2,
             )

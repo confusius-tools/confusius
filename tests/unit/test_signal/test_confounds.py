@@ -321,7 +321,8 @@ def test_regress_confounds_multipose_regresses_every_pose_with_same_confounds(
 
 @pytest.mark.parametrize("order", [("time", "pose"), ("pose", "time")])
 def test_regress_confounds_multipose_aligns_with_whole_volume_time(
-    sample_voxeldata_3dt_pose, order,
+    sample_voxeldata_3dt_pose,
+    order,
 ):
     """Test per-volume confounds carry the whole-volume time: CompCor output is
     accepted without an alignment warning, first-pose timestamps are rejected."""

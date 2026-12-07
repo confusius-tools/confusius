@@ -35,7 +35,7 @@ def stack_poses(
         Voxel dimensions, shape, voxel-space (`k`/`j`/`i`) coordinate values, and any
         non-core dimensions must otherwise agree across poses, exactly as required to
         merge non-concatenated variables in any `xr.concat` call. All poses must
-        use the same world units and carry the same named frames.
+        use the same world units and carry the same space transforms.
     pose : sequence[hashable], optional
         Unique labels, one per entry of `poses`, in any order and of any hashable
         type. If not provided, defaults to `0, 1, ..., len(poses) - 1`. Saving
@@ -46,7 +46,7 @@ def stack_poses(
     xarray.DataArray
         Stacked DataArray with a new `pose` dimension and pose-dependent
         voxel-to-world geometry (an `(npose, 4, 4)` affine stack, one affine per
-        input). A named frame that is identical across poses stays a shared
+        input). A space transform that is identical across poses stays a shared
         `(4, 4)` matrix; otherwise it becomes an `(npose, 4, 4)` stack. If a `time`
         dimension is present and every pose shares identical
         `time` values, `time` stays an ordinary 1D dimension coordinate. If per-pose
@@ -67,7 +67,7 @@ def stack_poses(
         If `poses` is empty, if `pose` does not have one unique, finite label per
         entry of `poses`, if any pose already has a `pose` dimension, if poses
         have mismatched `time` lengths, if they use different world units, or if
-        they do not carry the same named frames.
+        they do not carry the same space transforms.
     xarray.AlignmentError
         If voxel coordinates or non-core dimensions differ across poses.
     """
@@ -129,19 +129,19 @@ def stack_poses(
             )
         )
 
-    frame_names = set(poses[0].vd.affines)
-    if any(set(value.vd.affines) != frame_names for value in poses[1:]):
-        raise ValueError("All probe poses must carry the same named affine frames.")
-    named_affines = {}
-    for name in sorted(frame_names):
-        frames = np.stack([value.vd.affines[name] for value in poses])
-        named_affines[name] = frames[0] if np.allclose(frames, frames[0]) else frames
+    space_names = set(poses[0].vd.transforms)
+    if any(set(value.vd.transforms) != space_names for value in poses[1:]):
+        raise ValueError("All probe poses must carry the same space transforms.")
+    transforms = {}
+    for name in sorted(space_names):
+        stack = np.stack([value.vd.transforms[name] for value in poses])
+        transforms[name] = stack[0] if np.allclose(stack, stack[0]) else stack
 
     stacked = xr.concat(promoted, dim=POSE_DIM, join="exact")
     stacked = stacked.vd.set_voxel_to_world(
         stacked.vd.voxel_to_world,
         geometry_dims=stacked.vd.geometry_dims,
-        named_affines=named_affines,
+        transforms=transforms,
     )
     # expand_dims prepends "pose" at axis 0; restore canonical core dim order
     # (...extra, time, pose, k, j, i).

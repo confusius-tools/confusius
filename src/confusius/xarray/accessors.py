@@ -356,7 +356,7 @@ class FUSIAccessor:
         - **NIfTI** (`.nii`, `.nii.gz`): saved via
           [`save_nifti`][confusius.io.save_nifti].
         - **Zarr** (`.zarr`): saved via [`save`][confusius.io.save], which stores
-          the voxel-to-world geometry and named frames in the array attributes.
+          the voxel-to-world geometry and space transforms in the array attributes.
 
         This is a convenience wrapper around [`save`][confusius.io.save].
 
@@ -414,16 +414,16 @@ class FUSIAccessor:
             NIfTI format version to use. Version 2 is a simple extension to support
             larger files and arrays with dimension sizes greater than 32,767.
         qform : str, optional
-            Key in `data.vd.affines` to write into the NIfTI qform. If not provided,
-            `"world_to_qform"` is used if present; otherwise qform falls back to the
+            Key in `data.vd.transforms` to write into the NIfTI qform. If not provided,
+            `"qform"` is used if present; otherwise qform falls back to the
             coordinate-defining voxel geometry (`voxel_to_world`) directly.
 
             If the coordinate-defining affine contains shear, qform writing is disabled
             because the NIfTI qform cannot represent shear. In that case, the geometry
             is written to sform instead.
         sform : str, optional
-            Key in `data.vd.affines` to write into the NIfTI sform. If not provided,
-            `"world_to_sform"` is used if present; otherwise sform also falls back to
+            Key in `data.vd.transforms` to write into the NIfTI sform. If not provided,
+            `"sform"` is used if present; otherwise sform also falls back to
             `voxel_to_world` directly (like qform), unless disabled via `sform_code=0`
             or `attrs["sform_code"] = 0`.
         qform_code : int, optional

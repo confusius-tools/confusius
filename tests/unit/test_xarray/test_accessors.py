@@ -85,20 +85,20 @@ class TestFUSIAccessor:
         shifted = np.eye(4)
         shifted[:3, 3] = [1.0, 2.0, 3.0]
         data = sample_voxeldata_3d.drop_vars("time")
-        data = data.vd.set_affine("world_to_a", np.eye(4))
-        data = data.vd.set_affine("world_to_b", shifted)
+        data = data.vd.set_transform("a", np.eye(4))
+        data = data.vd.set_transform("b", shifted)
 
         img, metadata = data.fusi.to_nifti(
             2,
-            qform="world_to_a",
-            sform="world_to_b",
+            qform="a",
+            sform="b",
             qform_code=3,
             sform_code=4,
             copy=True,
         )
 
         expected, expected_metadata = convert_to_nifti(
-            data, 2, qform="world_to_a", sform="world_to_b", qform_code=3, sform_code=4
+            data, 2, qform="a", sform="b", qform_code=3, sform_code=4
         )
         assert isinstance(img, nib.Nifti2Image)
         assert img.header == expected.header

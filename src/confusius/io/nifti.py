@@ -480,9 +480,9 @@ def _resolve_spatial_geometry_from_nifti(
     pass straight to `attach_voxel_to_world_index` as `voxel_to_world=`/`units=`.
     When a valid affine is available, `voxel_to_world`
     carries it exactly (any rotation/shear included) -- no axis-aligned-only
-    decomposition. The world coordinate frame is defined by the primary
+    decomposition. The world space is defined by the primary
     affine's translation and zoom; every affine (primary and secondary) is
-    re-expressed against that shared frame, so a secondary qform keeps its
+    re-expressed against that shared space, so a secondary qform keeps its
     relationship to the world coordinates.
 
     With `coordinate_affine="auto"` and both sform and qform codes zero,
@@ -578,21 +578,21 @@ def _resolve_spatial_geometry_from_nifti(
     # exactly equivalent to evaluating the affine at voxel-index 0 along that
     # axis (index 0 zeroes out that column's contribution).
     #
-    # The primary form *is* the array's world frame, so its entry is identity.
+    # The primary form *is* the array's world space, so its entry is identity.
     # Storing it (rather than omitting it) is what lets `apply_affine` keep track
     # of it: applying another affine re-expresses this identity into the
-    # relationship between the new world frame and the original primary form, so
+    # relationship between the new world space and the original primary form, so
     # `save_nifti` can still write that form back to the header (#397). The
     # secondary form is a genuinely distinct relationship:
-    # secondary = world_to_<secondary> @ primary, so
-    # world_to_<secondary> = secondary @ inv(primary).
+    # secondary = transforms[<secondary>] @ primary, so
+    # transforms[<secondary>] = secondary @ inv(primary).
     voxel_to_world = primary_affine[[2, 1, 0, 3]][:, [2, 1, 0, 3]]
-    extra_attrs["affines"] = {f"world_to_{primary_prefix}": np.eye(4)}
+    extra_attrs["affines"] = {primary_prefix: np.eye(4)}
     if secondary_affine is not None:
         world_to_secondary = secondary_affine @ np.linalg.inv(primary_affine)
-        extra_attrs["affines"][f"world_to_{secondary_prefix}"] = world_to_secondary[
-            [2, 1, 0, 3]
-        ][:, [2, 1, 0, 3]]
+        extra_attrs["affines"][secondary_prefix] = world_to_secondary[[2, 1, 0, 3]][
+            :, [2, 1, 0, 3]
+        ]
 
     return voxel_to_world, units, extra_attrs
 
@@ -1300,7 +1300,7 @@ def convert_from_nifti(
         - `"qform"` forces the qform to define the in-memory coordinate geometry.
 
         The non-selected valid header affine is still preserved in
-        `data_array.vd.affines` as a world-to-world transform.
+        `data_array.vd.transforms` as a world-to-world transform.
     sidecar : dict[str, Any], optional
         Metadata using fUSI-BIDS field names and units, as returned by
         `convert_to_nifti` or read from a BIDS JSON sidecar. Entries override
@@ -1463,7 +1463,7 @@ def convert_from_nifti(
         extra_coords=extra_coords,
         voxel_to_world=voxel_to_world,
         units=units,
-        affines=attrs.pop("affines", None),
+        transforms=attrs.pop("affines", None),
         attrs=attrs,
     )
     # With no explicit name, xarray keeps the Dask array's graph key as the name.
@@ -1539,7 +1539,7 @@ def load_nifti(
         - `"qform"` forces the qform to define the in-memory coordinate geometry.
 
         The non-selected valid header affine is still preserved in
-        `data_array.vd.affines` as a world-to-world transform.
+        `data_array.vd.transforms` as a world-to-world transform.
 
     Returns
     -------
@@ -1570,10 +1570,10 @@ def load_nifti(
     that should stay chunked and parallel. For larger repeated random-access workloads,
     prefer Zarr or uncompressed `.nii`.
 
-    World-to-world affines are stored in `da.vd.affines`, a dict keyed by
+    World-to-world affines are stored in `da.vd.transforms`, a dict keyed by
     affine name. Each value is a 4×4 affine in ConfUSIus `(z, y, x)` convention that
     maps **world coordinates** (as stored in `da.coords`) to world-space
-    coordinates. Apply as `da.vd.affines["world_to_sform"] @ np.array([pz, py,
+    coordinates. Apply as `da.vd.transforms["sform"] @ np.array([pz, py,
     px, 1.0])` to get `[wz, wy, wx, 1]`, where `pz`, `py`, `px` come from
     `da.coords["z"]`, `da.coords["y"]`, `da.coords["x"]` respectively.
 
@@ -1584,10 +1584,10 @@ def load_nifti(
     With `coordinate_affine="auto"`, affine selection follows NIfTI conventions:
 
     - If `sform_code > 0`: sform is used as the primary affine; an identity
-      `"world_to_sform"` entry is written. When `qform_code > 0` as well, a
-      `"world_to_qform"` entry is also stored as secondary.
+      `"sform"` entry is written. When `qform_code > 0` as well, a
+      `"qform"` entry is also stored as secondary.
     - Else, if only `qform_code > 0`: qform is used as the primary affine; only an
-      identity `"world_to_qform"` entry is written.
+      identity `"qform"` entry is written.
 
     The primary form's identity entry is what keeps that form recoverable after
     [`apply`][voxeldata.accessors.VoxelDataAccessor.apply] re-anchors the world
@@ -1595,7 +1595,7 @@ def load_nifti(
     [`save_nifti`][confusius.io.save_nifti] can still write the original header form.
 
     If both codes are zero, a warning is emitted, coordinates are built from `pixdim`
-    only (origin 0, step = voxel size), and `da.vd.affines` stays empty.
+    only (origin 0, step = voxel size), and `da.vd.transforms` stays empty.
 
     Choosing `coordinate_affine="sform"` or `"qform"` *forces* that header affine:
     unlike `"auto"`, there is no fallback to the other form or to `pixdim` when the
@@ -2113,7 +2113,7 @@ def _resolve_nifti_affine_key(
     Parameters
     ----------
     stored_affines : dict[str, Any]
-        Affines stored in `data_array.vd.affines`.
+        Affines stored in `data_array.vd.transforms`.
     form_name : {"qform", "sform"}
         Name of the NIfTI xform field being resolved.
     selected_key : str, optional
@@ -2139,7 +2139,7 @@ def _resolve_nifti_affine_key(
 
     if selected_key is not None:
         raise ValueError(
-            f"{form_name}={selected_key!r} not found in data_array.vd.affines."
+            f"{form_name}={selected_key!r} not found in data_array.vd.transforms."
         )
 
     return None
@@ -2168,7 +2168,7 @@ def _resolve_nifti_xform_code(
         Resolved xform code. Explicit `code` takes precedence, then the corresponding
         `data_array.attrs["<form_name>_code"]` value when present. Otherwise defaults
         to `2` (`NIFTI_XFORM_ALIGNED_ANAT`), since `voxel_to_world` no longer
-        necessarily represents any one specific reference frame (e.g. scanner space)
+        necessarily represents any one specific reference space (e.g. scanner space)
         once transforms such as registration have been applied.
     """
     if code is not None:
@@ -2264,7 +2264,7 @@ def _prepare_nifti_xforms(
     Returns
     -------
     stored_affines : dict[str, Any]
-        Affines stored in `data_array.vd.affines`.
+        Affines stored in `data_array.vd.transforms`.
     qform_affine : (4, 4) numpy.ndarray
         Final qform affine to write to the NIfTI header.
     sform_affine : (4, 4) numpy.ndarray or None
@@ -2278,13 +2278,9 @@ def _prepare_nifti_xforms(
         Keys from `stored_affines` that were actually written into the NIfTI header and
         should therefore be omitted from `ConfUSIusAffines` in the sidecar.
     """
-    stored_affines = data_array.vd.affines
+    stored_affines = data_array.vd.transforms
     selected_keys = {"qform": qform, "sform": sform}
     explicit_codes = {"qform": qform_code, "sform": sform_code}
-    default_affine_keys = {
-        "qform": "world_to_qform",
-        "sform": "world_to_sform",
-    }
     resolved_codes: dict[str, int] = {}
     header_affines: dict[str, npt.NDArray[np.floating] | None] = {}
     resolved_keys: dict[str, str | None] = {}
@@ -2295,7 +2291,7 @@ def _prepare_nifti_xforms(
             stored_affines,
             form_name=form_name,
             selected_key=selected_keys[form_name],
-            default_key=default_affine_keys[form_name],
+            default_key=form_name,
         )
         resolved_keys[form_name] = resolved_key
         resolved_code = _resolve_nifti_xform_code(
@@ -2391,7 +2387,7 @@ def _validate_affine_matrix(
     affine_array = np.asarray(affine, dtype=float)
     if affine_array.shape != (4, 4):
         raise ValueError(
-            f"data_array.vd.affines[{name!r}] must have shape (4, 4), got "
+            f"data_array.vd.transforms[{name!r}] must have shape (4, 4), got "
             f"{affine_array.shape}."
         )
 
@@ -2413,9 +2409,9 @@ def _build_nifti_sidecar_metadata(
     timing_metadata : dict[str, Any]
         Timing-related metadata returned by `_build_nifti_timing_metadata`.
     stored_affines : dict[str, Any]
-        Affines stored in `data_array.vd.affines`.
+        Affines stored in `data_array.vd.transforms`.
     written_header_affine_keys : set of str
-        Keys from `data_array.vd.affines` that were actually written into the
+        Keys from `data_array.vd.transforms` that were actually written into the
         NIfTI qform and/or sform header fields.
 
     Returns
@@ -2592,16 +2588,16 @@ def convert_to_nifti(
         NIfTI format version to use. Version 2 is a simple extension to support
         larger files and arrays with dimension sizes greater than 32,767.
     qform : str, optional
-        Key in `data_array.vd.affines` to write into the NIfTI qform. When not
-        provided, `"world_to_qform"` is used if present; otherwise qform falls back
+        Key in `data_array.vd.transforms` to write into the NIfTI qform. When not
+        provided, `"qform"` is used if present; otherwise qform falls back
         to the coordinate-defining voxel geometry (`voxel_to_world`) directly.
 
         If the coordinate-defining affine contains shear, qform writing is disabled
         because the NIfTI qform cannot represent shear. In that case, the geometry is
         written to sform instead.
     sform : str, optional
-        Key in `data_array.vd.affines` to write into the NIfTI sform. When not
-        provided, `"world_to_sform"` is used if present; otherwise sform also falls
+        Key in `data_array.vd.transforms` to write into the NIfTI sform. When not
+        provided, `"sform"` is used if present; otherwise sform also falls
         back to `voxel_to_world` directly (like qform), unless disabled via
         `sform_code=0` or `attrs["sform_code"] = 0`.
     qform_code : int, optional
@@ -2748,16 +2744,16 @@ def save_nifti(
         NIfTI format version to use. Version 2 is a simple extension to support
         larger files and arrays with dimension sizes greater than 32,767.
     qform : str, optional
-        Key in `data_array.vd.affines` to write into the NIfTI qform. When not
-        provided, `"world_to_qform"` is used if present; otherwise qform falls back
+        Key in `data_array.vd.transforms` to write into the NIfTI qform. When not
+        provided, `"qform"` is used if present; otherwise qform falls back
         to the coordinate-defining voxel geometry (`voxel_to_world`) directly.
 
         If the coordinate-defining affine contains shear, qform writing is disabled
         because the NIfTI qform cannot represent shear. In that case, the geometry is
         written to sform instead.
     sform : str, optional
-        Key in `data_array.vd.affines` to write into the NIfTI sform. When not
-        provided, `"world_to_sform"` is used if present; otherwise sform also falls
+        Key in `data_array.vd.transforms` to write into the NIfTI sform. When not
+        provided, `"sform"` is used if present; otherwise sform also falls
         back to `voxel_to_world` directly (like qform), unless disabled via
         `sform_code=0` or `attrs["sform_code"] = 0`.
     qform_code : int, optional
@@ -2804,8 +2800,8 @@ def save_nifti(
     ...     spacing=(0.4, 0.1, 0.1),
     ... )
     >>> cf.io.save_nifti(da, "output.nii.gz")
-    >>> da = da.vd.set_affine("world_to_template", np.eye(4))
-    >>> cf.io.save_nifti(da, "output.nii.gz", sform="world_to_template")
+    >>> da = da.vd.set_transform("template", np.eye(4))
+    >>> cf.io.save_nifti(da, "output.nii.gz", sform="template")
     """
     path = Path(path)
     chunk_template = "{chunk}" in str(path)

@@ -22,10 +22,10 @@ from sklearn.model_selection import (
 from voxeldata.extract import extract_with_mask, unmask
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
-from confusius._utils.frames import use_named_affines_like
 from confusius._utils.io import is_h5py_backed
 from confusius._utils.progress import progress_bar
 from confusius._utils.stack import find_stack_level
+from confusius._utils.transforms import use_transforms_like
 from confusius.validation import canonicalize_voxeldata, ensure_mask
 
 
@@ -387,7 +387,7 @@ class SearchLight(BaseEstimator):
     scores_ : (k, j, i) xarray.DataArray
         Mean cross-validation score at each `process_mask` center, in the spatial
         geometry of `process_mask`. Voxels outside `process_mask` are `numpy.nan`. The
-        input's attributes and named frames are carried over, so the map stays in the
+        input's attributes and space transforms are carried over, so the map stays in the
         same world space. `long_name` is set to `"Searchlight CV score"` and
         `units` to the metric implied by `scoring`: the scorer string when one is given,
         otherwise `"accuracy"` for a classifier or `"R²"` for a regressor. A callable
@@ -602,7 +602,7 @@ class SearchLight(BaseEstimator):
             self.show_progress,
         )
 
-        # Describe the score rather than the input signal, retaining its world frame.
+        # Describe the score rather than the input signal, retaining its world space.
         attrs = {**dict(X_ordered.attrs), "long_name": "Searchlight CV score"}
         units = _get_score_units(self.scoring, classifier=classifier)
         if units is not None:
@@ -612,7 +612,7 @@ class SearchLight(BaseEstimator):
 
         self.scores_: xr.DataArray = unmask(
             scores,
-            use_named_affines_like(process_mask, X_ordered),
+            use_transforms_like(process_mask, X_ordered),
             attrs=attrs,
             fill_value=np.nan,
         )

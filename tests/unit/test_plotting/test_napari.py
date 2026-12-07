@@ -659,7 +659,7 @@ class TestDrawNapariLabels:
     def test_labels_scale_translate_match_image(
         self, sample_voxeldata_3d, make_napari_viewer
     ):
-        """Labels overlay shares the image layer's world frame."""
+        """Labels overlay shares the image layer's world space."""
         viewer = make_napari_viewer()
         _, labels_layer = draw_napari_labels(
             sample_voxeldata_3d,

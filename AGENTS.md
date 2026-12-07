@@ -33,7 +33,7 @@ Ownership:
   restore `confusius.extract`, the affine functions in `confusius.xarray`,
   `.fusi.affine`, `.fusi.extract`, `.fusi.translate`/`rotate`/`zoom`/`flip`, or
   copies in `confusius._utils`.
-- ConfUSIus requires the published `voxeldata[io]>=0.0.11`; never replace it with a
+- ConfUSIus requires the published `voxeldata[io]>=0.0.12`; never replace it with a
   permanent local or Git source. Test against the sibling checkout with
   `uv run --with-editable ../voxeldata pytest ...`.
 
@@ -48,7 +48,7 @@ Rules that differ from generic VoxelData or are easy to get wrong:
   `assign_coords`. Select or reorder them with `.isel()`/`.sel()`; native
   `.reindex()` and alignment on geometry dimensions are unsupported.
 - World units: mixing units raises, `.vd.convert_world_units()` converts, and
-  `.vd.set_world_units()` only relabels. Named frames are expressed in world units.
+  `.vd.set_world_units()` only relabels. Space transforms are expressed in world units.
 - Label maps reduce every dimension except `mask`; masks and label maps may span
   geometry dimensions.
 - `smooth_volume` smooths `k`/`j`/`i` only.
@@ -72,13 +72,15 @@ else gridded in space. A VoxelData array is **always**:
   ConfUSIus's constructor alone infers `geometry_dims=("pose",)` for a stack on
   `pose` data. World coordinates are never stored directly—always this index's
   output.
-- Named world frames live on this index, accessed with `.vd.affines`,
-  `.vd.affines[name]`, `.vd.set_affine`, and `.vd.remove_affine`, never in
-  `attrs["affines"]`. Zarr I/O serializes them under
-  `voxel_to_world_named_affines`, with ordered dependencies in
+- Space transforms live on this index, accessed with `.vd.transforms`,
+  `.vd.transforms[name]`, `.vd.set_transform`, and `.vd.remove_transform`, never in
+  `attrs["affines"]`. Each entry maps world space to the space named by its key:
+  `"brain"`, not `"world_to_brain"`. Say "space", not "frame", for these; "frame"
+  means a time frame of a recording. Zarr I/O serializes them under
+  `voxel_to_world_named_transforms`, with ordered dependencies in
   `voxel_to_world_geometry_dims`, and reconstructs the index on load. NIfTI sidecars
   retain their wire-format `ConfUSIusAffines` mapping. A B-spline control grid stores its optional
-  fixed-to-moving affine initialization in `.vd.affines["bspline_initialization"]`.
+  fixed-to-moving affine initialization in `.vd.transforms["bspline_initialization"]`.
 
 Every 3D spatial array in the codebase must be VoxelData. Use these terms
 consistently in code, docstrings, and docs:

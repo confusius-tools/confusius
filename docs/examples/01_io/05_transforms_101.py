@@ -417,7 +417,7 @@ _ = plot_plane_in_3d(hemisphere, flipped, center=center)
 #
 # Every transform returns a new DataArray with unchanged data values and voxel
 # labels (`k`, `j`, `i`). Only the voxel-to-world affine changes, along with the
-# world coordinates derived from it. Named frames such as `world_to_sform` are
+# world coordinates derived from it. Space transforms such as `sform` are
 # re-expressed at the same time, so each voxel keeps its position in those reference
 # spaces. The cells below confirm that the values are unchanged and compare the
 # affines before and after zooming.

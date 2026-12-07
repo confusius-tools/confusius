@@ -60,9 +60,7 @@ def test_fetch_template(
     actual = fetcher(data_dir=tmp_path / "cache")
     assert_array_equal(actual.values, expected.values)
     assert_allclose(actual.vd.voxel_to_world, expected.vd.voxel_to_world)
-    assert_allclose(
-        actual.vd.affines["world_to_sform"], expected.vd.affines["world_to_sform"]
-    )
+    assert_allclose(actual.vd.transforms["sform"], expected.vd.transforms["sform"])
     if name == "pepe-mariani-2026-template":
         assert actual.attrs["qform_code"] == 1
         assert actual.attrs["sform_code"] == 5

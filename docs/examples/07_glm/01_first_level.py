@@ -117,9 +117,9 @@ def _load_and_prepare_fusi(pwd_path: Path) -> xr.DataArray:
 
     1. Relabel "k" and "j" so native voxel dim `k` carries elevation and `j` carries
        depth.
-    2. Apply the `world_to_qform` frame to have metric world coordinates.
+    2. Apply the `qform` frame to have metric world coordinates.
     3. Cyclically permute "z", "y", "x" in world space so elevation lands on `z`,
-       depth on `y`, and lateral on `x` (`world_to_qform` leaves them on `x`,
+       depth on `y`, and lateral on `x` (`qform` leaves them on `x`,
        `z`, and `y` respectively).
     4. Flip "x" to restore a proper (non-reflective) direction matrix.
     5. Flip "y" to have a depth direction "away" from the transducer, and flip "z"
@@ -152,19 +152,19 @@ def _load_and_prepare_fusi(pwd_path: Path) -> xr.DataArray:
         dims=relabeled_dims,
         time=da.time,
         voxel_to_world=swapped_voxel_to_world,
-        # Relabeling voxel axes preserves the world frame and its named transforms.
-        affines=da.vd.affines,
+        # Relabeling voxel axes preserves the world space and its named transforms.
+        transforms=da.vd.transforms,
         units=da.vd.world_units,
         attrs=da.attrs,
         name=str(da.name) if da.name is not None else None,
     )
 
-    # 2. Apply the `world_to_qform` frame to have metric world coordinates. It is
+    # 2. Apply the `qform` frame to have metric world coordinates. It is
     #    applied in full (rotation included), since it settles which world axis
     #    (z/y/x) each voxel axis ends up mapping to.
-    da = da.vd.apply("world_to_qform")
+    da = da.vd.apply("qform")
 
-    # 3. `world_to_qform` (checked empirically) lands elevation on world "x",
+    # 3. `qform` (checked empirically) lands elevation on world "x",
     #    depth on world "z", and lateral on world "y" -- a 3-cycle, not a pairwise
     #    swap. Permute rows so elevation->z, depth->y, lateral->x, matching
     #    ConfUSIus's convention.
@@ -188,7 +188,7 @@ def _load_and_prepare_fusi(pwd_path: Path) -> xr.DataArray:
 
     # 6. Convert the world units from meters to millimeters. Unlike
     #    `.vd.set_world_units`, which only relabels the unit, this rescales the
-    #    affine and the named frames.
+    #    affine and the space transforms.
     return da.vd.convert_world_units("mm")
 
 
@@ -217,7 +217,7 @@ average_fusi = xr.concat([fusi.mean("time") for fusi in fusi_list], dim="extra")
 # [`fetch_brainglobe_atlas`][confusius.datasets.fetch_brainglobe_atlas] gives us the
 # Allen atlas as an `xarray.Dataset`, holding the `template`, `annotation` and
 # `hemispheres` volumes on a common grid plus an `.atlas` accessor for structure
-# queries. The template carries its scanner-to-Allen transform in `world_to_sform`.
+# queries. The template carries its scanner-to-Allen transform in `sform`.
 # Composing its inverse with the estimated registration transform maps atlas
 # coordinates back to the recording's world space.
 #
@@ -263,7 +263,7 @@ _, template_to_fusi_transform, _ = cf.registration.register_volume(
 # %%
 atlas = cf.datasets.fetch_brainglobe_atlas("allen_mouse_100um")
 atlas_to_fusi_transform = template_to_fusi_transform @ np.linalg.inv(
-    template_pepe_mariani.vd.affines["world_to_sform"]
+    template_pepe_mariani.vd.transforms["sform"]
 )
 
 resampled_average_in_atlas = cf.registration.resample_like(

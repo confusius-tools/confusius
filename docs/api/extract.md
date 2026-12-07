@@ -26,7 +26,7 @@ volume = signals.vd.unmask(mask)
 - `extract_with_mask(..., join="inner")` keeps the labels that data and mask share;
   by default their labels must be equal.
 - `unmask` reconstructs eagerly and positionally, keeping the mask's voxel labels,
-  units, geometry, and named frames.
+  units, geometry, and space transforms.
 - With flox, `median` may need explicit spatial rechunking.
 
 These functions keep timing metadata as it is: they neither add acquisition defaults

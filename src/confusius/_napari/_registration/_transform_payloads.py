@@ -268,7 +268,7 @@ def _serialize_bspline_dataarray(transform: xr.DataArray) -> BSplineDataArrayPay
         **transform.attrs,
         "voxel_to_world": get_voxel_to_world_affine(transform).tolist(),
         "voxel_to_world_units": get_voxel_to_world_units(transform),
-        "voxel_to_world_named_affines": transform.vd.affines,
+        "voxel_to_world_named_transforms": transform.vd.transforms,
     }
     return {
         "dims": [str(dim) for dim in transform.dims],
@@ -301,7 +301,7 @@ def _deserialize_bspline_dataarray(payload: BSplineDataArrayPayload) -> xr.DataA
     attrs = dict(payload["attrs"])
     voxel_to_world = np.asarray(attrs.pop("voxel_to_world"), dtype=np.float64)
     units = cast("str", attrs.pop("voxel_to_world_units", "mm"))
-    named_affines = attrs.pop("voxel_to_world_named_affines", None)
+    named_affines = attrs.pop("voxel_to_world_named_transforms", None)
 
     transform = create_voxeldata(
         np.asarray(payload["data"], dtype=float),
@@ -309,7 +309,7 @@ def _deserialize_bspline_dataarray(payload: BSplineDataArrayPayload) -> xr.DataA
         extra_coords={"component": component},
         voxel_to_world=voxel_to_world,
         units=units,
-        affines=cast("dict[str, npt.ArrayLike] | None", named_affines),
+        transforms=cast("dict[str, npt.ArrayLike] | None", named_affines),
         attrs=attrs,
     )
     validate_bspline(transform)
@@ -337,9 +337,9 @@ def _normalize_loaded_bspline_transform(transform: xr.DataArray) -> xr.DataArray
         normalized.attrs.pop(key, None)
 
     if has_voxel_to_world_index(normalized):
-        for name in ("world_to_qform", "world_to_sform"):
-            if name in normalized.vd.affines:
-                normalized = normalized.vd.remove_affine(name)
+        for name in ("qform", "sform"):
+            if name in normalized.vd.transforms:
+                normalized = normalized.vd.remove_transform(name)
 
     component_values = [str(v) for v in normalized.coords["component"].values]
     spatial_dims = list(normalized.dims[1:])
@@ -377,7 +377,7 @@ def _normalize_loaded_bspline_transform(transform: xr.DataArray) -> xr.DataArray
             extra_coords={"component": normalized.coords["component"].values},
             voxel_to_world=new_affine,
             units=units,
-            affines=normalized.vd.affines,
+            transforms=normalized.vd.transforms,
             attrs=normalized.attrs,
         )
 
@@ -715,7 +715,7 @@ def _load_bspline_transform_payload(path: str | Path) -> BSplineTransformPayload
             extra_coords={"component": transform.coords["component"].values},
             voxel_to_world=voxel_to_world,
             units=units,
-            affines=transform.vd.affines,
+            transforms=transform.vd.transforms,
             attrs=transform.attrs,
         )
     validate_bspline(transform)
