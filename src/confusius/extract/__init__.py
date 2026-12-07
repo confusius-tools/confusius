@@ -22,7 +22,7 @@ __all__ = ["extract_with_labels", "extract_with_mask", "unmask"]
 
 
 def extract_with_mask(data: xr.DataArray, mask: xr.DataArray) -> xr.DataArray:
-    """Extract masked voxels. Deprecated: use `.vd.extract_with_mask()`.
+    """Extract masked voxels. Deprecated: use `voxeldata.extract_with_mask`.
 
     Parameters
     ----------
@@ -38,7 +38,7 @@ def extract_with_mask(data: xr.DataArray, mask: xr.DataArray) -> xr.DataArray:
     """
     warn_deprecated(
         "confusius.extract.extract_with_mask",
-        ".vd.extract_with_mask()",
+        "voxeldata.extract_with_mask",
         removed_in="0.12.0",
     )
     return voxeldata.extract.extract_with_mask(
@@ -52,7 +52,7 @@ def extract_with_labels(
     labels: xr.DataArray,
     reduction: Literal["mean", "sum", "median", "min", "max", "var", "std"] = "mean",
 ) -> xr.DataArray:
-    """Reduce voxels per region. Deprecated: use `.vd.extract_with_labels()`.
+    """Reduce voxels per region. Deprecated: use `voxeldata.extract_with_labels`.
 
     Parameters
     ----------
@@ -70,7 +70,7 @@ def extract_with_labels(
     """
     warn_deprecated(
         "confusius.extract.extract_with_labels",
-        ".vd.extract_with_labels()",
+        "voxeldata.extract_with_labels",
         removed_in="0.12.0",
     )
     return voxeldata.extract.extract_with_labels(
@@ -88,7 +88,7 @@ def unmask(
     attrs: dict[str, Any] | None = None,
     fill_value: float = 0.0,
 ) -> xr.DataArray:
-    """Put masked signals back on the voxel grid. Deprecated: use `.vd.unmask()`.
+    """Put masked signals back on the voxel grid. Deprecated: use `voxeldata.unmask`.
 
     Parameters
     ----------
@@ -110,7 +110,7 @@ def unmask(
     xarray.DataArray
         VoxelData array on `mask`'s grid.
     """
-    warn_deprecated("confusius.extract.unmask", ".vd.unmask()", removed_in="0.12.0")
+    warn_deprecated("confusius.extract.unmask", "voxeldata.unmask", removed_in="0.12.0")
     return voxeldata.extract.unmask(
         signals,
         canonicalize_voxeldata(mask),

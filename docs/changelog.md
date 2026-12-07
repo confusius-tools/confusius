@@ -39,8 +39,10 @@ Current development version for the next ConfUSIus release.
   and `apply_affine`, `apply_translation`, `apply_rotation`, `apply_zoom`,
   `apply_flip`, `get_bounding_box`, `get_geometry_center`, `get_relative_affine`,
   `reindex_voxels`, and `reindex_voxels_like` in `confusius.xarray` are deprecated
-  and will be removed in 0.12.0: use the `.vd` methods, or import the functions from
-  `voxeldata`. `FUSIAffineAccessor` and `FUSIExtractAccessor` are no longer exported,
+  and will be removed in 0.12.0: import the same functions from `voxeldata`, such as
+  [`voxeldata.extract_with_mask`][voxeldata.extract.mask.extract_with_mask] or
+  [`voxeldata.apply_affine`][voxeldata.affine.apply_affine], or use the matching
+  `.vd` methods. `FUSIAffineAccessor` and `FUSIExtractAccessor` are no longer exported,
   and `check_mask_dtype` and `check_spatial_alignment` are removed from
   `confusius.validation.mask`; import them from `voxeldata`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
