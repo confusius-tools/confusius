@@ -15,72 +15,44 @@ concern — feel free to make breaking API changes when they improve the design.
 ## Data Model: VoxelData
 
 **VoxelData** is the external `voxeldata` package's `xarray.DataArray` model for
-spatially referenced voxel data. `.vd` is its geometry accessor; `.fusi` is the fUSI
-analysis layer.
+spatially referenced voxel data: fUSI recordings, brain atlas volumes, decomposition
+maps, displacement fields, B-spline control-point grids, and anything else gridded in
+space. `.vd` is its geometry accessor; `.fusi` is ConfUSIus's fUSI analysis layer.
 
 Ownership:
 
-- VoxelData owns geometry, generic mask/label validation (`voxeldata.masks`),
-  extraction and reconstruction (`voxeldata.extract`), and Zarr array persistence
-  (`voxeldata.load_array`/`save`). Do not duplicate or reimplement any of it.
+- VoxelData owns geometry, space transforms, generic mask/label validation,
+  extraction (`.vd.extract_with_mask`/`.vd.extract_with_labels`/`.vd.unmask`), and
+  Zarr persistence. Import it from `voxeldata` or use `.vd`; never re-export or
+  reimplement it in ConfUSIus. The deprecated stubs (`confusius.extract`, the affine
+  functions in `confusius.xarray`, `.fusi.translate`/`rotate`/..., `ensure_voxeldata`)
+  are removed in 0.12.0: don't extend them.
 - ConfUSIus owns acquisition policy: constructor defaults, loaders, timing and
   `slice_time` semantics, and the acquisition-aware validators in
-  `confusius.validation`. Extraction (`.vd.extract_with_mask`,
-  `.vd.extract_with_labels`, `.vd.unmask`) neither defaults nor validates acquisition
-  metadata. Primary timestamps may depend on `time` plus arbitrary nonspatial axes.
-- ConfUSIus re-exports nothing from VoxelData: import its functions, including
-  geometry and coordinate-spacing helpers, from `voxeldata`, or use `.vd`. Do not
-  restore `confusius.extract`, the affine functions in `confusius.xarray`,
-  `.fusi.affine`, `.fusi.extract`, `.fusi.translate`/`rotate`/`zoom`/`flip`, or
-  copies in `confusius._utils`.
-- ConfUSIus requires the published `voxeldata[io]>=0.0.12`; never replace it with a
-  permanent local or Git source. Test against the sibling checkout with
-  `uv run --with-editable ../voxeldata pytest ...`.
+  `confusius.validation`.
+- Depend on the published `voxeldata` release, never a local or Git source. Test
+  against a sibling checkout with `uv run --with-editable ../voxeldata pytest ...`.
 
-Rules that differ from generic VoxelData or are easy to get wrong:
+A VoxelData array is **always**:
 
-- `pose` is always a geometry dimension with one affine per pose (identical ones
-  allowed); validation rejects `pose` data sharing a single affine, which generic
-  VoxelData would accept. Other geometry dependencies need explicit `geometry_dims`.
-- Pose labels are any unique, finite labels. Only NIfTI `{chunk}` saving needs
-  unique non-negative integers.
-- Relabel geometry dimensions with `.vd.assign_geometry_coords()`, never
-  `assign_coords`. Select or reorder them with `.isel()`/`.sel()`; native
-  `.reindex()` and alignment on geometry dimensions are unsupported.
-- World units: mixing units raises, `.vd.convert_world_units()` converts, and
-  `.vd.set_world_units()` only relabels. Space transforms are expressed in world units.
-- Label maps reduce every dimension except `mask`; masks and label maps may span
-  geometry dimensions.
-- `smooth_volume` smooths `k`/`j`/`i` only.
-- Zarr stores written before 0.11 get no compatibility code: the standalone
-  `docs/downloads/migrate_voxeldata_zarr.py` upgrades them, and loading only warns
-  or fails.
+- Dims `(*nonspatial_dims, k, j, i)`: leading dims (`time`, `pose`, extra dims) may
+  come in any order, native voxel indices `k`/`j`/`i` are mandatory and last.
+- Backed by a `voxeldata.VoxelToWorldIndex` on `z`/`y`/`x`, which lazily derives
+  world coordinates from `k`/`j`/`i` via one `(4, 4)` affine or a stack indexed by
+  `geometry_dims`. World coordinates are never stored directly.
+- One affine per pose when a `pose` dim exists, even for a single pose (stricter than
+  generic VoxelData, which accepts a shared affine).
+- Space transforms live on the index (`.vd.transforms`, `.vd.set_transform`,
+  `.vd.remove_transform`), never in `attrs["affines"]`. Each maps world space to the
+  space named by its key: `"brain"`, not `"world_to_brain"`. Say "space", not
+  "frame": "frame" means a time frame of a recording.
 
-VoxelData includes fUSI recordings, brain atlas volumes, PCA/decomposition component maps, dense displacement fields, B-spline control-point grids, and anything
-else gridded in space. A VoxelData array is **always**:
+Easy to get wrong:
 
-- Dims `(*nonspatial_dims, k, j, i)` — `time`/`pose` are optional and all leading
-  dimensions may appear in any order. Creation preserves leading order. Optional
-  ConfUSIus canonicalization places extra axes first, then `time` and `pose` in
-  their input order, then `(k, j, i)`. New pose stacks default to time-first. Generic
-  `.vd.canonicalize()` normalizes and validates, using `(...extra, time, k, j, i)`, preserving
-  extra dimensions' relative order. Native voxel indices `k`/`j`/`i` are mandatory and last.
-- Backed by a `VoxelToWorldIndex` attached to `z`/`y`/`x`
-  (`voxeldata.VoxelToWorldIndex`/`VoxelToWorldTransform`), which
-  lazily derives those world coordinates from `k`/`j`/`i` via the voxel-to-world affine:
-  a shared `(4, 4)` affine or a stack indexed by ordered nonspatial `geometry_dims`.
-  ConfUSIus's constructor alone infers `geometry_dims=("pose",)` for a stack on
-  `pose` data. World coordinates are never stored directly—always this index's
-  output.
-- Space transforms live on this index, accessed with `.vd.transforms`,
-  `.vd.transforms[name]`, `.vd.set_transform`, and `.vd.remove_transform`, never in
-  `attrs["affines"]`. Each entry maps world space to the space named by its key:
-  `"brain"`, not `"world_to_brain"`. Say "space", not "frame", for these; "frame"
-  means a time frame of a recording. Zarr I/O serializes them under
-  `voxel_to_world_named_transforms`, with ordered dependencies in
-  `voxel_to_world_geometry_dims`, and reconstructs the index on load. NIfTI sidecars
-  retain their wire-format `ConfUSIusAffines` mapping. A B-spline control grid stores its optional
-  fixed-to-moving affine initialization in `.vd.transforms["bspline_initialization"]`.
+- Relabel geometry dims with `.vd.assign_geometry_coords()`, never `assign_coords`;
+  `.reindex()` and alignment on geometry dims are unsupported.
+- `.vd.convert_world_units()` converts, `.vd.set_world_units()` only relabels; mixing
+  world units raises.
 
 Every 3D spatial array in the codebase must be VoxelData. Use these terms
 consistently in code, docstrings, and docs:
@@ -126,7 +98,7 @@ Two exceptions:
    `confusius._utils.mask.select_masked_features`. Both are internal, existing only
    to serve this small set of dual-input consumers. This does not loosen the
    VoxelData requirement for functions whose input is meant to be spatial
-   (`extract_with_mask`, `unmask`, `ensure_mask`, `ensure_labels`, ...).
+   (`.vd.extract_with_mask`, `.vd.unmask`, `ensure_mask`, `ensure_labels`, ...).
    `_BaseFUSIDecomposer` (PCA/FastICA/NMF) is VoxelData-only, not a dual-input
    consumer: decomposing an already-reduced signals table is regular tabular
    PCA/ICA/NMF with no spatial structure to track, so use scikit-learn directly for
@@ -189,7 +161,7 @@ src/confusius/
   function names (e.g. `confusius/_utils/coordinates.py` exports
   `get_coordinate_origins`, not `_get_coordinate_origins`) — the leading `_` on the
   package conveys "internal API", names inside it are not prefixed. Group by topic
-  (`frames.py`, `mask.py`, `coordinates.py`, `timing.py`, `io.py`, `atlas.py`,
+  (`transforms.py`, `mask.py`, `coordinates.py`, `timing.py`, `io.py`, `atlas.py`,
   `plotting.py`, ...); don't pile everything into one file.
 - **Module-private shared helpers** live in `<module>/_utils.py` (e.g.
   `registration/_utils.py`, `glm/_utils.py`) — for a helper shared by 2+ files inside
