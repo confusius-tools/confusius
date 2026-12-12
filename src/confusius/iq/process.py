@@ -8,15 +8,15 @@ from typing import TYPE_CHECKING, Any, Concatenate, Literal, cast
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
+from voxeldata.coordinates import get_representative_step
+from voxeldata.geometry import (
+    get_voxel_to_world_affine,
+    get_voxel_to_world_units,
+)
 
-from confusius._utils.coordinates import get_representative_step
 from confusius._utils.filtering import (
     design_butterworth_filter,
     validate_sos_filter_length,
-)
-from confusius._utils.geometry import (
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
 )
 from confusius._utils.stack import find_stack_level
 from confusius.iq._utils import (
@@ -97,10 +97,7 @@ def _attach_iq_output_geometry(
     """Build a processed-IQ output DataArray, carrying over `iq`'s voxel-to-world geometry.
 
     Processing only ever resamples the `time` axis (via sliding windows); the spatial
-    voxel dims and their sizes are always unchanged from `iq`. Copying `iq.coords["z"]`
-    (etc.) directly into a fresh `xr.DataArray(coords=...)` call would silently drop
-    the `VoxelToWorldIndex` backing those derived coordinates, so the voxel dims are
-    reattached explicitly here via `attach_voxel_to_world_index`.
+    voxel labels, grid affine, units, and space transforms are copied from `iq`.
 
     Parameters
     ----------
@@ -132,6 +129,7 @@ def _attach_iq_output_geometry(
         j=iq.coords["j"],
         i=iq.coords["i"],
         voxel_to_world=get_voxel_to_world_affine(iq),
+        transforms=iq.vd.transforms,
         units=get_voxel_to_world_units(iq),
         name=name,
         attrs=attrs,
@@ -149,7 +147,9 @@ def _normalize_spatial_kernel(
     spatial_kernel : int or tuple[int, int, int] or list[int]
         Median-filter kernel size as a scalar or explicit `(k, j, i)` sizes.
     spatial_shape : tuple[int, int, int], optional
-        Spatial data shape used to clip each kernel axis to the available size.
+        Spatial data shape used to clip each kernel axis to the available size. An
+        even size is then rounded down instead of up when rounding up would exceed
+        the axis.
 
     Returns
     -------
@@ -176,16 +176,18 @@ def _normalize_spatial_kernel(
     if any(size < 1 for size in kernel):
         raise ValueError("`spatial_kernel` values must be positive.")
 
-    if spatial_shape is not None:
-        kernel = tuple(
-            min(size, dim) for size, dim in zip(kernel, spatial_shape, strict=True)
-        )
-
-    return (
-        kernel[0] + 1 if kernel[0] % 2 == 0 else kernel[0],
-        kernel[1] + 1 if kernel[1] % 2 == 0 else kernel[1],
-        kernel[2] + 1 if kernel[2] % 2 == 0 else kernel[2],
-    )
+    odd_kernel: list[int] = []
+    for axis, size in enumerate(kernel):
+        dim = None if spatial_shape is None else spatial_shape[axis]
+        if dim is not None:
+            size = min(size, dim)
+        if size % 2 == 0:
+            # Round down when rounding up would exceed the axis: a kernel clipped to
+            # an even axis size was rounded up past it, so SciPy's `medfilt` warned
+            # that the kernel exceeded the volume extent.
+            size = size + 1 if dim is None or size < dim else size - 1
+        odd_kernel.append(size)
+    return (odd_kernel[0], odd_kernel[1], odd_kernel[2])
 
 
 def _get_filter_sampling_frequency(
@@ -630,7 +632,7 @@ def process_iq_block_with_clutter_filter(
 
     Returns
     -------
-    (windows, z, y, x) numpy.ndarray
+    (windows, k, j, i) numpy.ndarray
         The computed volumes, with `windows` the number of sliding windows used.
 
     Raises
@@ -779,7 +781,7 @@ def compute_power_doppler_volume(
 
     Returns
     -------
-    (windows, z, y, x) numpy.ndarray
+    (windows, k, j, i) numpy.ndarray
         Power Doppler volumes, where `windows` is the number of temporal sliding
         windows and `(k, j, i)` are spatial dimensions.
     """
@@ -837,7 +839,7 @@ def compute_bmode_volume(
 
     Returns
     -------
-    (1, z, y, x) numpy.ndarray
+    (1, k, j, i) numpy.ndarray
         B-mode volume, computed as the mean magnitude of the IQ data across time.
     """
     return np.mean(np.abs(block), axis=0)[np.newaxis]
@@ -946,8 +948,9 @@ def compute_axial_velocity_volume(
     spatial_kernel : int or tuple[int, int, int] or list[int], default: 1
         Size of the median filter kernel applied spatially to denoise. A scalar uses
         the same kernel size on all spatial axes; a length-3 sequence specifies
-        `(k, j, i)` sizes directly. Values must be positive. Any even sizes are
-        rounded up to the next odd size. If all sizes are `1`, no spatial filtering is
+        `(k, j, i)` sizes directly. Values must be positive. Sizes are clipped to the
+        volume, and even sizes are rounded up to the next odd size, or down when that
+        would exceed the volume. If all sizes are `1`, no spatial filtering is
         applied.
     transmit_frequency : float, default: 15.625e6
         Ultrasound transmit frequency in hertz.
@@ -956,7 +959,7 @@ def compute_axial_velocity_volume(
 
     Returns
     -------
-    (windows, z, y, x) numpy.ndarray
+    (windows, k, j, i) numpy.ndarray
         Axial velocity volumes, where `windows` is the number of temporal sliding
         windows and `(k, j, i)` are spatial dimensions. Velocity values are in meters
         per second.
@@ -1329,7 +1332,7 @@ def process_iq_to_power_doppler(
     clutter_mask : (k, j, i) xarray.DataArray, optional
         Boolean mask to define clutter regions. Only used by SVD-based clutter filters
         to compute clutter vectors from masked voxels. If not provided, all voxels are
-        used. The mask spatial dimensions and coordinates must match the IQ data.
+        used. The mask must be on the same voxel grid as the IQ data.
     low_cutoff : int or float, optional
         Low cutoff of the clutter filter. See `filter_method` for details. If not
         provided, the lower bound of the range is used.
@@ -1663,7 +1666,7 @@ def process_iq_to_axial_velocity(
     clutter_mask : (k, j, i) xarray.DataArray, optional
         Boolean mask to define clutter regions. Only used by SVD-based clutter filters
         to compute clutter vectors from masked voxels. If not provided, all voxels are
-        used. The mask spatial dimensions and coordinates must match the IQ data.
+        used. The mask must be on the same voxel grid as the IQ data.
     low_cutoff : int or float, optional
         Low cutoff of the clutter filter. See `filter_method` for details. If not
         provided, the lower bound of the range is used.
@@ -1689,8 +1692,9 @@ def process_iq_to_axial_velocity(
     spatial_kernel : int or tuple[int, int, int] or list[int], default: 1
         Size of the median filter kernel applied spatially to denoise. A scalar uses
         the same kernel size on all spatial axes; a length-3 sequence specifies
-        `(k, j, i)` sizes directly. Values must be positive. Any even sizes are
-        rounded up to the next odd size. If all sizes are `1`, no spatial filtering is
+        `(k, j, i)` sizes directly. Values must be positive. Sizes are clipped to the
+        volume, and even sizes are rounded up to the next odd size, or down when that
+        would exceed the volume. If all sizes are `1`, no spatial filtering is
         applied.
 
     Returns

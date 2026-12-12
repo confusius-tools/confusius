@@ -7,11 +7,11 @@ icon: lucide/brush-cleaning
 !!! info "Coming soon"
     This page is currently under construction. The signal processing modules provide:
 
-    **Extraction:**
+    **Extraction** (from VoxelData, also available as `.vd` methods):
  
-    - [`extract_with_mask`][confusius.extract.extract_with_mask]: Flatten spatial dimensions into a voxel array using a boolean mask.
-    - [`extract_with_labels`][confusius.extract.extract_with_labels]: Extract region-averaged signals using an integer label map.
-    - [`unmask`][confusius.extract.unmask]: Reconstruct a full spatial volume from a flat voxel array.
+    - [`extract_with_mask`][voxeldata.extract.mask.extract_with_mask]: Flatten the mask dimensions into a voxel array using a boolean mask.
+    - [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels]: Reduce signals within each region of an integer label map, averaging by default.
+    - [`unmask`][voxeldata.extract.reconstruction.unmask]: Reconstruct a full spatial volume from a flat voxel array.
 
     **Preprocessing:**
  
@@ -19,8 +19,10 @@ icon: lucide/brush-cleaning
     - [`regress_confounds`][confusius.signal.regress_confounds]: Remove nuisance signals via least-squares regression.
     - [`compute_compcor_confounds`][confusius.signal.compute_compcor_confounds]: Compute CompCor confounds from high-variance voxels.
     - [`filter_butterworth`][confusius.signal.filter_butterworth]: Apply low-pass, high-pass, or band-pass Butterworth filters.
+    - [`filter_cosine`][confusius.signal.filter_cosine]: Apply a cosine high-pass filter.
     - [`standardize`][confusius.signal.standardize]: Scale signals to unit variance or percent signal change.
     - [`detrend`][confusius.signal.detrend]: Remove linear or polynomial trends from time series.
     - [`clean`][confusius.signal.clean]: Apply full preprocessing pipeline in one step.
 
-    Please refer to the [API Reference](../api/signal.md) for more information.
+    Please refer to the [signal](../api/signal.md) and [extraction](../api/extract.md)
+    API references for more information.

@@ -19,7 +19,7 @@ from confusius.iq.process import (
     process_iq_to_bmode,
     process_iq_to_power_doppler,
 )
-from confusius.validation import ensure_voxeldata
+from confusius.validation import canonicalize_voxeldata
 from confusius.xarray import create_voxeldata
 
 
@@ -529,6 +529,28 @@ class TestComputeAxialVelocityVolume:
         )
 
         assert kernel_sizes == [(1, 3, 5)]
+
+    def test_spatial_kernel_larger_than_volume_fits_each_axis(
+        self, sample_voxeldata_iq_block_4d
+    ):
+        """A kernel larger than the volume shrinks to the largest odd size that fits.
+
+        Regression test: a kernel clipped to an even axis size was rounded up past the
+        axis, so SciPy warned that the kernel exceeded the volume extent.
+        """
+        import scipy.signal as sp_signal
+
+        unfiltered = compute_axial_velocity_volume(
+            sample_voxeldata_iq_block_4d, fs=100.0
+        )
+        # The (4, 6, 8) spatial shape fits odd kernel sizes of at most (3, 5, 7).
+        expected = sp_signal.medfilt(unfiltered[0], (3, 5, 7))
+
+        result = compute_axial_velocity_volume(
+            sample_voxeldata_iq_block_4d, fs=100.0, spatial_kernel=9
+        )
+
+        assert_allclose(result[0], expected, rtol=1e-12)
 
     def test_spatial_kernel_rejects_invalid_sequences(
         self, sample_voxeldata_iq_block_4d
@@ -1102,10 +1124,10 @@ class TestProcessIqToPowerDoppler:
             doppler_window_stride=2,
         )
 
-        ensure_voxeldata(result)
+        canonicalize_voxeldata(result)
         assert_allclose(
-            result.fusi.affine.voxel_to_world,
-            sample_voxeldata_iq_dataarray.fusi.affine.voxel_to_world,
+            result.vd.voxel_to_world,
+            sample_voxeldata_iq_dataarray.vd.voxel_to_world,
         )
 
 
@@ -1309,10 +1331,10 @@ class TestProcessIqToAxialVelocity:
             velocity_window_stride=2,
         )
 
-        ensure_voxeldata(result)
+        canonicalize_voxeldata(result)
         assert_allclose(
-            result.fusi.affine.voxel_to_world,
-            sample_voxeldata_iq_dataarray.fusi.affine.voxel_to_world,
+            result.vd.voxel_to_world,
+            sample_voxeldata_iq_dataarray.vd.voxel_to_world,
         )
 
 
@@ -1588,14 +1610,21 @@ class TestProcessIqToBmode:
         self, sample_voxeldata_iq_dataarray
     ):
         """Output carries over the input's voxel-to-world geometry, not just its shape."""
+        probe = np.eye(4)
+        probe[:3, 3] = (1, 2, 3)
+        iq = sample_voxeldata_iq_dataarray.vd.set_transform("probe", probe)
+        iq = iq.vd.set_transform("scanner", np.eye(4))
         result = process_iq_to_bmode(
-            sample_voxeldata_iq_dataarray,
+            iq,
             bmode_window_width=10,
             bmode_window_stride=5,
         )
 
-        ensure_voxeldata(result)
+        canonicalize_voxeldata(result)
         assert_allclose(
-            result.fusi.affine.voxel_to_world,
-            sample_voxeldata_iq_dataarray.fusi.affine.voxel_to_world,
+            result.vd.voxel_to_world,
+            sample_voxeldata_iq_dataarray.vd.voxel_to_world,
         )
+        assert result.vd.transforms.keys() == iq.vd.transforms.keys()
+        for name, affine in iq.vd.transforms.items():
+            assert_allclose(result.vd.transforms[name], affine)

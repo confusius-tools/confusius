@@ -222,6 +222,23 @@ class TestFirstLevelModelFit:
         outside = z_map.where(~mask, other=np.nan)
         np.testing.assert_array_equal(np.nan_to_num(outside.values), 0.0)
 
+    def test_fit_with_mask_without_transforms_keeps_data_transforms(
+        self, fusi_data, events
+    ):
+        """Contrast maps keep the data's space transforms when the mask carries none."""
+        frame = np.eye(4)
+        frame[:3, 3] = [1.0, 2.0, 3.0]
+        data = fusi_data.vd.set_transform("brain", frame)
+        mask = xr.ones_like(fusi_data.isel(time=0, drop=True), dtype=bool)
+        assert mask.vd.transforms == {}
+
+        model = FirstLevelModel(noise_model="ols", mask=mask)
+        model.fit(data, events=events)
+        z_map = model.compute_contrast("A")
+
+        assert list(z_map.vd.transforms) == ["brain"]
+        assert_allclose(z_map.vd.transforms["brain"], frame)
+
     def test_masked_f_contrast_effect_keeps_contrast_dim(self, fusi_data, events):
         """Masked F-contrast effect maps keep `contrast_dim` and zero-fill outside mask."""
         mask = xr.zeros_like(fusi_data.isel(time=0, drop=True), dtype=bool)
@@ -542,11 +559,11 @@ class TestFirstLevelModelReference:
         z_pose = model.compute_contrast("A - B")
         assert z_pose.dims == ("pose", "k", "j", "i")
 
-        for pose in range(fusi_data_pose.sizes["pose"]):
+        for grid in range(fusi_data_pose.sizes["pose"]):
             single_pose_model = FirstLevelModel(noise_model="ols")
-            single_pose_model.fit(fusi_data_pose.isel(pose=pose), events=events)
+            single_pose_model.fit(fusi_data_pose.isel(pose=grid), events=events)
             z_single = single_pose_model.compute_contrast("A - B")
-            assert_allclose(z_pose.isel(pose=pose).values, z_single.values)
+            assert_allclose(z_pose.isel(pose=grid).values, z_single.values)
 
 
 # -----------------------------------------------------------------------------

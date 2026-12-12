@@ -24,8 +24,6 @@ from confusius._napari._registration._panel_transforms import (
     refresh_transform_controls,
 )
 from confusius._napari._registration._transform_payloads import (
-    _deserialize_bspline_dataarray,
-    _serialize_bspline_dataarray,
     get_affine_transform_from_payload,
     get_bspline_transform_from_payload,
     get_input_grid_from_payload,
@@ -95,11 +93,8 @@ def _make_bspline_transform() -> xr.DataArray:
         extra_coords={"component": np.array(["k", "j", "i"], dtype=np.str_)},
         spacing=(1.0, 0.2, 0.1),
         origin=(0.0, 0.0, 0.0),
-        attrs={
-            "transform_type": "bspline_transform",
-            "order": 3,
-            "affines": {"bspline_initialization": np.eye(4).tolist()},
-        },
+        transforms={"bspline_initialization": np.eye(4).tolist()},
+        attrs={"transform_type": "bspline_transform", "order": 3},
     )
 
 
@@ -172,6 +167,33 @@ class TestRefreshLayers:
         assert registration_panel._moving_mask_combo.count() == 2
         assert registration_panel._moving_mask_combo.itemText(1) == "mask"
 
+    def test_source_combos_only_list_image_layers(self, viewer, registration_panel):
+        """Labels layers are mask candidates, never moving or fixed images.
+
+        Regression test: a label map opened from a file, which carries its
+        DataArray in metadata like an image does, was listed as a moving and fixed
+        image.
+        """
+        volume = create_voxeldata(
+            np.zeros((4, 6, 8)), dims=("k", "j", "i"), spacing=(1.0, 1.0, 1.0)
+        )
+        viewer.add_image(volume.values, name="vol", metadata={"xarray": volume})
+        labels = volume.astype(np.int32)
+        viewer.add_labels(labels.values, name="atlas", metadata={"xarray": labels})
+
+        registration_panel._refresh_layers()
+
+        for combo in (
+            registration_panel._moving_combo,
+            registration_panel._fixed_combo,
+        ):
+            assert [combo.itemText(i) for i in range(combo.count())] == ["vol"]
+        for combo in (
+            registration_panel._moving_mask_combo,
+            registration_panel._fixed_mask_combo,
+        ):
+            assert [combo.itemText(i) for i in range(combo.count())] == ["", "atlas"]
+
     def test_ignores_lazy_non_numpy_layers(self, viewer, registration_panel):
         import dask.array as da
 
@@ -185,11 +207,50 @@ class TestRefreshLayers:
 
 
 class TestTransformPayloads:
-    def test_bspline_payload_round_trip_preserves_string_component_coords(self):
-        transform = _make_bspline_transform()
+    def test_legacy_bspline_payload_keeps_initialization_with_deprecation(self):
+        """A payload keeping space transforms in legacy `attrs["affines"]` still loads them."""
+        transform = _make_bspline_transform().vd.set_transform(
+            "bspline_initialization", np.eye(4)
+        )
+        payload = make_bspline_transform_payload(
+            transform,
+            reference=transform.isel(component=0, drop=True),
+            source_layer_name="moving",
+            target_layer_name="fixed",
+            operation="register_volume",
+            transform_model="bspline",
+            metric="correlation",
+            diagnostics=_FakeDiagnostics(),
+        )
+        attrs = payload["bspline"]["attrs"]
+        attrs["affines"] = attrs.pop("voxel_to_world_named_transforms")
 
-        payload = _serialize_bspline_dataarray(transform)
-        roundtripped = _deserialize_bspline_dataarray(payload)
+        with pytest.warns(FutureWarning, match="removed in ConfUSIus 0.12.0"):
+            loaded = get_bspline_transform_from_payload(payload)
+
+        np.testing.assert_array_equal(
+            loaded.vd.transforms["bspline_initialization"], np.eye(4)
+        )
+        np.testing.assert_allclose(loaded.values, transform.values)
+
+    def test_bspline_payload_round_trip_preserves_geometry(self, tmp_path):
+        transform = _make_bspline_transform()
+        init = np.eye(4)
+        init[:3, 3] = [1.0, -2.0, 3.0]
+        transform = transform.vd.set_transform("bspline_initialization", init)
+        payload = make_bspline_transform_payload(
+            transform,
+            reference=transform.isel(component=0, drop=True),
+            source_layer_name="moving",
+            target_layer_name="fixed",
+            operation="register_volume",
+            transform_model="bspline",
+            metric="correlation",
+            diagnostics=_FakeDiagnostics(),
+        )
+        path = tmp_path / "transform.nii.gz"
+        save_transform_payload(path, payload)
+        roundtripped = get_bspline_transform_from_payload(load_transform_payload(path))
 
         np.testing.assert_array_equal(
             roundtripped.coords["component"].values, ["k", "j", "i"]
@@ -201,6 +262,10 @@ class TestTransformPayloads:
             roundtripped.coords["x"].isel(k=0, j=0).values, [0.0, 0.1, 0.2, 0.3]
         )
         np.testing.assert_allclose(roundtripped.values, transform.values)
+        np.testing.assert_array_equal(
+            roundtripped.vd.transforms["bspline_initialization"],
+            transform.vd.transforms["bspline_initialization"],
+        )
 
 
 class TestOperationMode:
@@ -605,7 +670,7 @@ class TestRunRegistration:
 
         Regression test: with an oblique (non-axis-aligned) voxel-to-world index,
         per-dimension coordinate differences give the wrong spacing/origin -- only
-        the affine itself (via `.fusi.spacing`/`.fusi.origin`) is correct.
+        the affine itself (via `.vd.spacing`/`.vd.origin`) is correct.
         """
         # Swap k/j in the direction matrix: still a valid affine, but off-diagonal,
         # so `_is_axis_aligned_affine` treats it as oblique.
@@ -623,8 +688,8 @@ class TestRunRegistration:
         registration_panel._new_moving_mask_btn.click()
 
         moving_mask = viewer.layers["Moving mask"]
-        expected_spacing = moving.fusi.spacing
-        expected_origin = moving.fusi.origin
+        expected_spacing = moving.vd.spacing
+        expected_origin = moving.vd.origin
         world_dim = {"k": "z", "j": "y", "i": "x"}
         np.testing.assert_allclose(
             moving_mask.scale, [expected_spacing[d] for d in ("k", "j", "i")]

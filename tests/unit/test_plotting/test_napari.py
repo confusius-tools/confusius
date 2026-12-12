@@ -8,13 +8,13 @@ import xarray as xr
 from matplotlib.colors import BoundaryNorm, ListedColormap
 from napari.layers import Image, Labels
 from napari.utils.colormaps import DirectLabelColormap
-
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     attach_voxel_to_world_index,
     get_voxel_to_world_affine,
     has_axis_aligned_voxel_to_world_index,
     has_voxel_to_world_index,
 )
+
 from confusius.plotting import (
     draw_napari_labels,
     extract_labels_from_layer,
@@ -659,7 +659,7 @@ class TestDrawNapariLabels:
     def test_labels_scale_translate_match_image(
         self, sample_voxeldata_3d, make_napari_viewer
     ):
-        """Labels overlay shares the image layer's world frame."""
+        """Labels overlay shares the image layer's world space."""
         viewer = make_napari_viewer()
         _, labels_layer = draw_napari_labels(
             sample_voxeldata_3d,

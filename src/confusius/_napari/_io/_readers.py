@@ -16,8 +16,10 @@ from typing import TYPE_CHECKING
 
 import xarray as xr
 
-from confusius._utils.napari import convert_dataarray_to_layer_data
-from confusius.io import load
+from confusius._utils.napari import (
+    convert_dataarray_to_layer_data,
+    load_voxeldata_arrays,
+)
 
 if TYPE_CHECKING:
     from napari.types import FullLayerData, PathOrPaths
@@ -27,16 +29,28 @@ def _make_reader(path: str | Path) -> Callable[[PathOrPaths], list[FullLayerData
     """Return a `ReaderFunction` for `path`.
 
     The returned function loads the file via [`confusius.load`][confusius.load] (which
-    dispatches on extension) and converts the result to a `FullLayerData` tuple. This
-    function may raise; napari will surface any exception to the user.
+    dispatches on extension) and converts the result to `FullLayerData` tuples: one
+    per pose, and one per variable for a Zarr store holding several. This function
+    may raise; napari will surface any exception to the user.
+
+    Parameters
+    ----------
+    path : str or pathlib.Path
+        Validated file path.
+
+    Returns
+    -------
+    Callable
+        Reader that loads the file's arrays and converts them to napari layers.
     """
 
     def _read(_path: PathOrPaths) -> list[FullLayerData]:
         # Use the pre-validated `path` captured from the outer scope rather than
         # `_path`, which may be a list when napari replays the reader.
-        da = load(path)
-        name = Path(path).name
-        return convert_dataarray_to_layer_data(da, name)
+        layers: list[FullLayerData] = []
+        for name, da in load_voxeldata_arrays(path).items():
+            layers.extend(convert_dataarray_to_layer_data(da, name))
+        return layers
 
     return _read
 
@@ -144,10 +158,11 @@ def read_zarr(path: PathOrPaths) -> Callable[[PathOrPaths], list[FullLayerData]]
     if not any((p / indicator).exists() for indicator in zarr_indicators):
         return None
     try:
-        ds = xr.open_zarr(p)
-        first_variable = ds[next(iter(ds.data_vars))]
-    except (OSError, ValueError, StopIteration):
-        return None
-    if "voxel_to_world" not in first_variable.attrs:
+        with xr.open_zarr(p) as ds:
+            if not any(
+                "voxel_to_world" in data.attrs for data in ds.data_vars.values()
+            ):
+                return None
+    except (OSError, ValueError):
         return None
     return _make_reader(path)

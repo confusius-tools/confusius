@@ -64,15 +64,17 @@ data = cf.load(pwd_path)
 data
 
 # %% [markdown]
-# ConfUSIus also registers a [`.fusi`][confusius.xarray.FUSIAccessor] accessor on every
-# DataArray, which exposes fUSI-specific helpers and methods. For example, we can
-# inspect the sampling step along each dimension. Note that for this recording, the
-# temporal step isn't defined because the time coordinate isn't regularly sampled. See
+# Two accessors are available on every DataArray. Geometry lives on the
+# [`.vd`][voxeldata.accessors.VoxelDataAccessor] accessor, while ConfUSIus's
+# [`.fusi`][confusius.xarray.FUSIAccessor] accessor exposes fUSI-specific helpers such
+# as scaling, plotting, and saving. For example, `.vd.spacing` gives the physical voxel
+# spacing along `k`, `j`, and `i`, and `.vd.dt` the time step. Note that for this
+# recording, `.vd.dt` is `None` because the time coordinate isn't regularly sampled. See
 # the [Working with Xarray](../../../user-guide/xarray.md) guide for a broader overview
-# of the accessor.
+# of the accessors.
 
 # %%
-data.fusi.spacing
+data.vd.spacing, data.vd.dt
 
 # %% [markdown]
 # ## Lazy loading and when to compute
@@ -108,12 +110,13 @@ first_50_volumes
 # physical units (e.g., millimeters) rather than in terms of array indices, which may
 # not be as intuitive to interpret.
 #
-# !!! warning "World-coordinate `.sel` requires an axis-aligned recording"
+# !!! warning "World-coordinate ranges require an axis-aligned recording"
 #     `.sel` works because this recording's voxel-to-world affine is axis-aligned (no
 #     rotation or shear), so a range of `y`/`x` values maps onto a rectangular block of
 #     `j`/`i` indices. When the affine is oblique, a range of world coordinates no
-#     longer picks out an axis-aligned block of voxels, so `.sel` cannot be used for ROI
-#     selection. Instead, index into `k`/`j`/`i` directly or resample the recording.
+#     longer picks out a block of voxels, so `.sel` cannot select a range: only point
+#     lookups giving `z`, `y`, and `x` together work. To select a block, index into
+#     `k`/`j`/`i` directly or resample the recording.
 
 # %%
 roi = data.sel(y=slice(3.5, 7.5), x=slice(-2.0, 2.0))
@@ -158,15 +161,18 @@ _ = ax.legend(loc="upper right")
 # ## Compute and plot the mean power Doppler volume
 #
 # This recording has a single brain slice, so averaging over time leaves a 2D image. We
-# convert it to decibel-scale and display it using ConfUSIus's
-# [`plot_volume`][confusius.plotting.plot_volume] and
-# [`.fusi.scale`][confusius.xarray.FUSIScaleAccessor] accessors.
+# convert it to decibel-scale with the
+# [`.fusi.scale`][confusius.xarray.FUSIScaleAccessor] accessor and display it with
+# [`plot_volume`][confusius.plotting.plot_volume].
 
 # %% tags=["thumbnail"]
 mean_db = data.mean("time").fusi.scale.db()
 
 plotter = cf.plotting.plot_volume(
-    mean_db, cmap="gray", cbar_label="Power Doppler (dB)", bg_color=bg_color,
+    mean_db,
+    cmap="gray",
+    cbar_label="Power Doppler (dB)",
+    bg_color=bg_color,
 )
 
 # %% [markdown]

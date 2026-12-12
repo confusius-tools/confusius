@@ -508,14 +508,14 @@ def convert_autc_dats_to_zarr(
     progress: Optional["Progress"] = None,
     track_kwargs: dict[str, Any] | None = None,
 ) -> "zarr.Group":
-    """Convert AUTC DAT files to Zarr format compatible with Xarray.
+    """Convert AUTC DAT files to a Zarr store readable by `confusius.io.load`.
 
     Beamformed IQ data is converted to a Zarr group with an `iq` array of shape
     `(time, k, j, i)` chunked along the first dimension. Voxel-to-world geometry is
     stored as `attrs["voxel_to_world"]` on the `iq` array rather than dense `z`/`y`/`x`
     coordinate arrays, matching [`confusius.io.save`][confusius.io.save]'s Zarr
-    convention. Coordinates are stored as separate Zarr arrays following Xarray
-    conventions, allowing the data to be opened directly with `xarray.open_zarr()`.
+    convention. Load the result with [`confusius.io.load`][confusius.io.load] to get
+    a VoxelData array.
 
     Parameters
     ----------
@@ -529,8 +529,9 @@ def convert_autc_dats_to_zarr(
         axis (see the Notes section for the elevation placeholder), so this must
         always be supplied explicitly.
     origin : sequence[float], optional
-        World position of voxel index 0 in `(k, j, i)` order, in millimeters in the
-        probe-relative coordinate system (origin at the center of the probe face). If
+        World position of voxel index 0 in `(z, y, x)` order (elevation, depth,
+        lateral), in millimeters in the probe-relative coordinate system (origin at
+        the center of the probe face). If
         not provided, defaults to the same probe-centered/surface-referenced
         convention as [`create_voxeldata`][confusius.xarray.create_voxeldata]:
         elevation and lateral centered on the probe, depth referenced to the probe
@@ -595,7 +596,6 @@ def convert_autc_dats_to_zarr(
     -------
     zarr.Group
         The created Zarr group containing the `iq` data array and coordinate arrays.
-        Can be opened directly with `xarray.open_zarr()`.
 
     Raises
     ------
@@ -605,19 +605,15 @@ def convert_autc_dats_to_zarr(
 
     Notes
     -----
-    The output Zarr group follows Xarray conventions and can be opened with::
-
-        import xarray as xr
-        ds = xr.open_zarr("output.zarr")
-        iq = ds["iq"]
-
-    `iq` above carries plain `k`/`j`/`i` voxel dims, not VoxelData --
-    [`xarray.open_zarr`][xarray.open_zarr] doesn't know how to rebuild a
-    `VoxelToWorldIndex` from `attrs["voxel_to_world"]`. Load with
-    [`confusius.io.load`][confusius.io.load] instead to get the world coordinates back:
+    Load the output with [`confusius.io.load`][confusius.io.load], which rebuilds
+    the `VoxelToWorldIndex` and world coordinates from `attrs["voxel_to_world"]`::
 
         import confusius as cf
         iq = cf.io.load("output.zarr")
+
+    The group also follows Xarray conventions, but
+    [`xarray.open_zarr`][xarray.open_zarr] returns plain `k`/`j`/`i` arrays that are
+    not VoxelData.
 
     Metadata attributes (e.g., `transmit_frequency`, `beamforming_sound_velocity`) are stored
     on the `iq` DataArray (accessible via `iq.attrs`), consistent with how
@@ -754,7 +750,7 @@ def convert_autc_dats_to_zarr(
             {"k": 1, "j": n_z, "i": n_x}, resolved_spacing
         )
     elif len(origin) != 3:
-        raise ValueError(f"origin must have length 3 (k, j, i), got {len(origin)}.")
+        raise ValueError(f"origin must have length 3 (z, y, x), got {len(origin)}.")
     else:
         origin_k, origin_j, origin_i = (float(value) for value in origin)
         resolved_origin = (origin_k, origin_j, origin_i)

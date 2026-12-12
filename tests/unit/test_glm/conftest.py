@@ -10,11 +10,11 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
-
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     attach_voxel_to_world_index,
     get_voxel_to_world_affine,
 )
+
 from confusius.xarray import create_voxeldata
 
 

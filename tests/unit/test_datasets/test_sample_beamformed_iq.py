@@ -31,9 +31,7 @@ def test_sample_is_loaded_lazily_with_geometry(tmp_path, sample_voxeldata_3d, ca
     opener.assert_called_once_with(url, chunks={})
     assert isinstance(data.data, da.Array)
     npt.assert_allclose(data.compute().values, sample_voxeldata_3d.values)
-    npt.assert_allclose(
-        data.fusi.affine.voxel_to_world, sample_voxeldata_3d.fusi.affine.voxel_to_world
-    )
+    npt.assert_allclose(data.vd.voxel_to_world, sample_voxeldata_3d.vd.voxel_to_world)
     assert "Landemard" in data.attrs["citation"]
 
 

@@ -4,27 +4,16 @@ import warnings
 from pathlib import Path
 from typing import Any
 
-import numpy as np
+import voxeldata as vd
 import xarray as xr
 
 import confusius.io.echoframe as _echoframe
 import confusius.io.iconeus_raw as _iconeus_raw
 import confusius.io.nifti as _nifti
 import confusius.io.scan as _scan
-from confusius._dims import WORLD_DIMS
 from confusius._utils.atlas import restore_atlas_cmap_and_norm
-from confusius._utils.geometry import (
-    attach_voxel_to_world_index,
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
-)
-from confusius.io._utils import (
-    ZARR_V3_CONSOLIDATED_METADATA_WARNING,
-    make_attrs_zarr_safe,
-    restore_affines_in_attrs,
-)
 from confusius.io.utils import check_path
-from confusius.validation import ensure_voxeldata
+from confusius.validation import canonicalize_voxeldata
 
 
 def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.DataArray:
@@ -42,9 +31,10 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
       [`load_iconeus_raw`][confusius.io.load_iconeus_raw]. If no metadata path is
       provided, [`load_iconeus_raw`][confusius.io.load_iconeus_raw] looks for the
       matching `.hraw` sidecar next to the RAW file.
-    - **Zarr** (`.zarr`): opened via [`xarray.open_zarr`][xarray.open_zarr] and a single
-      variable is extracted. Must be a store previously written by
-      [`save`][confusius.io.save] (identified by `attrs["voxel_to_world"]`); for an
+    - **Zarr** (`.zarr`): opened via VoxelData's `load_array`, which restores spatial
+      geometry and space transforms. Must be a store previously written by
+      [`save`][confusius.io.save] or VoxelData (identified by
+      `attrs["voxel_to_world"]`); for an
       arbitrary/foreign Zarr store, use [`xarray.open_zarr`][xarray.open_zarr] directly
       and build a VoxelData array yourself (e.g. via
       [`create_voxeldata`][confusius.xarray.create_voxeldata]).
@@ -68,10 +58,14 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
         filename loads matching integer chunks in numeric order along `pose`;
         see [load_nifti][confusius.io.load_nifti].
     variable : str, optional
-        Zarr only. Name of the variable to extract as a DataArray. If not provided, the
-        first variable in the dataset is returned.
+        Zarr only. Name of the variable to extract as a DataArray. Required for
+        datasets with multiple data variables; a single variable is selected
+        automatically. Omitting it for several variables loads the first one with a
+        `FutureWarning`; ConfUSIus 0.12.0 will raise instead.
     **kwargs
-        Additional keyword arguments forwarded to the underlying loader.
+        Additional keyword arguments forwarded to the underlying loader. Zarr
+        defaults to storage-aligned Dask chunks (`chunks={}`); pass `chunks=None`
+        for backend lazy indexing without Dask arrays.
 
     Returns
     -------
@@ -81,8 +75,18 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
     Raises
     ------
     ValueError
-        If the file extension is not supported, or the Zarr store at `path` wasn't
-        written by [`save`][confusius.io.save] (no `attrs["voxel_to_world"]`).
+        If the file extension is not supported, the Zarr store lacks
+        `attrs["voxel_to_world"]` or holds invalid geometry metadata (as do
+        per-pose stores written by earlier versions that were not migrated).
+    KeyError
+        If `variable` is not in the Zarr store.
+
+    Warns
+    -----
+    UserWarning
+        If a Zarr store keeps space transforms in the legacy `attrs["affines"]` format,
+        which is not read: the array is loaded without space transforms. Upgrade the
+        store with the migration script linked from the changelog.
 
     Notes
     -----
@@ -121,23 +125,31 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
     elif name.endswith(".raw"):
         data_array = _iconeus_raw.load_iconeus_raw(path, **kwargs)
     elif name.endswith(".zarr"):
-        ds = xr.open_zarr(path, **kwargs)
-        data_array = (
-            ds[variable] if variable is not None else ds[next(iter(ds.data_vars))]
+        if variable is None:
+            with xr.open_zarr(path, **kwargs) as dataset:
+                names = list(dataset.data_vars)
+            if len(names) > 1:
+                # Deprecated fallback to the first variable; remove in 0.12.0.
+                warnings.warn(
+                    f"{name} holds several variables {names} and no variable was "
+                    f"given, so the first one, {names[0]!r}, is loaded. This is "
+                    "deprecated: ConfUSIus 0.12.0 will raise instead. "
+                    "Pass variable= explicitly.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
+                variable = names[0]
+        data_array = vd.load_array(
+            path, variable=variable, preserve_dim_order=True, **kwargs
         )
-        if "voxel_to_world" not in data_array.attrs:
-            raise ValueError(
-                f"{path} was not written by confusius.io.save() (no "
-                "attrs['voxel_to_world']). Use xarray.open_zarr directly to load an "
-                "arbitrary Zarr store."
+        if "affines" in data_array.attrs and not data_array.vd.transforms:
+            warnings.warn(
+                f"{name} stores space transforms in the legacy attrs['affines'] "
+                "format, which is no longer read: the loaded array has no named "
+                "space transforms. Upgrade the store with the migration script "
+                "linked from the ConfUSIus 0.11.0 changelog.",
+                stacklevel=2,
             )
-        voxel_to_world = np.asarray(
-            data_array.attrs.pop("voxel_to_world"), dtype=np.float64
-        )
-        units = data_array.attrs.pop("voxel_to_world_units", "mm")
-        data_array = attach_voxel_to_world_index(
-            data_array, voxel_to_world, units=units
-        )
     else:
         raise ValueError(
             f"Unsupported file extension in {name!r}. Supported"
@@ -145,7 +157,6 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
         )
 
     restore_atlas_cmap_and_norm(data_array)
-    restore_affines_in_attrs(data_array.attrs)
     return data_array
 
 
@@ -156,8 +167,7 @@ def save(data_array: xr.DataArray, path: str | Path, **kwargs: Any) -> None:
 
     - **NIfTI** (`.nii`, `.nii.gz`): saved via
       [`save_nifti`][confusius.io.save_nifti].
-    - **Zarr** (`.zarr`): saved via
-      [`xarray.DataArray.to_zarr`][xarray.DataArray.to_zarr]. Voxel-to-world geometry is
+    - **Zarr** (`.zarr`): saved via VoxelData's `save`. Voxel-to-world geometry is
       stored as `attrs["voxel_to_world"]` rather than dense `z`/`y`/`x` coordinate
       arrays, since those are cheaply derived from the affine on load and, for
       oblique geometry, would otherwise duplicate a full dense array per axis.
@@ -176,7 +186,10 @@ def save(data_array: xr.DataArray, path: str | Path, **kwargs: Any) -> None:
     Raises
     ------
     ValueError
-        If the file extension is not supported.
+        If the file extension is not supported, if `data_array` is not valid
+        VoxelData, or, for Zarr, if an attribute is named like persisted geometry
+        metadata (for example `voxel_to_world`). See
+        [`save_nifti`][confusius.io.save_nifti] for NIfTI-specific errors.
     """
     path = check_path(path)
     name = path.name
@@ -185,29 +198,9 @@ def save(data_array: xr.DataArray, path: str | Path, **kwargs: Any) -> None:
         _nifti.save_nifti(data_array, path, **kwargs)
         return
     if name.endswith(".zarr"):
-        # ensure_voxeldata always returns a voxel-to-world-indexed DataArray (validate_voxeldata
-        # unconditionally requires the index), so this always stores geometry as
-        # attrs["voxel_to_world"] rather than dense z/y/x coordinate arrays.
-        data_array = ensure_voxeldata(data_array)
-        data_array = data_array.copy(deep=False)
-        voxel_to_world = get_voxel_to_world_affine(data_array)
-        units = get_voxel_to_world_units(data_array)
-        # `pose` is its own plain, independently indexed coordinate (not owned by the
-        # VoxelToWorldIndex -- see its docstring), so dropping the world coordinates
-        # here leaves it untouched.
-        data_array = data_array.drop_vars(WORLD_DIMS)
-        data_array.attrs = {
-            **data_array.attrs,
-            "voxel_to_world": voxel_to_world,
-            "voxel_to_world_units": units,
-        }
-        data_array.attrs = make_attrs_zarr_safe(data_array.attrs)
-        with warnings.catch_warnings():
-            warnings.filterwarnings(
-                "ignore",
-                message=ZARR_V3_CONSOLIDATED_METADATA_WARNING,
-            )
-            data_array.to_zarr(path, **kwargs)
+        vd.save(
+            canonicalize_voxeldata(data_array), path, preserve_dim_order=True, **kwargs
+        )
         return
 
     raise ValueError(

@@ -316,7 +316,8 @@ def _open_paths(
         Active napari viewer to add the loaded layers to.
     paths : list of pathlib.Path
         One path per fUSI data file. Layers are named after the file's basename,
-        with a pose suffix for each pose in multipose data.
+        with a pose suffix for each pose in multipose data and a variable suffix for
+        each variable of a Zarr store holding several.
     lazy : bool
         Whether to keep the data Dask-backed (`True`) or materialise it into
         memory before plotting (`False`).
@@ -328,18 +329,17 @@ def _open_paths(
         with an integer dtype (e.g. atlas annotations, ROI masks) are added
         as `Labels` layers; all others are added as `Image` layers.
     """
-    from confusius._utils.napari import infer_layer_type
-    from confusius.io import load
+    from confusius._utils.napari import infer_layer_type, load_voxeldata_arrays
     from confusius.plotting.napari import plot_napari
 
     layers: list[napari.layers.Image | napari.layers.Labels] = []
     for path in paths:
-        da = load(path)
-        if not lazy:
-            da = da.compute()
-        layer_type = infer_layer_type(da.dtype)
-        _, added_layers = plot_napari(
-            da, viewer=viewer, name=path.name, layer_type=layer_type
-        )
-        layers.extend(added_layers)
+        for name, da in load_voxeldata_arrays(path).items():
+            if not lazy:
+                da = da.compute()
+            layer_type = infer_layer_type(da.dtype)
+            _, added_layers = plot_napari(
+                da, viewer=viewer, name=name, layer_type=layer_type
+            )
+            layers.extend(added_layers)
     return layers

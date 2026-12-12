@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import xarray as xr
+from napari.layers import Labels
 from napari.qt.threading import thread_worker
 from napari.utils.notifications import show_error, show_info
 from qtpy.QtCore import Qt
@@ -23,7 +24,10 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from confusius._napari._io._writers import _convert_layer_to_voxeldata
+from confusius._napari._io._writers import (
+    _convert_layer_to_voxeldata,
+    get_layer_voxeldata,
+)
 
 if TYPE_CHECKING:
     import napari
@@ -258,9 +262,14 @@ class SavePanel(QWidget):
 
         # No template: use the DataArray from layer metadata when available,
         # otherwise reconstruct from scale/translate/axis_labels/units.
-        da: xr.DataArray | None = layer.metadata.get("xarray")
-        if da is not None:
-            return da
+        if layer.metadata.get("xarray") is not None:
+            # Same rule as the native writers: save the array the layer was created
+            # from, not its display copy, with the edits painted on labels layers.
+            return get_layer_voxeldata(
+                layer.data,
+                {"metadata": layer.metadata},
+                labels=isinstance(layer, Labels),
+            )
 
         axis_labels = (
             list(layer.axis_labels) if getattr(layer, "axis_labels", None) else None

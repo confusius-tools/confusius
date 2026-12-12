@@ -30,12 +30,18 @@ class TestAvailableXaxisDims:
 
     def test_lists_slider_axis_for_3d_volume(self, viewer, panel, sample_voxeldata_3d):
         # (z, y, x): napari displays (y, x); only z is a slider axis.
-        viewer.add_image(sample_voxeldata_3d.values, metadata={"xarray": sample_voxeldata_3d})
+        viewer.add_image(
+            sample_voxeldata_3d.values, metadata={"xarray": sample_voxeldata_3d}
+        )
         assert panel._get_available_xaxis_dims() == ["k"]
 
-    def test_lists_all_slider_axes_for_4dt_volume(self, viewer, panel, sample_voxeldata_3dt):
+    def test_lists_all_slider_axes_for_4dt_volume(
+        self, viewer, panel, sample_voxeldata_3dt
+    ):
         # (time, z, y, x): napari displays (y, x); both time and z are sliders.
-        viewer.add_image(sample_voxeldata_3dt.values, metadata={"xarray": sample_voxeldata_3dt})
+        viewer.add_image(
+            sample_voxeldata_3dt.values, metadata={"xarray": sample_voxeldata_3dt}
+        )
         assert panel._get_available_xaxis_dims() == ["time", "k"]
 
     def test_excludes_singleton_slider_axis(self, viewer, panel):
@@ -44,8 +50,12 @@ class TestAvailableXaxisDims:
         viewer.add_image(da.values, metadata={"xarray": da})
         assert panel._get_available_xaxis_dims() == ["k"]
 
-    def test_combo_defaults_to_time_when_present(self, viewer, panel, sample_voxeldata_3dt):
-        viewer.add_image(sample_voxeldata_3dt.values, metadata={"xarray": sample_voxeldata_3dt})
+    def test_combo_defaults_to_time_when_present(
+        self, viewer, panel, sample_voxeldata_3dt
+    ):
+        viewer.add_image(
+            sample_voxeldata_3dt.values, metadata={"xarray": sample_voxeldata_3dt}
+        )
         panel._refresh_xaxis_combo()
         items = [
             panel._xaxis_combo.itemText(i) for i in range(panel._xaxis_combo.count())
@@ -65,7 +75,9 @@ class TestCreateLayers:
         return layer
 
     @pytest.mark.parametrize("method", ["_create_points_layer", "_create_labels_layer"])
-    def test_new_layer_matches_reference_geometry(self, viewer, panel, image_layer, method):
+    def test_new_layer_matches_reference_geometry(
+        self, viewer, panel, image_layer, method
+    ):
         getattr(panel, method)()
         new_layer = viewer.layers[-1]
         assert new_layer.units == image_layer.units[1:]
@@ -82,7 +94,9 @@ def test_layer_selection_refreshes_mouse_trace_once(
 ):
     data = sample_voxeldata_3dt.rename({"time": axis})
     target = viewer.add_image(data.values, metadata={"xarray": data})
-    viewer.add_image(sample_voxeldata_3dt.values, metadata={"xarray": sample_voxeldata_3dt})
+    viewer.add_image(
+        sample_voxeldata_3dt.values, metadata={"xarray": sample_voxeldata_3dt}
+    )
     from confusius._napari._signals._plotter import SignalPlotter
 
     qapp.processEvents()
@@ -100,3 +114,22 @@ def test_layer_selection_refreshes_mouse_trace_once(
     viewer.layers.selection.active = target
     qapp.processEvents()
     assert redraws == [(target, axis)]
+
+
+def test_closing_the_viewer_with_the_signal_plot_open_raises_nothing(
+    viewer, panel, sample_voxeldata_3dt, qtbot
+):
+    """Closing napari while the signal plot is docked tears down without errors.
+
+    Regression test: the panel kept pushing layer changes to the deleted plotter
+    ("wrapped C/C++ object of type QTimer has been deleted"), and the deferred
+    layout pass ran on the deleted dock. pytest-qt fails the test on either error.
+    """
+    from confusius.plotting.napari import plot_napari
+
+    plot_napari(sample_voxeldata_3dt, viewer=viewer, show_colorbar=False)
+    panel._show_btn.click()
+
+    viewer.close()
+    # Past the 200 ms deferred layout pass.
+    qtbot.wait(250)

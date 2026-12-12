@@ -7,178 +7,10 @@ from typing import TypedDict
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
+from voxeldata.coordinates import get_coordinate_spacing_info
+from voxeldata.geometry import get_voxel_to_world_spatial_dims
 
 from confusius._utils.stack import find_stack_level
-
-
-def get_representative_step(
-    values: npt.NDArray[np.floating], uniformity_tolerance: float = 1e-2
-) -> tuple[float | None, bool]:
-    """Return a representative step size for a 1D coordinate array.
-
-    Parameters
-    ----------
-    values : numpy.ndarray
-        One-dimensional coordinate values.
-    uniformity_tolerance : float, default: 1e-2
-        Maximum allowed per-interval relative deviation from the median consecutive
-        difference. Each interval must satisfy
-        `|interval - median| <= uniformity_tolerance * |median|` for the coordinate
-        to be considered uniform. Bounds the worst single drift, which is what
-        matters for downstream frequency-domain operations (filtering, FFT,
-        HRF convolution).
-
-    Returns
-    -------
-    step : float or None
-        Exact step size when sampling is uniform, the median consecutive difference when
-        sampling is non-uniform, or `None` when fewer than two values are provided.
-    approximate : bool
-        Whether the returned step is a median approximation derived from non-uniform
-        spacing.
-    """
-    if len(values) < 2:
-        return None, False
-
-    diffs = np.diff(values)
-    median = float(np.median(diffs))
-    if np.isclose(median, 0.0):
-        is_uniform = np.isclose(np.max(diffs), np.min(diffs))
-    else:
-        is_uniform = bool(
-            np.allclose(diffs, median, rtol=uniformity_tolerance, atol=0.0)
-        )
-
-    if is_uniform:
-        return median, False
-    return median, True
-
-
-class CoordinateSpacingInfo:
-    """Result of per-dimension spacing analysis.
-
-    Parameters
-    ----------
-    value : float or None
-        Exact spacing when the coordinate is uniform. `None` otherwise, including for
-        single-point coordinates.
-    median : float or None
-        Median consecutive difference for numeric coordinates with two or more points.
-        Available for both uniform and non-uniform coordinates; `None` for missing,
-        non-numeric, or single-point coordinates.
-    warn_msg : str or None
-        Warning message to emit, or `None` if no warning is needed.
-    """
-
-    __slots__ = ("median", "value", "warn_msg")
-
-    def __init__(
-        self,
-        value: float | None,
-        median: float | None,
-        warn_msg: str | None,
-    ) -> None:
-        self.value = value
-        self.median = median
-        self.warn_msg = warn_msg
-
-
-def get_coordinate_spacing_info(
-    dim: str,
-    data: xr.DataArray,
-    uniformity_tolerance: float,
-) -> CoordinateSpacingInfo:
-    """Compute coordinate spacing information for a single dimension.
-
-    Shared implementation used by
-    [`get_coordinate_spacings_best_effort`][confusius._utils.coordinates.get_coordinate_spacings_best_effort]
-    and other coordinate-spacing consumers to avoid duplicating the uniformity check
-    and median computation.
-
-    Parameters
-    ----------
-    dim : str
-        Dimension name.
-    data : xarray.DataArray
-        DataArray whose coordinate to inspect.
-    uniformity_tolerance : float
-        Maximum allowed per-interval relative deviation from the median consecutive
-        difference (see
-        [`get_representative_step`][confusius._utils.coordinates.get_representative_step]).
-
-    Returns
-    -------
-    CoordinateSpacingInfo
-        Spacing result for the dimension.
-    """
-    if dim not in data.coords:
-        return CoordinateSpacingInfo(
-            value=None,
-            median=None,
-            warn_msg=f"Dimension '{dim}' has no coordinate; spacing is undefined.",
-        )
-
-    coord = data.coords[dim]
-    # Bare int/float map to the exact int64/float64 dtypes, silently excluding
-    # e.g. float32 coordinates; use the abstract numpy supertypes instead.
-    if not np.issubdtype(coord.dtype, np.integer) and not np.issubdtype(
-        coord.dtype, np.floating
-    ):
-        return CoordinateSpacingInfo(value=None, median=None, warn_msg=None)
-
-    # A coordinate named after its dim is not necessarily 1D (e.g. a pose-dependent
-    # array's "time" coordinate can be genuinely (time, pose)-shaped, holding each
-    # pose's own real timestamps -- see confusius.multipose.stack_poses). Compute the
-    # step along `dim` independently for every combination of the other dims'
-    # values (flattened into columns) rather than trusting just one slice: an
-    # answer this function reports as "the" spacing for `dim` must actually hold
-    # for all of them, the same way equal spatial scale across poses is an
-    # enforced invariant for voxel-to-world affines, not an assumption.
-    other_dims = [d for d in coord.dims if d != dim]
-    dim_axis = coord.dims.index(dim)
-
-    if coord.shape[dim_axis] < 2:
-        return CoordinateSpacingInfo(
-            value=None,
-            median=None,
-            warn_msg=(
-                f"Dimension '{dim}' has a single coordinate point; spacing is "
-                "undefined."
-            ),
-        )
-
-    values = np.moveaxis(coord.values, dim_axis, 0).reshape(coord.shape[dim_axis], -1)
-
-    steps: list[float] = []
-    for column in range(values.shape[1]):
-        step, is_approximate = get_representative_step(
-            values[:, column], uniformity_tolerance=uniformity_tolerance
-        )
-        assert step is not None  # values.shape[0] >= 2, checked above.
-        if is_approximate:
-            return CoordinateSpacingInfo(
-                value=None,
-                median=float(np.median(steps + [step])),
-                warn_msg=(
-                    f"Coordinate '{dim}' has non-uniform sampling; spacing is "
-                    "undefined."
-                ),
-            )
-        steps.append(step)
-
-    if other_dims and not np.allclose(
-        steps, steps[0], rtol=uniformity_tolerance, atol=0.0
-    ):
-        return CoordinateSpacingInfo(
-            value=None,
-            median=float(np.median(steps)),
-            warn_msg=(
-                f"Coordinate '{dim}' spacing along '{dim}' differs across "
-                f"{other_dims!r}; spacing is undefined."
-            ),
-        )
-
-    return CoordinateSpacingInfo(value=steps[0], median=steps[0], warn_msg=None)
 
 
 def get_coordinate_spacings_best_effort(
@@ -200,7 +32,7 @@ def get_coordinate_spacings_best_effort(
         DataArray whose coordinate spacing to compute.
     uniformity_tolerance : float, default: 1e-2
         Passed through to the uniformity check (see
-        [`get_coordinate_spacings`][confusius._utils.coordinates.get_coordinate_spacings]).
+        `voxeldata.coordinates.get_representative_step`).
 
     Returns
     -------
@@ -263,13 +95,13 @@ def get_coordinate_origins(data: xr.DataArray) -> dict[str, float]:
 
 
 def get_dim_keyed_origin(data: xr.DataArray) -> dict[str, float]:
-    """Return `data.fusi.origin`, re-keyed by dimension name for voxel-to-world data.
+    """Return `data.vd.origin`, re-keyed by dimension name for voxel-to-world data.
 
-    `data.fusi.origin` keys voxel-to-world spatial dims by their world coordinate
+    `data.vd.origin` keys voxel-to-world spatial dims by their world coordinate
     name (e.g. `"z"`), not by the native voxel dimension name (e.g. `"k"`) used
-    elsewhere (e.g. `data.fusi.spacing`, `data.dims`). This aligns the two
-    conventions, keeping any non-spatial dims (e.g. `time`) as `data.fusi.origin`
-    already keys them.
+    elsewhere (e.g. `data.vd.spacing`, `data.dims`). This aligns the two
+    conventions, supplementing spatial geometry with the first nonspatial
+    coordinate values for consumers such as napari and resampling.
 
     Parameters
     ----------
@@ -287,11 +119,11 @@ def get_dim_keyed_origin(data: xr.DataArray) -> dict[str, float]:
         If `data` does not carry a voxel-to-world index.
     """
     from confusius._dims import WORLD_DIMS
-    from confusius._utils.geometry import get_voxel_to_world_spatial_dims
 
-    origin = data.fusi.origin
+    origin = data.vd.origin
     voxel_dims = get_voxel_to_world_spatial_dims(data)
     return {
+        **get_coordinate_origins(data),
         **origin,
         **{
             voxel_dim: origin[world_name]
@@ -323,12 +155,11 @@ def get_grid_info_from_dataarray(
 
     Bundles the `shape`, `spacing`, `origin`, and `dims` that a VoxelData array
     defines into one `dims`-ordered specification, reconciling
-    [`data.fusi.spacing`][confusius.xarray.accessors.FUSIAccessor.spacing] (keyed by
+    [`data.vd.spacing`][voxeldata.accessors.VoxelDataAccessor.spacing] (keyed by
     native voxel dimension name) with
-    [`data.fusi.origin`][confusius.xarray.accessors.FUSIAccessor.origin] (keyed by
-    world coordinate name for spatial dimensions, dimension name otherwise) into a
-    single triple per dimension. Non-spatial origins fall back to
-    [`get_coordinate_origins`][confusius._utils.coordinates.get_coordinate_origins].
+    [`data.vd.origin`][voxeldata.accessors.VoxelDataAccessor.origin] (keyed by
+    world coordinate name) into a single triple per dimension. Nonspatial
+    origins and spacing are read from their coordinate labels.
     Each requested dimension must have defined spacing; a singleton non-spatial
     dimension has no defined spacing.
 
@@ -355,12 +186,19 @@ def get_grid_info_from_dataarray(
         If `data` is not a valid VoxelData array, or if spacing is undefined for any
         requested dimension.
     """
-    from confusius.validation.voxeldata import ensure_voxeldata
+    from confusius.validation.voxeldata import canonicalize_voxeldata
 
-    data = ensure_voxeldata(data)
+    data = canonicalize_voxeldata(data)
     dims = [str(dim) for dim in data.dims] if dims is None else list(dims)
 
-    spacings = data.fusi.spacing
+    spacings = data.vd.spacing
+    spacings.update(
+        {
+            dim: get_coordinate_spacing_info(dim, data, 1e-2).value
+            for dim in dims
+            if dim not in spacings
+        }
+    )
     origin = get_dim_keyed_origin(data)
     missing_spacing = [dim for dim in dims if spacings[dim] is None]
     if missing_spacing:

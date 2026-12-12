@@ -1,8 +1,8 @@
 """Validation helpers for registration transform DataArrays."""
 
 import xarray as xr
+from voxeldata.geometry import get_voxel_to_world_spatial_dims
 
-from confusius._utils.geometry import get_voxel_to_world_spatial_dims
 from confusius.validation.voxeldata import validate_voxeldata
 
 

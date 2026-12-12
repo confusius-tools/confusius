@@ -15,9 +15,10 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 from sklearn.base import BaseEstimator
+from voxeldata.extract import extract_with_mask, unmask
 
 from confusius._utils.progress import progress_bar
-from confusius.extract import extract_with_mask, unmask
+from confusius._utils.transforms import use_transforms_like
 from confusius.glm._contrasts import Contrast
 from confusius.glm._design import (
     DriftModelSpec,
@@ -32,7 +33,7 @@ from confusius.glm._utils import (
     select_contrast_map,
 )
 from confusius.spatial import smooth_volume
-from confusius.validation import ensure_voxeldata
+from confusius.validation import canonicalize_voxeldata
 from confusius.validation.coordinates import validate_matching_coordinates
 from confusius.validation.mask import validate_mask
 
@@ -151,25 +152,17 @@ class FirstLevelModel(BaseEstimator):
         interval in the run `time` coordinate.
         Increase this value to tolerate slight timestamp jitter.
     smoothing_fwhm : float or dict[str, float], optional
-        Full width at half maximum of the Gaussian smoothing kernel, in the world
-        units of the spatial coordinates, applied to each run before model fitting. A
-        scalar smooths all non-`time` dimensions (caution if the data has a `pose`
-        dimension); a dict maps dimension names to per-dimension FWHM.
-        Smoothing is delegated to [`smooth_volume`][confusius.spatial.smooth_volume],
-        which requires each smoothed dimension to have uniform coordinate spacing.
-
-        !!! warning
-            If the data has any other dimension besides `time`, a scalar
-            `smoothing_fwhm` will smooth these dimensions as well.
-
-        !!! attention
-            The dict may also include the `"time"` key to smooth along the
-            time axis as well (this is intended behavior).
-
-        If not provided, no smoothing is applied.
+        Full width at half maximum of the Gaussian smoothing kernel, in the data's
+        world units, applied to each run before model fitting. A scalar smooths the
+        voxel dimensions `k`, `j`, and `i`; a dict maps voxel dimension names to
+        per-dimension FWHM. Other dimensions, such as `time` or `pose`, are never
+        smoothed. Smoothing is delegated to
+        [`smooth_volume`][confusius.spatial.smooth_volume], which requires each
+        smoothed dimension to have regularly spaced voxels. If not provided, no
+        smoothing is applied.
     mask : xarray.DataArray, optional
-        Boolean spatial mask selecting voxels to include in model fitting. Must match
-        the spatial dimensions and coordinates of each run.
+        Boolean VoxelData mask selecting voxels to include in model fitting. Must be
+        on the same voxel grid as each run.
     show_progress : bool, default: False
         Whether to display a progress bar counting the runs fitted so far.
 
@@ -184,11 +177,13 @@ class FirstLevelModel(BaseEstimator):
 
     Examples
     --------
-    >>> import numpy as np, pandas as pd, xarray as xr
-    >>> data = xr.DataArray(
+    >>> import numpy as np, pandas as pd
+    >>> from confusius.xarray import create_voxeldata
+    >>> data = create_voxeldata(
     ...     np.random.randn(200, 2, 3, 4),
-    ...     dims=["time", "z", "y", "x"],
-    ...     coords={"time": np.arange(200) * 0.5},
+    ...     dims=("time", "k", "j", "i"),
+    ...     dt=0.5,
+    ...     spacing=(0.4, 0.1, 0.1),
     ... )
     >>> events = pd.DataFrame(
     ...     {"trial_type": ["A", "B"] * 5,
@@ -279,17 +274,17 @@ class FirstLevelModel(BaseEstimator):
         ------
         ValueError
             If neither `events` nor `design_matrices` is provided, if list lengths
-            are inconsistent across arguments, or if runs have different spatial
-            shapes or mismatched spatial coordinates.
+            are inconsistent across arguments, or if runs are not on the same
+            voxel grid.
         """
         if isinstance(run_data, xr.DataArray):
             run_data = [run_data]
         run_data = [
-            ensure_voxeldata(run, require_time=True, require_unchunked_time=True)
+            canonicalize_voxeldata(run, require_time=True, require_unchunked_time=True)
             for run in run_data
         ]
         if self.mask is not None:
-            self.mask = ensure_voxeldata(self.mask, allow_extra_dims=False)
+            self.mask = canonicalize_voxeldata(self.mask, allow_extra_dims=False)
         n_runs = len(run_data)
 
         for run in run_data:
@@ -359,10 +354,14 @@ class FirstLevelModel(BaseEstimator):
         # provide one, fall back to an all-True mask covering every voxel, so the
         # masked and unmasked paths share one code path.
         if self.mask is not None:
-            self._effective_mask_: xr.DataArray = self.mask
+            # unmask takes space transforms from the mask; a mask built without them
+            # must not strip the frames of the data from the contrast maps.
+            self._effective_mask_: xr.DataArray = use_transforms_like(
+                self.mask, run_data[0]
+            )
         else:
             mask_template = run_data[0].isel(time=0, drop=True)
-            self._effective_mask_ = ensure_voxeldata(
+            self._effective_mask_ = canonicalize_voxeldata(
                 mask_template.copy(data=np.ones(mask_template.shape, dtype=bool)),
                 allow_extra_dims=False,
             )

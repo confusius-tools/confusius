@@ -1,6 +1,5 @@
 """Unit tests for confusius.io.iconeus_raw module."""
 
-
 import h5py
 import numpy as np
 import numpy.testing as nptest
@@ -106,7 +105,9 @@ class TestLoadIconeusRawMetadata:
             (6, [10, 1], "far depth must be greater"),
         ],
     )
-    def test_invalid_metadata_raises(self, make_iconeus_raw_files, field, values, message):
+    def test_invalid_metadata_raises(
+        self, make_iconeus_raw_files, field, values, message
+    ):
         """Malformed fields fail at the metadata boundary with specific errors."""
         _, meta_path, _ = make_iconeus_raw_files()
         with h5py.File(meta_path, "a") as f:
@@ -193,7 +194,9 @@ class TestLoadIconeusRaw:
         nptest.assert_allclose(data.coords["x"].isel(k=0, j=0, i=0).values, -0.11)
         nptest.assert_allclose(data.coords["x"].isel(k=0, j=0, i=2).values, 0.11)
 
-    def test_metadata_names_follow_bids_or_iconeus_namespace(self, make_iconeus_raw_files):
+    def test_metadata_names_follow_bids_or_iconeus_namespace(
+        self, make_iconeus_raw_files
+    ):
         """Imported metadata uses standard BIDS names or the Iconeus namespace."""
         raw_path, _, _ = make_iconeus_raw_files()
         data = load_iconeus_raw(raw_path)

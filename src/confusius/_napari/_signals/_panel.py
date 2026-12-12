@@ -291,6 +291,10 @@ class SignalPanel(QWidget):
                 event_store=self._event_store,
             )
             self._plotter.frame_clicked.connect(self._on_frame_clicked)
+            # Closing the viewer deletes the docked plotter while this panel still
+            # receives layer events; pushing settings to the deleted widget raised
+            # "wrapped C/C++ object of type QTimer has been deleted".
+            self._plotter.destroyed.connect(self._forget_plotter)
 
         if self._plotter.parent() is None:
             # Widget is not docked, create (or re-create) the dock.
@@ -339,7 +343,12 @@ class SignalPanel(QWidget):
 
                 main_win.resizeDocks([dock], [300], Qt.Orientation.Vertical)
 
-            QTimer.singleShot(200, _settle_layout)
+            # The dock owns the timer, so deleting the dock within the delay also
+            # cancels the layout pass instead of running it on a deleted dock.
+            settle_timer = QTimer(dock)
+            settle_timer.setSingleShot(True)
+            settle_timer.timeout.connect(_settle_layout)
+            settle_timer.start(200)
 
         # Always sync panel settings to the plotter (covers the case where settings like
         # the x-axis cursor were configured before the plotter was first created).
@@ -546,6 +555,10 @@ class SignalPanel(QWidget):
     def _on_source_selection_changed(self) -> None:
         """Handle combo box selection changes."""
         self._sync_source_to_plotter()
+
+    def _forget_plotter(self) -> None:
+        """Drop the reference to a plotter whose widget Qt has deleted."""
+        self._plotter = None
 
     def _sync_source_to_plotter(self) -> None:
         """Push the current source mode and layer selections to the plotter."""

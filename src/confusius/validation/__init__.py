@@ -19,16 +19,17 @@ from confusius.validation.time_series import (
 from confusius.validation.units import validate_matching_spatial_units
 from confusius.validation.voxeldata import (
     canonicalize_voxeldata,
-    ensure_voxeldata,
     validate_voxeldata,
 )
+
+# Deprecated, so kept out of `__all__` and the API docs; removed in 0.12.0.
+from confusius.validation.voxeldata import ensure_voxeldata as ensure_voxeldata
 
 __all__ = [
     "canonicalize_voxeldata",
     "ensure_labels",
     "ensure_mask",
     "ensure_time_aligned",
-    "ensure_voxeldata",
     "validate_atlas",
     "validate_bspline",
     "validate_displacement_field",

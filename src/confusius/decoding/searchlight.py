@@ -19,13 +19,14 @@ from sklearn.model_selection import (
     StratifiedKFold,
     cross_val_score,
 )
+from voxeldata.extract import extract_with_mask, unmask
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
 from confusius._utils.io import is_h5py_backed
 from confusius._utils.progress import progress_bar
 from confusius._utils.stack import find_stack_level
-from confusius.extract import extract_with_mask, unmask
-from confusius.validation import ensure_mask, ensure_voxeldata
+from confusius._utils.transforms import use_transforms_like
+from confusius.validation import canonicalize_voxeldata, ensure_mask
 
 
 def _get_masked_coordinates(mask: xr.DataArray) -> npt.NDArray[np.float64]:
@@ -354,9 +355,9 @@ class SearchLight(BaseEstimator):
         VoxelData array on `X`'s grid, because `radius` is measured in world
         coordinates.
     radius : float, default: 1.0
-        Neighborhood radius, in the units of the data's spatial coordinates. Check
-        `X.coords[dim].attrs.get("units")` if unsure. Radii are measured in world
-        coordinates rather than voxel indices, so anisotropic voxels behave correctly.
+        Neighborhood radius, in the data's world units (`X.vd.world_units`). Radii
+        are measured in world coordinates rather than voxel indices, so anisotropic
+        voxels behave correctly.
     process_mask : xarray.DataArray, optional
         Boolean mask selecting the voxels that act as neighborhood *centers*. Must be
         a subset of `mask`, and a VoxelData array on `X`'s grid. If not provided, a
@@ -386,8 +387,8 @@ class SearchLight(BaseEstimator):
     scores_ : (k, j, i) xarray.DataArray
         Mean cross-validation score at each `process_mask` center, in the spatial
         geometry of `process_mask`. Voxels outside `process_mask` are `numpy.nan`. The
-        input's attributes are carried over, including any `affines`, so the map stays in
-        the same world space. `long_name` is set to `"Searchlight CV score"` and
+        input's attributes and space transforms are carried over, so the map stays in the
+        same world space. `long_name` is set to `"Searchlight CV score"` and
         `units` to the metric implied by `scoring`: the scorer string when one is given,
         otherwise `"accuracy"` for a classifier or `"R²"` for a regressor. A callable
         scorer leaves `units` unset.
@@ -510,7 +511,7 @@ class SearchLight(BaseEstimator):
                 "data first."
             )
 
-        X_ordered = ensure_voxeldata(
+        X_ordered = canonicalize_voxeldata(
             X,
             require_time=True,
             require_unchunked_time=True,
@@ -601,9 +602,7 @@ class SearchLight(BaseEstimator):
             self.show_progress,
         )
 
-        # Carry the input's attributes over, notably any `affines`, so the score map
-        # stays in the same world space. Override the semantic attributes to describe
-        # the score itself rather than the input signal.
+        # Describe the score rather than the input signal, retaining its world space.
         attrs = {**dict(X_ordered.attrs), "long_name": "Searchlight CV score"}
         units = _get_score_units(self.scoring, classifier=classifier)
         if units is not None:
@@ -613,7 +612,7 @@ class SearchLight(BaseEstimator):
 
         self.scores_: xr.DataArray = unmask(
             scores,
-            process_mask,
+            use_transforms_like(process_mask, X_ordered),
             attrs=attrs,
             fill_value=np.nan,
         )

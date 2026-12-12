@@ -10,12 +10,12 @@ import numpy as np
 import numpy.testing as npt
 import pytest
 import xarray as xr
-
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     attach_voxel_to_world_index,
     get_voxel_to_world_affine,
     get_voxel_to_world_units,
 )
+
 from confusius.plotting import (
     VolumePlotter,
     plot_carpet,
@@ -134,6 +134,32 @@ class TestPlotVolume:
         assert "mm" in axes[0].get_xlabel()
         assert "mm" in axes[0].get_ylabel()
 
+    @pytest.mark.parametrize(
+        ("selected", "expected_labels"),
+        [("k", {"x", "y"}), ("j", {"x", "z"}), ("i", {"y", "z"})],
+    )
+    def test_slice_mode_pose_accepts_any_scalar_selected_voxel_dim(
+        self, matplotlib_pyplot, selected, expected_labels
+    ):
+        """Pose panels plot whichever voxel dimension was selected with a scalar.
+
+        The remaining voxel dimensions must each map to their own world axis.
+        """
+        affines = np.stack([np.diag([0.2, 0.1, 0.05, 1.0])] * 3)
+        affines[:, 0, 3] = [0.0, 1.0, 2.0]
+        data = create_voxeldata(
+            np.random.default_rng(0).random((3, 2, 4, 5)),
+            dims=("pose", "k", "j", "i"),
+            voxel_to_world=affines,
+        )
+
+        plotter = plot_volume(
+            data.isel({selected: 0}), slice_mode="pose", show_colorbar=False
+        )
+
+        ax = _axes(plotter).ravel()[0]
+        assert {ax.get_xlabel()[0], ax.get_ylabel()[0]} == expected_labels
+
     def test_spatial_slice_mode_squeezes_singleton_pose_dependent_affine(
         self, matplotlib_pyplot
     ):
@@ -166,8 +192,8 @@ class TestPlotVolume:
 
         Regression: `_prepare_slice_inputs` used to materialize the whole
         pose-stacked array up front whenever it happened to report
-        axis-aligned (each pose individually diagonal, even with a different
-        origin per pose) -- materializing collapses every non-spatial dim,
+        axis-aligned (each grid individually diagonal, even with a different
+        origin per grid) -- materializing collapses every non-spatial dim,
         including `pose`, to its first index when building the new `z`/`y`/`x`
         dim-coordinates, silently mislabeling every pose with pose 0's world
         position.
@@ -813,8 +839,8 @@ class TestPlottingUtilsVoxelToWorldHelpers:
         # dimension coordinate, so read the fallback origin/spacing off the index via
         # `.fusi` instead of diffing `.coords["z"].values` directly.
         assert result.sizes["k"] == 2
-        assert result.fusi.origin["z"] == pytest.approx(0.0)
-        assert result.fusi.spacing["k"] == pytest.approx(1.0)
+        assert result.vd.origin["z"] == pytest.approx(0.0)
+        assert result.vd.spacing["k"] == pytest.approx(1.0)
 
     def test_resample_derives_spacing_from_affine_not_materialized_array_axis(self):
         """Resampled spacing matches the voxel-to-world affine, not a naive diff
@@ -825,7 +851,7 @@ class TestPlottingUtilsVoxelToWorldHelpers:
         materialized (k, j, i)-shaped world-coordinate array along its last axis
         (the default `numpy.diff` behaviour) would see zero variation and divide
         by zero downstream. Assert the exact spacing values (matching
-        `.fusi.spacing`), not just that resampling doesn't crash.
+        `.vd.spacing`), not just that resampling doesn't crash.
         """
         from confusius._utils.plotting import resample_to_axis_aligned_world_grid
 
@@ -850,9 +876,9 @@ class TestPlottingUtilsVoxelToWorldHelpers:
         # spacing calculation over the materialized `z` array's last axis would see
         # zero spacing. The affine's scale factors are hand-computable here because
         # its linear block is already upper triangular.
-        assert result.fusi.spacing["k"] == pytest.approx(0.4)
-        assert result.fusi.spacing["j"] == pytest.approx(0.3)
-        assert result.fusi.spacing["i"] == pytest.approx(0.25)
+        assert result.vd.spacing["k"] == pytest.approx(0.4)
+        assert result.vd.spacing["j"] == pytest.approx(0.3)
+        assert result.vd.spacing["i"] == pytest.approx(0.25)
 
     def test_resample_raises_when_dominant_voxel_dim_is_irregular(self):
         """Resampling onto an axis-aligned world grid raises `ValueError` when the
@@ -1133,6 +1159,61 @@ class TestVolumePlotterAddVolume:
         assert np.allclose(x, x[0:1, :])
         assert _axes(plotter)[0, 0].get_xlabel() == "x (mm)"
 
+    @pytest.mark.parametrize(
+        ("k", "affine", "message"),
+        [
+            (
+                [0, 1, 3],
+                [
+                    [0.4, 0, 0.1, 10],
+                    [0.1, 0.3, 0, 20],
+                    [0, 0.05, 0.25, 30],
+                    [0, 0, 0, 1],
+                ],
+                "voxel dimension 'k' has no well-defined spacing",
+            ),
+            (
+                [0, 1],
+                [[0.4, 0.1, 0, 10], [0.2, 0.3, 0, 20], [0, 0, 0, 30], [0, 0, 0, 1]],
+                "singular along this axis",
+            ),
+        ],
+        ids=["irregular_k", "singular_x"],
+    )
+    def test_oblique_data_that_cannot_be_resampled_raises(
+        self, matplotlib_pyplot, k, affine, message
+    ):
+        """Oblique data without a regular, non-singular grid gets a clear error."""
+        data = attach_voxel_to_world_index(
+            xr.DataArray(
+                np.zeros((len(k), 3, 4)),
+                dims=["k", "j", "i"],
+                coords={"k": k, "j": [0, 1, 2], "i": [0, 1, 2, 3]},
+            ),
+            np.array(affine, dtype=float),
+        )
+
+        with pytest.raises(ValueError, match=message):
+            plot_volume(data, slice_mode="z")
+
+    def test_axis_aligned_data_with_irregular_slices_plots_without_resampling(
+        self, matplotlib_pyplot
+    ):
+        """Irregular slice positions are fine when nothing needs resampling."""
+        data = attach_voxel_to_world_index(
+            xr.DataArray(
+                np.arange(3 * 3 * 4.0).reshape(3, 3, 4),
+                dims=["k", "j", "i"],
+                coords={"k": [0, 1, 3], "j": [0, 1, 2], "i": [0, 1, 2, 3]},
+            ),
+            np.diag([0.4, 0.3, 0.25, 1.0]),
+        )
+
+        plotter = plot_volume(data, slice_mode="z", show_colorbar=False)
+
+        titles = [ax.get_title() for ax in _axes(plotter).flat if ax.get_title()]
+        assert titles == ["z = 0 mm", "z = 0.4 mm", "z = 1.2 mm"]
+
     def test_world_slice_mode_default_slice_coords_handles_single_native_slice(
         self, matplotlib_pyplot
     ):
@@ -1319,7 +1400,7 @@ class TestVolumePlotterAddVolume:
         dimension; the rejection now happens at `rename` time (geometry layer)
         rather than in `add_volume`'s own dims-equality check.
         """
-        with pytest.raises(ValueError, match="must exactly cover"):
+        with pytest.raises(ValueError, match="coordinate names are fixed"):
             alpha = sample_voxeldata_3d.rename(i="w")
             VolumePlotter(slice_mode="z").add_volume(
                 sample_voxeldata_3d, match_coordinates=False, alpha=alpha
@@ -1658,7 +1739,7 @@ class TestVolumePlotterAddContours:
     ):
         """add_contours restores a mask whose k dim was fixed away by scalar isel.
 
-        `ensure_voxeldata` canonicalizes `mask` the same way it does the plotter's
+        `canonicalize_voxeldata` canonicalizes `mask` the same way it does the plotter's
         own `data`, so a mask coming from e.g. `full_mask.isel(k=0)` still draws on
         the single z-slice it came from instead of raising.
         """
@@ -1766,6 +1847,25 @@ class TestVolumePlotterAddContours:
         mask = self._make_mask(sample_voxeldata_3d, [0, 1])
         with pytest.warns(UserWarning, match="Could not find matching axes"):
             plotter.add_contours(mask, colors="red")
+
+    def test_add_contours_rejects_other_world_units(
+        self, sample_voxeldata_3d, matplotlib_pyplot
+    ):
+        """A mask in other world units is rejected instead of being misplaced."""
+        plotter = plot_volume(sample_voxeldata_3d, slice_mode="z", show_colorbar=False)
+        mask = (sample_voxeldata_3d > sample_voxeldata_3d.mean()).astype(int)
+
+        with pytest.raises(ValueError, match="convert_world_units"):
+            plotter.add_contours(mask.vd.convert_world_units("um"))
+
+    def test_add_volume_rejects_other_world_units(
+        self, sample_voxeldata_3d, matplotlib_pyplot
+    ):
+        """An overlay in other world units is rejected instead of being misplaced."""
+        plotter = plot_volume(sample_voxeldata_3d, slice_mode="z", show_colorbar=False)
+
+        with pytest.raises(ValueError, match="convert_world_units"):
+            plotter.add_volume(sample_voxeldata_3d.vd.convert_world_units("um"))
 
 
 class TestRoiHover:
@@ -2171,6 +2271,28 @@ class TestPlotCarpet:
 
         assert fig is not None
         assert ax.get_ylabel() == "Voxels"
+
+    def test_plot_carpet_labels_time_axis_of_voxeldata_in_time_units(
+        self, sample_voxeldata_3dt, matplotlib_pyplot
+    ):
+        """The time axis of a VoxelData carpet is not labelled as a spatial axis."""
+        _, ax = plot_carpet(sample_voxeldata_3dt, standardize=False)
+
+        assert ax.get_xlabel() == "Time (s)"
+
+    def test_plot_carpet_keeps_every_nonzero_label_of_integer_mask(
+        self, sample_voxeldata_3dt, matplotlib_pyplot
+    ):
+        """An integer label map selects all of its non-zero voxels, even labels too."""
+        labels = sample_voxeldata_3dt.isel(time=0, drop=True).astype(int)
+        labels[:] = 2
+        labels[{"k": 0}] = 1
+        labels[{"i": 0}] = 0
+        expected = int((labels != 0).sum())
+
+        _, ax = plot_carpet(sample_voxeldata_3dt, mask=labels, standardize=False)
+
+        assert np.asarray(ax.collections[0].get_array()).shape[0] == expected
 
     def test_plot_carpet_accepts_reduced_space_dim(self, matplotlib_pyplot):
         """plot_carpet accepts already-reduced `(time, space)` signals."""

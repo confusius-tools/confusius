@@ -2,25 +2,14 @@
 
 import json
 import shutil
-import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import xarray as xr
+from voxeldata.io import load_dataset, save
 
-from confusius._dims import WORLD_DIMS
 from confusius._utils.atlas import restore_atlas_cmap_and_norm
-from confusius._utils.geometry import (
-    attach_voxel_to_world_index,
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
-)
-from confusius.io._utils import (
-    ZARR_V3_CONSOLIDATED_METADATA_WARNING,
-    make_attrs_zarr_safe,
-    restore_affines_in_attrs,
-)
 from confusius.io.utils import check_path
 from confusius.validation import validate_atlas
 
@@ -206,6 +195,10 @@ def _rebase_meshes(structures_blob: str, meshes_dir: Path) -> str:
 def save_atlas(ds: xr.Dataset, path: str | Path, **kwargs: Any) -> None:
     """Save an atlas Dataset to a Zarr store, bundling its region meshes.
 
+    The store is a VoxelData Dataset store: `voxeldata.load_dataset` reads its
+    variables with their geometry, and [`load_atlas`][confusius.io.load_atlas]
+    additionally restores the atlas metadata described below.
+
     The in-memory `attrs["structures"]`
     [`StructuresDict`][brainglobe_atlasapi.structure_class.StructuresDict] is serialized
     to a flat JSON list for storage. Meshes already downloaded into the BrainGlobe cache
@@ -231,7 +224,7 @@ def save_atlas(ds: xr.Dataset, path: str | Path, **kwargs: Any) -> None:
         supported.
     **kwargs
         Additional keyword arguments forwarded to
-        [`xarray.Dataset.to_zarr`][xarray.Dataset.to_zarr].
+        [`xarray.Dataset.to_zarr`][xarray.Dataset.to_zarr] by VoxelData's `save`.
 
     Returns
     -------
@@ -262,22 +255,9 @@ def save_atlas(ds: xr.Dataset, path: str | Path, **kwargs: Any) -> None:
     to_save = ds.copy()
     to_save["annotation"] = annotation
 
-    # validate_atlas above guarantees every variable carries a VoxelToWorldIndex, so
-    # geometry is always stored as attrs["voxel_to_world"] rather than dense z/y/x
-    # coordinate arrays, since those are cheaply derived from the affine on load and,
-    # for oblique geometry, would otherwise duplicate a full dense array per axis.
-    voxel_to_world = get_voxel_to_world_affine(to_save["annotation"])
-    units = get_voxel_to_world_units(to_save["annotation"])
-    to_save = to_save.drop_vars(WORLD_DIMS)
-    to_save.attrs = {
-        **to_save.attrs,
-        "voxel_to_world": voxel_to_world,
-        "voxel_to_world_units": units,
-    }
-
     # Serialize the in-memory StructuresDict to a flat JSON list and plan the mesh bundle.
-    # Done before attr sanitization below, which would otherwise drop the (non-JSON)
-    # StructuresDict along with the other non-serializable attrs.
+    # Done before saving, which would otherwise drop the (non-JSON) StructuresDict
+    # along with the other non-serializable attrs.
     to_copy: dict[str, Path] = {}
     if "structures" in to_save.attrs:
         blob, to_copy = _plan_mesh_bundle(
@@ -288,37 +268,25 @@ def save_atlas(ds: xr.Dataset, path: str | Path, **kwargs: Any) -> None:
     # world_to_base rides in a single attr as either a numpy affine or a displacement
     # field. A DataArray cannot live in JSON attrs, so a displacement field is moved into a
     # data variable of the same name for storage (load_atlas lifts it back into attrs); a
-    # numpy affine is left in attrs and JSON-sanitized like any other array below.
+    # numpy affine is left in attrs and JSON-encoded like any other array on save.
     world_to_base = to_save.attrs.get("world_to_base")
     if isinstance(world_to_base, xr.DataArray):
         to_save = to_save.assign(world_to_base=world_to_base)
         to_save.attrs = {k: v for k, v in to_save.attrs.items() if k != "world_to_base"}
 
-    # Sanitize numpy-valued attrs that zarr cannot serialize: the top-level numpy
-    # `world_to_base` affine, and any per-variable `affines` dicts (e.g. world_to_sform
-    # inherited from the fUSI grid a resampled atlas was warped onto). load_atlas restores
-    # them to arrays on load. cmap/norm are stripped above, so nothing is dropped here.
-    for name in list(to_save.data_vars):
-        var = to_save[name].copy()
-        var.attrs = make_attrs_zarr_safe(var.attrs)
-        to_save[name] = var
-    to_save.attrs = make_attrs_zarr_safe(to_save.attrs)
-
     # A nonlinear (displacement-field) world_to_base transform carries a decorative
     # string `component` coordinate that zarr v3 cannot serialize stably. Replace it with
-    # integer indices, which serialize cleanly and keep `.fusi.spacing` defined on load;
+    # integer indices, which serialize cleanly and keep `.vd.spacing` defined on load;
     # the transform math uses the dimension order, not the component labels.
     if "world_to_base" in to_save.data_vars and "component" in to_save.coords:
         to_save = to_save.assign_coords(component=np.arange(to_save.sizes["component"]))
 
-    # Write the store first (to_zarr requires the path not to exist yet), then copy the
-    # mesh files into its meshes/ subdirectory.
-    with warnings.catch_warnings():
-        warnings.filterwarnings(
-            "ignore",
-            message=ZARR_V3_CONSOLIDATED_METADATA_WARNING,
-        )
-        to_save.to_zarr(path, **kwargs)
+    # An atlas is a VoxelData Dataset: its variables share one grid, so VoxelData
+    # stores the geometry and space transforms as metadata on each of them rather than as
+    # dense z/y/x coordinate arrays, and converts numpy-valued attributes (such as an
+    # affine `world_to_base`) to JSON. Write the store first (the path must not exist
+    # yet), then copy the mesh files into its meshes/ subdirectory.
+    save(to_save, path, **kwargs)
     if to_copy:
         meshes_dir = path / _MESHES_SUBDIR
         meshes_dir.mkdir(parents=True, exist_ok=True)
@@ -345,7 +313,7 @@ def load_atlas(path: str | Path, **kwargs: Any) -> xr.Dataset:
         Path to the Zarr store; must end with the `.zarr` suffix.
     **kwargs
         Additional keyword arguments forwarded to
-        [`xarray.open_zarr`][xarray.open_zarr].
+        [`xarray.open_zarr`][xarray.open_zarr] by VoxelData's `load_dataset`.
 
     Returns
     -------
@@ -358,38 +326,31 @@ def load_atlas(path: str | Path, **kwargs: Any) -> xr.Dataset:
     Raises
     ------
     ValueError
-        If `path` does not end with the `.zarr` suffix.
+        If `path` does not end with the `.zarr` suffix, or if the store was written
+        by a ConfUSIus version older than 0.11 and has not been upgraded with the
+        migration script linked from the changelog.
     """
     path = check_path(path)
     _check_zarr_suffix(path)
-    ds = xr.open_zarr(path, **kwargs)
-
-    # Restore any per-variable `affines` matrices (e.g. world_to_sform) JSON-encoded on
-    # save back to numpy arrays, so they match the arrays a NIfTI-loaded volume carries.
-    for name in ds.data_vars:
-        restore_affines_in_attrs(ds[name].attrs)
-    restore_affines_in_attrs(ds.attrs)
-
-    # Voxel-to-world geometry was stored as attrs["voxel_to_world"] rather than dense
-    # z/y/x coordinate arrays (see save_atlas); rebuild the world coordinates and
-    # VoxelToWorldIndex on each data variable from that affine. `world_to_base`, when
-    # a displacement field, is still a data variable at this point (rebuilt below like
-    # any other) and lives on the same grid/affine as the rest of the atlas, since it
-    # was composed on `reference`'s own grid (see `_compose_world_to_base_transforms`)
-    # -- zarr cannot serialize a custom `VoxelToWorldIndex`, so the field's index, like
-    # every other variable's, must be reconstructed after loading, not merely
-    # preserved.
-    if "voxel_to_world" in ds.attrs:
-        voxel_to_world = np.asarray(ds.attrs.pop("voxel_to_world"), dtype=np.float64)
-        units = ds.attrs.pop("voxel_to_world_units", "mm")
-        restored_vars = {
-            name: attach_voxel_to_world_index(ds[name], voxel_to_world, units=units)
-            for name in ds.data_vars
-        }
-        ds = xr.Dataset(restored_vars, attrs=ds.attrs)
+    try:
+        ds = load_dataset(path, **kwargs)
+    except ValueError as error:
+        # Earlier versions kept the affine on the store rather than on each variable,
+        # which VoxelData does not read. Say how to upgrade instead of reporting
+        # missing geometry.
+        with xr.open_zarr(path) as stored:
+            is_legacy = "voxel_to_world" in stored.attrs
+        if not is_legacy:
+            raise
+        raise ValueError(
+            f"{path.name} was written by an earlier ConfUSIus version. Upgrade it "
+            "in place with the migration script linked from the ConfUSIus 0.11.0 "
+            "changelog, then load it again."
+        ) from error
 
     # Restore the world_to_base transform to its single attr: a displacement field was
-    # stored as a data variable (lift it back into attrs, index already rebuilt above);
+    # stored as a data variable (lift it back into attrs, with the index VoxelData
+    # rebuilt on it like on every other variable);
     # a numpy affine was JSON-encoded as a nested list (convert it back to an array).
     if "world_to_base" in ds.data_vars:
         field = ds["world_to_base"]

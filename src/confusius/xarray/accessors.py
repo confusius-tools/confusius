@@ -9,10 +9,12 @@ import xarray as xr
 
 if TYPE_CHECKING:
     import nibabel as nib
+    import numpy as np
     import numpy.typing as npt
+    from voxeldata import TransformCenter
 
     from confusius.io.nifti import NiftiVersion
-    from confusius.xarray.affine import FUSIAffineAccessor, TransformCenter
+    from confusius.xarray.affine import FUSIAffineAccessor
     from confusius.xarray.connectivity import FUSIConnectivityAccessor
     from confusius.xarray.extract import FUSIExtractAccessor
     from confusius.xarray.iq import FUSIIQAccessor
@@ -57,11 +59,10 @@ class FUSIAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
+        >>> import confusius as cf
         >>> import numpy as np
-        >>> import confusius  # noqa: F401
-        >>> data = xr.open_zarr("recording.zarr")["power_doppler"]
-        >>> seed_masks = xr.open_zarr("seed_masks.zarr")["masks"]
+        >>> data = cf.load("recording.zarr", variable="power_doppler")
+        >>> seed_masks = cf.load("seed_masks.zarr", variable="masks")
         >>> mapper = data.fusi.connectivity.seed_map(seed_masks=seed_masks)
         """
         from confusius.xarray.connectivity import FUSIConnectivityAccessor
@@ -99,8 +100,8 @@ class FUSIAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> data = xr.open_zarr("output.zarr")["iq"]
+        >>> import confusius as cf
+        >>> data = cf.load("output.zarr", variable="iq")
         >>> viewer, layers = data.fusi.plot.napari()
         """
         from confusius.xarray.plotting import FUSIPlotAccessor
@@ -118,8 +119,8 @@ class FUSIAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> data = xr.open_zarr("output.zarr")["power_doppler"]
+        >>> import confusius as cf
+        >>> data = cf.load("output.zarr", variable="power_doppler")
         >>> registered = data.fusi.register.volumewise(reference_time=0)
         """
         from confusius.xarray.registration import FUSIRegistrationAccessor
@@ -137,9 +138,8 @@ class FUSIAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> ds = xr.open_zarr("output.zarr")
-        >>> iq = ds["iq"]
+        >>> import confusius as cf
+        >>> iq = cf.load("output.zarr", variable="iq")
         >>> pwd = iq.fusi.iq.process_to_power_doppler()
         >>> velocity = iq.fusi.iq.process_to_axial_velocity()
         """
@@ -148,23 +148,26 @@ class FUSIAccessor:
         return FUSIIQAccessor(self._obj)
 
     @property
+    def affine(self) -> FUSIAffineAccessor:
+        """Deprecated geometry accessor; use `.vd` instead.
+
+        Returns
+        -------
+        FUSIAffineAccessor
+            Accessor forwarding to `.vd` with a `FutureWarning`.
+        """
+        from confusius.xarray.affine import FUSIAffineAccessor
+
+        return FUSIAffineAccessor(self._obj)
+
+    @property
     def extract(self) -> FUSIExtractAccessor:
-        """Access signal extraction operations.
+        """Deprecated extraction accessor; use `.vd.extract_with_*()` instead.
 
         Returns
         -------
         FUSIExtractAccessor
-            Accessor for extracting signals from fUSI data and reconstructing fUSI data
-            from processed signals.
-
-        Examples
-        --------
-        >>> import xarray as xr
-        >>> data = xr.open_zarr("output.zarr")["power_doppler"]
-        >>> mask = xr.open_zarr("brain_mask.zarr")["mask"]
-        >>> signals = data.fusi.extract.with_mask(mask)
-        >>> # ... process signals ...
-        >>> restored = signals.fusi.extract.unmask(mask)
+            Accessor forwarding to `.vd` with a `FutureWarning`.
         """
         from confusius.xarray.extract import FUSIExtractAccessor
 
@@ -172,227 +175,86 @@ class FUSIAccessor:
 
     @property
     def spacing(self) -> dict[str, float | None]:
-        """Coordinate spacing for all dimensions.
-
-        Spacing is reported in DataArray dimension order. For native voxel dimensions
-        `k/j/i`, each voxel-space dimension receives its world step length derived
-        from the voxel-to-world affine column norm and the 1D voxel-coordinate
-        step. A coordinate is considered uniform if every interval is within 1% of the
-        median interval (per-interval `|diff - median| <= 0.01 * |median|`). `time`
-        has no such fallback: `volume_acquisition_duration` is the time to acquire one
-        volume, not the step between volumes, so a singleton or non-uniform `time`
-        reports `None` here like any other dimension without a defined step.
+        """Spacing of every dimension. Deprecated: use `.vd.spacing` and `.vd.dt`.
 
         Returns
         -------
         dict[str, float | None]
-            Spacing per dimension. Returns `None` for dimensions with non-uniform or
-            undefined spacing, with a warning.
-
-        Raises
-        ------
-        ValueError
-            If `self` does not carry a voxel-to-world index.
-
-        Examples
-        --------
-        >>> import xarray as xr
-        >>> import numpy as np
-        >>> import confusius  # noqa: F401
-        >>> data = xr.DataArray(
-        ...     np.zeros((3, 10, 20)),
-        ...     dims=["k", "j", "i"],
-        ...     coords={"k": np.arange(3), "j": np.arange(10), "i": np.arange(20)},
-        ... )
-        >>> data = data.fusi.affine.set_voxel_to_world(
-        ...     np.diag([0.2, 0.1, 0.05, 1.0])
-        ... )
-        >>> data.fusi.spacing
-        {'k': 0.2, 'j': 0.1, 'i': 0.05}
+            `.vd.spacing` for `k`/`j`/`i`, and the regular coordinate step of other
+            dimensions such as `time`, or `None` when it is not uniform.
         """
-        from confusius._utils.coordinates import get_coordinate_spacing_info
-        from confusius._utils.geometry import (
-            get_voxel_to_world_index_spacing,
-            has_voxel_to_world_index,
-        )
+        from voxeldata import get_coordinate_spacing_info
 
-        if not has_voxel_to_world_index(self._obj):
-            raise ValueError("DataArray must have a voxel-to-world index.")
+        from confusius._utils.deprecation import warn_deprecated
 
-        voxel_spacing = get_voxel_to_world_index_spacing(self._obj)
-        missing_dims = [
-            str(dim) for dim in self._obj.dims if str(dim) not in voxel_spacing
-        ]
-        regular_spacing = {
-            dim: get_coordinate_spacing_info(dim, self._obj, 1e-2).value
-            for dim in missing_dims
-        }
+        warn_deprecated(".fusi.spacing", ".vd.spacing and .vd.dt", removed_in="0.12.0")
+        voxel_spacing = self._obj.vd.spacing
         return {
-            dim_str: voxel_spacing[dim_str]
-            if dim_str in voxel_spacing
-            else regular_spacing[dim_str]
-            for dim_str in (str(dim) for dim in self._obj.dims)
+            dim: voxel_spacing[dim]
+            if dim in voxel_spacing
+            else get_coordinate_spacing_info(dim, self._obj, 1e-2).value
+            for dim in (str(d) for d in self._obj.dims)
         }
 
     @property
     def origin(self) -> dict[str, float]:
-        """World origin metadata for the DataArray.
-
-        Non-spatial dimensions use their first coordinate value. Spatial origin is
-        returned in world coordinate order as the world location of the first
-        sampled voxel under the DataArray's voxel-to-world affine.
+        """Origin of every dimension. Deprecated: use `.vd.origin`.
 
         Returns
         -------
         dict[str, float]
-            Origin metadata for the DataArray.
-
-        Raises
-        ------
-        ValueError
-            If `self` does not carry a voxel-to-world index.
-
-        Examples
-        --------
-        >>> import xarray as xr
-        >>> import numpy as np
-        >>> import confusius  # noqa: F401
-        >>> data = xr.DataArray(
-        ...     np.zeros((3, 10, 20)),
-        ...     dims=["k", "j", "i"],
-        ...     coords={"k": np.arange(3), "j": np.arange(10), "i": np.arange(20)},
-        ... )
-        >>> voxel_to_world = np.array(
-        ...     [[0.2, 0.0, 0.0, 1.0], [0.0, 0.1, 0.0, 2.0], [0.0, 0.0, 0.05, 3.0], [0.0, 0.0, 0.0, 1.0]]
-        ... )
-        >>> data = data.fusi.affine.set_voxel_to_world(voxel_to_world)
-        >>> data.fusi.origin
-        {'z': 1.0, 'y': 2.0, 'x': 3.0}
+            First coordinate value of each nonspatial dimension, followed by
+            `.vd.origin`.
         """
         from confusius._utils.coordinates import get_coordinate_origins
-        from confusius._utils.geometry import (
-            get_voxel_to_world_index_origin,
-            get_voxel_to_world_spatial_dims,
-            has_voxel_to_world_index,
-        )
+        from confusius._utils.deprecation import warn_deprecated
 
-        if not has_voxel_to_world_index(self._obj):
-            raise ValueError("DataArray must have a voxel-to-world index.")
-
-        voxel_dims = set(get_voxel_to_world_spatial_dims(self._obj))
+        warn_deprecated(".fusi.origin", ".vd.origin", removed_in="0.12.0")
         regular_origin = get_coordinate_origins(self._obj)
         return {
             **{
-                dim_str: regular_origin[dim_str]
-                for dim_str in (str(dim) for dim in self._obj.dims)
-                if dim_str not in voxel_dims
+                dim: value
+                for dim, value in regular_origin.items()
+                if dim not in ("k", "j", "i")
             },
-            **get_voxel_to_world_index_origin(self._obj),
+            **self._obj.vd.origin,
         }
 
     @property
-    def direction(self):
-        """World-space direction matrix for the present spatial geometry.
-
-        Columns are unit world-space direction vectors for each voxel-space axis
-        (`k`/`j`/`i`, in that order); rows correspond to world axes (`z`/`y`/`x`, in
-        that order). Direction is expressed in dense array-position terms: a voxel
-        coordinate that runs descending (e.g. after `.isel(dim=slice(None, None,
-        -1))`) flips the sign of its column, since array position always counts up
-        from 0 regardless of the coordinate's own direction.
+    def direction(self) -> np.ndarray:
+        """World direction matrix. Deprecated: use `.vd.direction`.
 
         Returns
         -------
         (3, 3) numpy.ndarray
-            Identity for axis-aligned data. For oblique data, the columns are the
-            unit world-space directions of the voxel axes.
-
-        Raises
-        ------
-        ValueError
-            If `self` does not carry a voxel-to-world index.
+            Unit world directions of the voxel axes, as columns.
         """
-        from confusius._utils.geometry import (
-            get_voxel_to_world_direction_matrix,
-            has_voxel_to_world_index,
-        )
+        from confusius._utils.deprecation import warn_deprecated
 
-        if not has_voxel_to_world_index(self._obj):
-            raise ValueError("DataArray must have a voxel-to-world index.")
-        return get_voxel_to_world_direction_matrix(self._obj)
-
-    @property
-    def affine(self) -> FUSIAffineAccessor:
-        """Access affine transform operations.
-
-        Returns
-        -------
-        FUSIAffineAccessor
-            Accessor for computing relative transforms between scans and for
-            applying axis-aligned affines to spatial coordinates.
-
-        Examples
-        --------
-        >>> import numpy as np
-        >>> import xarray as xr
-        >>> import confusius  # noqa: F401
-        >>> eye = np.eye(4)
-        >>> a = xr.DataArray(np.zeros((2, 2)), attrs={"affines": {"to_world": eye}})
-        >>> b = xr.DataArray(np.zeros((2, 2)), attrs={"affines": {"to_world": eye}})
-        >>> np.allclose(a.fusi.affine.to(b, via="to_world"), np.eye(4))
-        True
-        """
-        from confusius.xarray.affine import FUSIAffineAccessor
-
-        return FUSIAffineAccessor(self._obj)
+        warn_deprecated(".fusi.direction", ".vd.direction", removed_in="0.12.0")
+        return self._obj.vd.direction
 
     def translate(
         self, translation: npt.ArrayLike, *, inplace: bool = False
     ) -> xr.DataArray:
-        """Translate a VoxelData array in world space.
-
-        `translation` is given in world `(z, y, x)` order. Only the voxel-to-world
-        geometry changes. See
-        [apply_translation][confusius.xarray.apply_translation] for details.
+        """Translate in world space. Deprecated: use `.vd.translate()`.
 
         Parameters
         ----------
-        translation : (3,) array-like
-            Translation in world `(z, y, x)` order, in the DataArray's world units
-            (`.fusi.affine.units`).
+        translation : numpy.typing.ArrayLike
+            World translation.
         inplace : bool, default: False
-            Whether to modify the DataArray in place instead of returning a copy.
+            Whether to modify the array in place.
 
         Returns
         -------
         xarray.DataArray
-            The translated VoxelData array. This is the wrapped array itself if
-            `inplace` is `True`.
-
-        Raises
-        ------
-        ValueError
-            If `translation` is not a finite `(3,)` vector, or if the DataArray is not a
-            VoxelData array.
-
-        Examples
-        --------
-        >>> import numpy as np
-        >>> import confusius  # noqa: F401
-        >>> from confusius.xarray import create_voxeldata
-        >>> data = create_voxeldata(
-        ...     np.zeros((2, 3, 4)), dims=("k", "j", "i"), spacing=(1.0, 1.0, 1.0)
-        ... )
-        >>> moved = data.fusi.translate((1.0, 0.0, 0.0)).fusi.rotate(
-        ...     5.0, "x"
-        ... )
-        >>> box = moved.fusi.affine.bounding_box
-        >>> round(box["x"][1], 6)
-        2.0
+            Translated array.
         """
-        from confusius.xarray.affine import apply_translation
+        from confusius._utils.deprecation import warn_deprecated
 
-        return apply_translation(self._obj, translation, inplace=inplace)
+        warn_deprecated(".fusi.translate()", ".vd.translate()", removed_in="0.12.0")
+        return self._obj.vd.translate(translation, inplace=inplace)
 
     def rotate(
         self,
@@ -403,75 +265,31 @@ class FUSIAccessor:
         degrees: bool = True,
         inplace: bool = False,
     ) -> xr.DataArray:
-        """Rotate a VoxelData array in world space.
-
-        Rotations follow the right-hand rule in ordered world `(z, y, x)` coordinates,
-        so a rotation of +90 degrees about `x` maps `+z` onto `+y`. Only the
-        voxel-to-world geometry changes. See
-        [apply_rotation][confusius.xarray.apply_rotation] for details.
+        """Rotate in world space. Deprecated: use `.vd.rotate()`.
 
         Parameters
         ----------
-        angle : float or (N,) array-like
-            Rotation angle, or one angle per name when `axis` names several axes.
-        axis : str or (3,) array-like
-            Rotation axis. Either one or more world dimension names among `"z"`, `"y"`
-            and `"x"`, or a vector in world `(z, y, x)` order, which is normalized.
-            Several names rotate in sequence from left to right about the fixed world
-            axes, so `"zyx"` rotates about `z` first. Names may repeat, as in `"zyz"`,
-            and their order changes the result.
-        center : {"origin", "geometry"} or (3,) array-like or mapping, default: "geometry"
-            Fixed point of the rotation. `"origin"` is the first sampled voxel's world
-            position and requires selecting a scalar pose for pose-dependent data.
-            `"geometry"` is
-            [geometry_center][confusius.xarray.FUSIAffineAccessor.geometry_center], the
-            center of the bounding box. Otherwise a world point in `(z, y, x)` order, in
-            the DataArray's world units (`.fusi.affine.units`), such as `(0, 0, 0)` for
-            the world origin. A mapping must contain `z`, `y`, and `x` keys; other
-            keys are ignored, so `.fusi.origin` can be passed directly.
+        angle : numpy.typing.ArrayLike
+            Rotation angle.
+        axis : str or numpy.typing.ArrayLike
+            World axis name or rotation axis vector.
+        center : voxeldata.TransformCenter, default: "geometry"
+            Rotation center.
         degrees : bool, default: True
-            Whether to read `angle` in degrees rather than radians.
+            Whether `angle` is in degrees rather than radians.
         inplace : bool, default: False
-            Whether to modify the DataArray in place instead of returning a copy.
+            Whether to modify the array in place.
 
         Returns
         -------
         xarray.DataArray
-            The rotated VoxelData array. This is the wrapped array itself if
-            `inplace` is `True`.
-
-        Raises
-        ------
-        ValueError
-            If `angle` is not finite, if it does not hold one value per axis name, if
-            `axis` is neither world dimension names nor a non-zero finite `(3,)`
-            vector, if `center` is neither `"origin"`, `"geometry"` nor a finite
-            `(3,)` vector, if `center` is `"geometry"` and a voxel dim has irregular
-            coordinates, or if the DataArray is not a VoxelData array.
-
-        Examples
-        --------
-        >>> import numpy as np
-        >>> import confusius  # noqa: F401
-        >>> from confusius.xarray import create_voxeldata
-        >>> data = create_voxeldata(
-        ...     np.zeros((2, 3, 4)), dims=("k", "j", "i"), spacing=(1.0, 1.0, 1.0)
-        ... )
-        >>> rotated = data.fusi.rotate(90.0, "z", center=(0.0, 0.0, 0.0))
-        >>> box = rotated.fusi.affine.bounding_box
-        >>> round(box["x"][1], 6)
-        3.0
-        >>> tilted = data.fusi.rotate((30.0, 20.0, 10.0), "zyx")
+            Rotated array.
         """
-        from confusius.xarray.affine import apply_rotation
+        from confusius._utils.deprecation import warn_deprecated
 
-        return apply_rotation(
-            self._obj,
-            angle,
-            axis,
-            center=center,
-            degrees=degrees,
-            inplace=inplace,
+        warn_deprecated(".fusi.rotate()", ".vd.rotate()", removed_in="0.12.0")
+        return self._obj.vd.rotate(
+            angle, axis, center=center, degrees=degrees, inplace=inplace
         )
 
     def zoom(
@@ -481,60 +299,26 @@ class FUSIAccessor:
         center: TransformCenter = "geometry",
         inplace: bool = False,
     ) -> xr.DataArray:
-        """Rescale a VoxelData array in world space.
-
-        Only the voxel-to-world geometry changes. See
-        [apply_zoom][confusius.xarray.apply_zoom] for details.
+        """Scale in world space. Deprecated: use `.vd.zoom()`.
 
         Parameters
         ----------
-        zoom : float or (3,) array-like
-            Scale factor, either a scalar applied to all axes or per-axis factors in
-            world `(z, y, x)` order. Negative factors reflect the volume along that
-            axis. Unequal factors shear the voxel grid when it is oblique to the world
-            axes, so rotating then zooming differs from zooming then rotating.
-        center : {"origin", "geometry"} or (3,) array-like or mapping, default: "geometry"
-            Fixed point of the rescaling. `"origin"` is the first sampled voxel's world
-            position and requires selecting a scalar pose for pose-dependent data.
-            `"geometry"` is
-            [geometry_center][confusius.xarray.FUSIAffineAccessor.geometry_center], the
-            center of the bounding box. Otherwise a world point in `(z, y, x)` order, in
-            the DataArray's world units (`.fusi.affine.units`), such as `(0, 0, 0)` for
-            the world origin. A mapping must contain `z`, `y`, and `x` keys; other
-            keys are ignored, so `.fusi.origin` can be passed directly.
+        zoom : numpy.typing.ArrayLike
+            Scale factor, scalar or per world axis.
+        center : voxeldata.TransformCenter, default: "geometry"
+            Scaling center.
         inplace : bool, default: False
-            Whether to modify the DataArray in place instead of returning a copy.
+            Whether to modify the array in place.
 
         Returns
         -------
         xarray.DataArray
-            The rescaled VoxelData array. This is the wrapped array itself if
-            `inplace` is `True`.
-
-        Raises
-        ------
-        ValueError
-            If `zoom` is not a finite scalar or `(3,)` vector, if any factor is zero
-            (singular affine), if `center` is neither `"origin"`, `"geometry"` nor a
-            finite `(3,)` vector, if `center` is `"geometry"` and a voxel dim has
-            irregular coordinates, if the DataArray is not a VoxelData array, or if the
-            transformed pose affines no longer share equal spatial scale magnitudes.
-
-        Examples
-        --------
-        >>> import numpy as np
-        >>> import confusius  # noqa: F401
-        >>> from confusius.xarray import create_voxeldata
-        >>> data = create_voxeldata(
-        ...     np.zeros((2, 3, 4)), dims=("k", "j", "i"), spacing=(1.0, 1.0, 1.0)
-        ... )
-        >>> zoomed = data.fusi.zoom(2.0, center="geometry")
-        >>> zoomed.fusi.affine.bounding_box["x"][1]
-        4.0
+            Scaled array.
         """
-        from confusius.xarray.affine import apply_zoom
+        from confusius._utils.deprecation import warn_deprecated
 
-        return apply_zoom(self._obj, zoom, center=center, inplace=inplace)
+        warn_deprecated(".fusi.zoom()", ".vd.zoom()", removed_in="0.12.0")
+        return self._obj.vd.zoom(zoom, center=center, inplace=inplace)
 
     def flip(
         self,
@@ -543,40 +327,26 @@ class FUSIAccessor:
         center: TransformCenter = "geometry",
         inplace: bool = False,
     ) -> xr.DataArray:
-        """Reflect a VoxelData array along world axes without resampling.
-
-        Only the voxel-to-world geometry changes. See
-        [apply_flip][confusius.xarray.apply_flip] for details.
+        """Mirror in world space. Deprecated: use `.vd.flip()`.
 
         Parameters
         ----------
         axis : str
-            One or more distinct world dimension names among `"z"`, `"y"` and `"x"`,
-            such as `"x"` or `"yx"`. Order does not matter.
-        center : {"origin", "geometry"} or (3,) array-like or mapping, default: "geometry"
-            Fixed point of the reflection. `"geometry"` is the center of the bounding
-            box; `"origin"` is the first sampled voxel's world position and requires a
-            scalar pose. Otherwise a world point in `(z, y, x)` order, in `.fusi.affine.units`, or a mapping
-            containing `z`, `y`, and `x` keys; other keys are ignored.
+            World axis to mirror.
+        center : voxeldata.TransformCenter, default: "geometry"
+            Mirror center.
         inplace : bool, default: False
-            Whether to modify the DataArray in place instead of returning a copy.
+            Whether to modify the array in place.
 
         Returns
         -------
         xarray.DataArray
-            The reflected VoxelData array. This is the wrapped array itself if
-            `inplace` is `True`.
-
-        Raises
-        ------
-        ValueError
-            If `axis` is not a non-empty string of distinct world dimension names,
-            if `center` is invalid, if `center` is `"geometry"` and a voxel dim has
-            irregular coordinates, or if the DataArray is not a VoxelData array.
+            Mirrored array.
         """
-        from confusius.xarray.affine import apply_flip
+        from confusius._utils.deprecation import warn_deprecated
 
-        return apply_flip(self._obj, axis, center=center, inplace=inplace)
+        warn_deprecated(".fusi.flip()", ".vd.flip()", removed_in="0.12.0")
+        return self._obj.vd.flip(axis, center=center, inplace=inplace)
 
     def save(self, path: str | Path, **kwargs: Any) -> None:
         """Save the DataArray to file, dispatching by extension.
@@ -585,25 +355,34 @@ class FUSIAccessor:
 
         - **NIfTI** (`.nii`, `.nii.gz`): saved via
           [`save_nifti`][confusius.io.save_nifti].
-        - **Zarr** (`.zarr`): saved via
-          [`xarray.DataArray.to_zarr`][xarray.DataArray.to_zarr].
+        - **Zarr** (`.zarr`): saved via [`save`][confusius.io.save], which stores
+          the voxel-to-world geometry and space transforms in the array attributes.
+
+        This is a convenience wrapper around [`save`][confusius.io.save].
 
         Parameters
         ----------
         path : str or pathlib.Path
-            Output path. The extension determines the format. For NIfTI, use
-            `{chunk}` in the filename to save one file and JSON sidecar per pose,
-            using non-negative integer `pose` labels as chunk indices.
+            Output path. The extension determines the format.
         **kwargs
             Additional keyword arguments forwarded to the underlying saver.
 
+        Raises
+        ------
+        ValueError
+            If the array is not valid VoxelData, the file extension is not
+            supported, or, for Zarr, an attribute is named like persisted geometry
+            metadata.
+
         Examples
         --------
-        >>> import xarray as xr
         >>> import numpy as np
-        >>> import confusius  # noqa: F401
-        >>> data = xr.DataArray(
-        ...     np.zeros((10, 32, 1, 64)), dims=["time", "k", "j", "i"]
+        >>> import confusius as cf
+        >>> data = cf.xarray.create_voxeldata(
+        ...     np.zeros((10, 1, 32, 64)),
+        ...     dims=("time", "k", "j", "i"),
+        ...     dt=0.5,
+        ...     spacing=(0.4, 0.1, 0.1),
         ... )
         >>> data.fusi.save("recording.nii.gz")
         """
@@ -635,16 +414,16 @@ class FUSIAccessor:
             NIfTI format version to use. Version 2 is a simple extension to support
             larger files and arrays with dimension sizes greater than 32,767.
         qform : str, optional
-            Key in `attrs["affines"]` to write into the NIfTI qform. If not provided,
-            `"world_to_qform"` is used if present; otherwise qform falls back to the
+            Key in `data.vd.transforms` to write into the NIfTI qform. If not provided,
+            `"qform"` is used if present; otherwise qform falls back to the
             coordinate-defining voxel geometry (`voxel_to_world`) directly.
 
             If the coordinate-defining affine contains shear, qform writing is disabled
             because the NIfTI qform cannot represent shear. In that case, the geometry
             is written to sform instead.
         sform : str, optional
-            Key in `attrs["affines"]` to write into the NIfTI sform. If not provided,
-            `"world_to_sform"` is used if present; otherwise sform also falls back to
+            Key in `data.vd.transforms` to write into the NIfTI sform. If not provided,
+            `"sform"` is used if present; otherwise sform also falls back to
             `voxel_to_world` directly (like qform), unless disabled via `sform_code=0`
             or `attrs["sform_code"] = 0`.
         qform_code : int, optional

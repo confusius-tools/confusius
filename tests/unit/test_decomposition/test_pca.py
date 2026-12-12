@@ -5,13 +5,14 @@ import pytest
 import xarray as xr
 from sklearn.decomposition import PCA as SklearnPCA
 from sklearn.utils.validation import check_is_fitted
-
-from confusius._utils.geometry import (
+from voxeldata.geometry import (
     attach_voxel_to_world_index,
     get_voxel_to_world_affine,
     get_voxel_to_world_units,
 )
+
 from confusius.decomposition import PCA
+from confusius.xarray import create_voxeldata
 
 
 def _make_mask(
@@ -400,6 +401,51 @@ def test_mask_restricts_features(sample_voxeldata_3dt):
     model = PCA(n_components=3, random_state=0, mask=mask).fit(sample_voxeldata_3dt)
 
     assert model.n_features_in_ == int(mask.values.sum())
+
+
+def test_mask_without_transforms_keeps_data_transforms(sample_voxeldata_3dt):
+    """Reconstructed outputs keep the data's space transforms when the mask has none."""
+    frame = np.eye(4)
+    frame[:3, 3] = [1.0, 2.0, 3.0]
+    data = sample_voxeldata_3dt.vd.set_transform("brain", frame)
+    mask = _make_mask(sample_voxeldata_3dt)
+    mask.values[:2, :, :] = True
+    assert mask.vd.transforms == {}
+
+    model = PCA(n_components=3, random_state=0, mask=mask).fit(data)
+    reconstructed = model.inverse_transform(model.transform(data))
+
+    for output in (model.maps_, reconstructed):
+        assert list(output.vd.transforms) == ["brain"]
+        np.testing.assert_allclose(output.vd.transforms["brain"], frame)
+
+
+def test_mask_sharing_one_grid_fits_data_with_per_run_transforms():
+    """A mask on one shared grid cannot carry per-run frames, so maps drop them."""
+    n_runs = 2
+    frames = np.stack([np.eye(4)] * n_runs)
+    frames[1, :3, 3] = [1.0, 2.0, 3.0]
+    data = create_voxeldata(
+        np.random.default_rng(0).normal(size=(12, n_runs, 2, 3, 4)),
+        dims=("time", "run", "k", "j", "i"),
+        dt=0.5,
+        extra_coords={"run": np.arange(n_runs)},
+        voxel_to_world=np.stack([np.eye(4)] * n_runs),
+        geometry_dims=("run",),
+        transforms={"brain": frames},
+    )
+    mask = create_voxeldata(
+        np.ones((n_runs, 2, 3, 4), dtype=bool),
+        dims=("run", "k", "j", "i"),
+        extra_coords={"run": np.arange(n_runs)},
+        voxel_to_world=np.eye(4),
+    )
+
+    masked = PCA(n_components=3, random_state=0, mask=mask).fit(data)
+    unmasked = PCA(n_components=3, random_state=0).fit(data)
+
+    assert masked.maps_.vd.transforms == {}
+    np.testing.assert_allclose(masked.maps_.values, unmasked.maps_.values)
 
 
 def test_masked_fit_reconstructs_full_geometry_with_zero_fill(sample_voxeldata_3dt):

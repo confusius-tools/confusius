@@ -10,7 +10,7 @@ ConfUSIus is designed to handle large-scale fUSI datasets efficiently. This guid
 explains how to load supported formats directly in ConfUSIus, choose appropriate storage
 formats for your workflow, and convert beamformed IQ data when needed.
 
-## Working with Xarray
+## VoxelData Arrays and Storage Formats
 
 ConfUSIus uses [Xarray](https://docs.xarray.dev/) as its core data structure for
 representing multi-dimensional fUSI data. Xarray provides several advantages over raw
@@ -29,25 +29,29 @@ voxel dimensions backed by a `VoxelToWorldIndex`, which derives world coordinate
 y, x)` from voxel-to-world affine transformations. See [The VoxelData
 Model](voxeldata.md) for details on the coordinate model.
 
-### Xarray-Compatible Formats
+### Loading and Saving with Geometry
 
-Xarray can read and write data from multiple storage formats, including:
+The voxel-to-world affine of a VoxelData array, its world units, and its named
+reference spaces live in that index, not in stored coordinate arrays.
+[`confusius.load`][confusius.load] and [`confusius.save`][confusius.save] read and
+write them for NIfTI and Zarr. Xarray's own readers and writers do not:
 
-- **[Zarr](https://zarr.dev/)**: Chunked, compressed, cloud-native format (recommended for large datasets).
-- **[HDF5](https://www.hdfgroup.org/solutions/hdf5/)**: Hierarchical format widely used in research.
-- **[netCDF](https://www.unidata.ucar.edu/software/netcdf)**: Self-describing format
-  common in scientific computing (e.g., basis of the
-  [MINC](https://mcin.ca/technology/minc/) 1.0 format).
+- [`DataArray.to_zarr`][xarray.DataArray.to_zarr] and
+  [`DataArray.to_netcdf`][xarray.DataArray.to_netcdf] write dense `z`, `y`, and `x`
+  arrays and lose the affine, units, and space transforms. `confusius.load` rejects such
+  stores.
+- [`xarray.open_zarr`][xarray.open_zarr] opens a store written by `confusius.save` as
+  plain arrays without world coordinates.
 
-Additionally, ConfUSIus provides utilities to read and write
-[**NIfTI**](https://nifti.nimh.nih.gov/) files (the standard neuroimaging format for
-BIDS) as VoxelData arrays, automatically reading and writing matching fUSI-BIDS JSON
-sidecars when present.
+For NetCDF files, or Datasets holding several variables, use `voxeldata.save`,
+`voxeldata.load_array`, and `voxeldata.load_dataset` from the
+[`voxeldata`](https://github.com/confusius-tools/voxeldata) package, which store the
+same geometry metadata.
 
 ### Recommended Formats for fUSI
 
-ConfUSIus works with all Xarray-compatible formats, but two formats are particularly
-well-suited for fUSI workflows:
+ConfUSIus saves VoxelData arrays to two formats, each suited to a different part of
+a fUSI workflow:
 
 === "NIfTI for Sharing and Interoperability"
 
@@ -140,18 +144,18 @@ an operation requires it.
 
 ### Loading Zarr Files
 
-Xarray treats Zarr stores as multi-variable datasets. ConfUSIus'
-[`load`][confusius.load] returns the first variable as a DataArray by default. If the
-Zarr store contains multiple variables, you can specify which one to load with the
-`variable` argument.
+A Zarr store can hold several variables. [`load`][confusius.load] returns a single
+DataArray: the only variable when the store has one, otherwise the one named by
+`variable`, which is then required. The array keeps the chunks of the store unless
+you pass `chunks`.
 
 ```pycon
 >>> import confusius as cf
 >>>
->>> # Load beamformed IQ data (returns the first variable as a DataArray by default).
+>>> # Load beamformed IQ data from a store with a single variable.
 >>> iq_data = cf.load("sub-01_task-awake_iq.zarr")
 >>>
->>> # Or specify the variable name if there are multiple variables in the Zarr store.
+>>> # Name the variable when the store holds several.
 >>> iq_data = cf.load("sub-01_task-awake_iq.zarr", variable="iq")
 >>>
 >>> iq_data
@@ -159,12 +163,12 @@ Zarr store contains multiple variables, you can specify which one to load with t
 dask.array<open_dataset-iq, shape=(1168500, 1, 118, 52), dtype=complex64, chunksize=(300, 1, 118, 52), chunktype=numpy.ndarray>
 Coordinates:
   * time     (time) float64 9MB 5.551 5.553 5.555 ... 2.355e+03 2.355e+03
-  * k        (k) float64 8B 0.0
-  * j        (j) float64 944B 0.0 1.0 2.0 3.0 ... 114.0 115.0 116.0 117.0
-  * i        (i) float64 416B 0.0 1.0 2.0 3.0 ... 48.0 49.0 50.0 51.0
-  * z        (k, j, i) float64 ... 0.0 0.0 0.0 ...
-  * y        (k, j, i) float64 ... 4.656 4.705 4.753 ...
-  * x        (k, j, i) float64 ... -2.671 -2.57 -2.469 ...
+  * k        (k) int64 8B 0
+  * j        (j) int64 944B 0 1 2 3 4 5 6 7 ... 111 112 113 114 115 116 117
+  * i        (i) int64 416B 0 1 2 3 4 5 6 7 8 ... 43 44 45 46 47 48 49 50 51
+  * z        (k, j, i) float64 49kB 0.0 0.0 0.0 0.0 0.0 ... 0.0 0.0 0.0 0.0 0.0
+  * y        (k, j, i) float64 49kB 4.656 4.656 4.656 ... 10.33 10.33 10.33
+  * x        (k, j, i) float64 49kB -2.671 -2.57 -2.469 ... 2.278 2.379 2.48
 Indexes:
   ┌ z        VoxelToWorldIndex
   │ y
@@ -182,14 +186,26 @@ Attributes:
 
 !!! question "Loading a full Dataset"
     [`confusius.load`][confusius.load] always returns a single DataArray. To load all
-    variables in a Zarr store as a Dataset, use [`xarray.open_zarr`][xarray.open_zarr]
+    variables in a Zarr store as a Dataset that keeps its geometry, use VoxelData
     directly:
 
     ```python
-    import xarray as xr
+    import voxeldata as vd
 
-    ds = xr.open_zarr("sub-01_task-awake_iq.zarr")
+    ds = vd.load_dataset("sub-01_task-awake_iq.zarr")
     ```
+
+!!! warning "Stores written by earlier versions"
+    Zarr recordings and atlases written before ConfUSIus 0.11 keep their geometry
+    metadata in an older layout. Upgrade each store once, in place, with the
+    [metadata migration script](../downloads/migrate_voxeldata_zarr.py):
+
+    ```bash
+    python migrate_voxeldata_zarr.py store.zarr
+    ```
+
+    Without it, atlases and multi-pose recordings fail to load, and other recordings
+    load without their space transforms.
 
 ### Loading EchoFrame DAT Files
 
@@ -229,8 +245,9 @@ stored with the `iconeus_` prefix.
 !!! warning "Iconeus RAW timestamps are theoretical"
     Iconeus RAW files do not store acquisition timestamps, so the `time` coordinate is
     computed from the compound sampling frequency metadata in the HRAW file. If you
-    know the real acquisition timings (e.g. from external triggers), override the `time`
-    coordinate with `iq.assign_coords(time=...)` after loading.
+    know the real acquisition timings (e.g. from external triggers), replace the `time`
+    coordinate after loading, keeping its attributes:
+    `iq.assign_coords(time=("time", real_times, iq.time.attrs))`.
 
 When you expect to process the same recording repeatedly, [save it to
 Zarr](#converting-beamformed-iq-data-to-zarr) instead for better performance.
@@ -250,7 +267,7 @@ Iconeus SCAN files use two formats depending on the IcoScan version: **SCAN v1**
 <xarray.DataArray 'sub-01_task-awake_pwd' (time: 800, k: 1, j: 92, i: 128)> Size: 84MB
 dask.array<getitem, shape=(800, 1, 92, 128), dtype=float64, chunksize=(800, 1, 92, 128), chunktype=numpy.ndarray>
 Coordinates:
-  * time     (time) float64 304B 0.4 0.8 1.2 1.6 2.0 ... 318.8, 319.2, 319.6, 320.0
+  * time     (time) float64 6kB 0.4 0.8 1.2 1.6 2.0 ... 318.8 319.2 319.6 320.0
   * k        (k) int64 8B 0
   * j        (j) int64 736B 0 1 2 3 4 5 6 7 8 9 ... 83 84 85 86 87 88 89 90 91
   * i        (i) int64 1kB 0 1 2 3 4 5 6 7 8 ... 120 121 122 123 124 125 126 127
@@ -261,8 +278,7 @@ Indexes:
   ┌ z        VoxelToWorldIndex
   │ y
   └ x
-Attributes: (12/26)
-    affines:                           {'world_to_lab': array([[1., 0., 0.,...
+Attributes:
     iconeus_scan_format:               v2
     iconeus_acquisition_mode:          2Dscan
     iconeus_datetime:                  2026-07-14T05:00:00+00:00
@@ -297,8 +313,8 @@ specifications, transmit frequency, and plane-wave angles.
 
 World coordinates `(z, y, x)` are expressed in millimeters in the Iconeus laboratory
 space, rotated by 90° about the axial axis. For typical coronal acquisitions, this gives
-`z` elevation, `y` depth, and `x` lateral. `.attrs["affines"]` contains `world_to_lab`
-(identity) and `world_to_probe` (the transformation to the first pose's probe space).
+`z` elevation, `y` depth, and `x` lateral. `.vd.transforms` contains `lab`
+(identity) and `probe` (the transformation to the first pose's probe space).
 
 !!! note "Why the 90° rotation?"
     The Iconeus laboratory space is defined relative to the motors' initial position,
@@ -310,7 +326,7 @@ space, rotated by 90° about the axial axis. For typical coronal acquisitions, t
     including those acquired at other probe angles.
 
 For multi-pose recordings, ConfUSIus preserves the acquisition timing and spatial
-geometry of each pose. See [Multi-Pose Imaging](multipose.md) for details on handling
+geometry of each pose. See [Multi-Pose Data](multipose.md) for details on handling
 these recordings and the differences between SCAN v1 and v2.
 
 #### Converting SCAN to NIfTI
@@ -331,7 +347,7 @@ da.fusi.save("sub-01_task-awake_pwd.nii.gz")
 
 For **3Dscan** and **4Dscan** data, consolidate the poses into a single volume before
 saving, or save each pose separately if you want to retain the multi-pose structure. See
-the [Multi-Pose Data guide](multipose.md) for details on working with multi-pose
+[Multi-Pose Data](multipose.md) for details on working with multi-pose
 acquisitions.
 
 === "Consolidation"
@@ -366,7 +382,7 @@ y_lab, x_lab)` (in millimeters), and rotating it by 90 degrees about the axial a
 
 The affine matrix in the BPS file can be loaded with
 [`confusius.io.load_bps`][confusius.io.load_bps]. It is generally a good idea to store
-it in the `.attrs["affines"]` attribute of the DataArray:
+it on the VoxelData index, accessible through `data.vd.transforms`:
 
 ```python
 import confusius as cf
@@ -375,7 +391,7 @@ import numpy as np
 da = cf.load("sub-01_task-awake_pwd.source.scan")
 
 brain_to_world = cf.io.load_bps("sub-01_task-awake_pwd.bps")
-da.attrs["affines"]["world_to_brain"] = np.linalg.inv(brain_to_world)
+da = da.vd.set_transform("brain", np.linalg.inv(brain_to_world))
 ```
 
 Passing the BPS file path using the `bps_path` argument when loading a SCAN file offers
@@ -409,7 +425,7 @@ NIfTI header when both are available.
 >>> import confusius as cf
 >>>
 >>> # Load with automatic fUSI-BIDS sidecar metadata.
->>> da = cf.load("sub-01_task-awake_pwd.nii.gz")
+>>> da = cf.load("sub-CR020_ses-20191122_task-checkerboard_acq-slice01_pwd.nii.gz")
 >>> da
 <xarray.DataArray 'sub-CR020_ses-20191122_task-checkerboard_acq-slice01_pwd' (
                                                                               time: 1280,
@@ -430,12 +446,12 @@ Indexes:
   │ y
   └ x
 Attributes: (12/24)
-    qform_code:                          1
+    sform_code:                          2
+    qform_code:                          2
     manufacturer:                        Verasonics
     manufacturers_model_name:            Vantage 128
     software_version:                    Alan Urban Technology & Consulting (...
     probe_manufacturer:                  Vermon
-    probe_type:                          linear
     ...                                  ...
     task_description:                    Visual stimulation using a flickerin...
     depth:                               [0.0, 5.991680000000001]
@@ -444,6 +460,11 @@ Attributes: (12/24)
     plane_wave_angles:                   [-10.0, -7.9, -5.8, -3.6999999999999...
     transmit_voltage:                    25.0
 ```
+
+World coordinates come from the header's `sform` when it is valid, and from its
+`qform` otherwise; pass `coordinate_affine="qform"` or `"sform"` to choose. The other
+valid header affine is kept as a space transform, `qform` or `sform`,
+in `.vd.transforms`. See [World Space](voxeldata.md#world-space) for details.
 
 To load multiple probe poses that were split into multiple NIfTI files using the
 fUSI-BIDS `chunk` entity, put `{chunk}` in the filename:
@@ -466,7 +487,8 @@ da.fusi.save("sub-01_ses-01_chunk-{chunk}_pwd.nii")
 
 Each pose gets its own NIfTI file and JSON sidecar, preserving its geometry and
 timing. Chunk indices come from the `pose` labels, which must be unique
-non-negative integers. Without `{chunk}`, select a single pose before saving to
+non-negative integers; relabel other poses with
+`.vd.assign_geometry_coords(pose=[...])` first. Without `{chunk}`, select a single pose before saving to
 NIfTI, since one file cannot represent distinct per-pose affines.
 
 !!! note "Headers without orientation"
@@ -538,8 +560,10 @@ by [`confusius.save`][confusius.save]; data is streamed chunk by chunk.
     convert_autc_dats_to_zarr(
         dats_root="path/to/data_folder",
         output_path="sub-01_task-awake_iq.zarr",
-        # Optional: specify block start times, transmit frequency, axis coordinates, and
-        # other metadata via keyword arguments (see API for details).
+        # AUTC files carry no calibration: voxel spacing along k/j/i, in mm.
+        spacing=(0.4, 0.05, 0.1),
+        # Optional: block start times, origin, and acquisition metadata (see API for
+        # details).
         block_times=block_times,
         compound_sampling_frequency=500.0,
         transmit_frequency=15.625e6,
@@ -702,17 +726,29 @@ You can save VoxelData arrays to NIfTI and Zarr using the universal
     data_array.fusi.save("output.zarr")
     ```
 
+Both formats keep the voxel-to-world geometry, the world units, and the space transforms
+of `.vd.transforms`. Arrays without VoxelData geometry are rejected: build them with
+[`create_voxeldata`][confusius.xarray.create_voxeldata] first.
+
+### Saving to NIfTI
+
 When saving to NIfTI, a
 [fUSI-BIDS](https://bids-specification.readthedocs.io/en/stable/) JSON sidecar file
 will be automatically created in fUSI-BIDS style. Spatial coordinates and units are
 encoded in the NIfTI header itself; the sidecar stores converted metadata fields, custom
 attributes, and timing metadata such as `RepetitionTime`, `DelayAfterTrigger`, or
 `VolumeTiming`. When possible, `RepetitionTime` is inferred directly from the `time`
-coordinate so the sidecar stays consistent with the data being saved. Multi-pose data
-cannot be written directly to a single NIfTI file; save it to Zarr, consolidate poses
-first, or save one pose per file instead.
+coordinate so the sidecar stays consistent with the data being saved.
 
-If `data_array.attrs["affines"]` contains named world-to-reference affines, you can
+A NIfTI header holds a single voxel-to-world geometry, in meters, millimeters, or
+micrometers:
+
+- Save multi-pose data with a `{chunk}` filename to write one file per pose (see
+  [Loading NIfTI Files](#loading-nifti-files)), or consolidate the poses first.
+- Convert other world units with `.vd.convert_world_units("mm")` before saving (see
+  [World units](voxeldata.md#world-units)).
+
+If `data_array.vd.transforms` contains named world-to-reference affines, you can
 choose which ones are written into the NIfTI header:
 
 ```python
@@ -721,17 +757,38 @@ import confusius as cf
 cf.save(
     data_array,
     "output.nii.gz",
-    qform="world_to_scanner",
-    sform="world_to_template",
+    qform="scanner",
+    sform="template",
 )
 ```
 
 When `qform` and/or `sform` are omitted, [`save`][confusius.save] first looks for
-`"world_to_qform"` and `"world_to_sform"` in `attrs["affines"]`. If those keys are not
+`"qform"` and `"sform"` in `.vd.transforms`. If those keys are not
 present, the NIfTI header falls back to the DataArray's coordinate-defining
-`voxel_to_world` geometry. Any named affine from `attrs["affines"]` that is actually
+`voxel_to_world` geometry. Any space transform from `.vd.transforms` that is actually
 written into the NIfTI `qform` or `sform` header is omitted from the `ConfUSIusAffines`
 JSON sidecar field so it is not stored twice.
+
+After reloading, the header affines come back as `qform` and
+`sform`, whatever the spaces were called when saving, and world coordinates
+follow the `sform`. The other space transforms keep their names.
+
+### Saving to Zarr
+
+A Zarr store keeps the geometry as attributes of the array (`voxel_to_world`,
+`voxel_to_world_units`, `voxel_to_world_geometry_dims`, and
+`voxel_to_world_named_transforms`), not as dense world coordinate arrays. A few rules
+follow from this:
+
+- **Whole arrays only.** Appending or writing a region (`append_dim`, `region`, or
+  `mode="a"`) raises, since it could leave the geometry inconsistent with the data.
+- **Overwriting is explicit.** Saving onto an existing store raises unless you pass
+  `mode="w"`.
+- **Reserved attributes.** Attributes named like the geometry attributes above are
+  rejected. Attributes that JSON cannot encode, such as Matplotlib colormaps, are
+  dropped with a warning.
+- **One DataArray per call.** Save atlases with
+  [`save_atlas`][confusius.io.save_atlas], and other Datasets with `voxeldata.save`.
 
 ## Format Conversion Reference
 
@@ -746,6 +803,6 @@ Quick reference for converting between formats:
 | Iconeus RAW | Zarr | [`confusius.load`][confusius.load] then [`confusius.save`][confusius.save] |
 | Iconeus SCAN | VoxelData array | [`confusius.load`][confusius.load] |
 | NIfTI | VoxelData array | [`confusius.load`][confusius.load] |
-| Zarr | VoxelData array or Dataset | [`confusius.load`][confusius.load] / [`xarray.open_zarr`][xarray.open_zarr] (Dataset) |
+| Zarr | VoxelData array or Dataset | [`confusius.load`][confusius.load] / `voxeldata.load_dataset` (Dataset) |
 | VoxelData array | NIfTI | [`confusius.save`][confusius.save] / [`.fusi.save`][confusius.xarray.FUSIAccessor.save] |
-| VoxelData array | Zarr | [`confusius.save`][confusius.save] / [`.fusi.save`][confusius.xarray.FUSIAccessor.save] / [`.to_zarr`][xarray.DataArray.to_zarr] |
+| VoxelData array | Zarr | [`confusius.save`][confusius.save] / [`.fusi.save`][confusius.xarray.FUSIAccessor.save] |
