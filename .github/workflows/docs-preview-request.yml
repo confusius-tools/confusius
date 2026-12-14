@@ -13,4 +13,5 @@ jobs:
     if: github.event.label.name == 'docs-preview'
     runs-on: ubuntu-latest
     steps:
-      - run: echo "Docs preview requested for PR #${{ github.event.number }}."
+      # Unquoted, YAML would read ` #` as the start of a comment and truncate the command.
+      - run: 'echo "Docs preview requested for PR #${{ github.event.number }}."'

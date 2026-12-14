@@ -230,6 +230,22 @@ def test_all_docs_publishers_queue_without_replacing_pending_jobs(
     }
 
 
+def test_preview_request_step_runs() -> None:
+    workflow = yaml.safe_load(
+        WORKFLOW.with_name("docs-preview-request.yml").read_text(encoding="utf-8")
+    )
+    job = workflow["jobs"]["request"]
+    assert job["if"] == "github.event.label.name == 'docs-preview'"
+    script = job["steps"][0]["run"].replace("${{ github.event.number }}", "581")
+
+    result = subprocess.run(
+        ["bash", "-e", "-c", script], capture_output=True, text=True, check=False
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "Docs preview requested for PR #581.\n"
+
+
 def git_output(remote: Path, *arguments: str) -> str:
     """Run a read-only git command against the fake docs remote."""
     return subprocess.run(
