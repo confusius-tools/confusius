@@ -107,7 +107,7 @@ Reading the output from top to bottom, a DataArray has four components:
         without copying or rearranging the data. In practice, this ordering is usually
         transparent because Xarray operations refer to dimensions by name rather than by
         position. See [The VoxelData
-        Model](voxeldata.md#dimension-ordering) for the full
+        Model](voxeldata.md#dimensions) for the full
         explanation.
 
 - **Data**: the underlying array. ConfUSIus loaders return

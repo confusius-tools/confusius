@@ -13,16 +13,16 @@ comes from the [VoxelData](https://confusius.tools/voxeldata/) package, whose
 by world coordinate. This page covers what ConfUSIus adds for fUSI data.
 
 Importing ConfUSIus registers two accessors on every DataArray: VoxelData's **`.vd`**
-for geometry, extraction, and reconstruction, and **`.fusi`** for fUSI analysis,
-plotting, scaling, and saving.
+for geometry, extraction, and reconstruction, and **`.fusi`** for fUSI-specific
+operations.
 
 ## fUSI Data
 
-### Dimension Ordering
+### Dimensions
 
-A VoxelData array has dimensions `(*nonspatial_dims, k, j, i)`: only the trailing
-`(k, j, i)` order is fixed, and other dimensions keep the order you give them. In fUSI
-data, dimensions have these usual meanings:
+A VoxelData array has dimensions `(*nonspatial_dims, k, j, i)`: the voxel dimensions
+are last, and other dimensions keep the order you give them. In fUSI data, dimensions
+have these usual meanings:
 
 | Dimension | Coordinate dtype | Optional | Typical axis meaning | Typical size |
 |---|---|---|---|---|
@@ -33,10 +33,15 @@ data, dimensions have these usual meanings:
 | `j` | int | No | Axial / depth | Tens to hundreds |
 | `i` | int | No | Lateral | Tens to hundreds |
 
-This voxel order matches [BrainGlobe](https://brainglobe.info) atlases (e.g. Allen
-CCFv3), and plotting `(time, k, j, i)` directly yields a correctly oriented `(j, i)`
-slice with `time` and `k` sliders, since many Python tools (e.g. napari) display the
-last two axes.
+VoxelData [orders the voxel
+dimensions](https://confusius.tools/voxeldata/latest/user-guide/voxeldata/#dimension-ordering)
+`(k, j, i)` so that NIfTI-style data maps onto NumPy without copying, and keeps them last
+so that flattening them gives a `(samples, features)` matrix. For fUSI, this order also
+puts the imaging plane, depth `j` by lateral `i`, last: tools that display the last two
+axes, such as napari, show `(time, k, j, i)` data as correctly oriented `(j, i)` slices
+with `time` and `k` sliders. For coronal acquisitions, it also matches the
+anterior–posterior, superior–inferior, left–right axes of
+[BrainGlobe](https://brainglobe.info) atlases.
 
 ### Probe Poses
 
