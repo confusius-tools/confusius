@@ -581,7 +581,9 @@ cf.save(pwd, "sub-01_ses-01_chunk-{chunk}_pwd.nii")
 
 Each pose gets its own NIfTI file and JSON sidecar, with its geometry and timing.
 Chunk indices come from the `pose` labels, which must be unique non-negative integers;
-relabel other poses with `.vd.assign_geometry_coords(pose=[...])` first.
+relabel other poses with
+[`.vd.assign_geometry_coords(pose=[...])`][voxeldata.accessors.VoxelDataAccessor.assign_geometry_coords]
+first. `{chunk}` must appear exactly once, in the filename and not in a directory name.
 
 To write space transforms from `.vd.transforms` into the header, name them:
 
