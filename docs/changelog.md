@@ -41,6 +41,7 @@ Current development version for the next ConfUSIus release.
     `FUSIAffineAccessor`, `FUSIExtractAccessor`, `check_mask_dtype`, and
     `check_spatial_alignment` are removed without deprecation; the last two are in
     `voxeldata`.
+
 - `ensure_mask` and `ensure_labels` are renamed
   [`canonicalize_mask`][confusius.validation.canonicalize_mask] and
   [`canonicalize_labels`][confusius.validation.canonicalize_labels], matching
@@ -91,6 +92,12 @@ Current development version for the next ConfUSIus release.
 - [`smooth_volume`][confusius.spatial.smooth_volume] only smooths `k`, `j`, and `i`:
   a scalar `fwhm` no longer smooths `pose`, and a `fwhm` dict naming any other
   dimension raises
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- [`plot_napari`][confusius.plotting.plot_napari] and
+  [`.fusi.plot.napari()`][confusius.xarray.FUSIPlotAccessor.napari] take world axis
+  names in `dim_order`, such as `("y", "z", "x")`, matching the axes the viewer shows.
+  Voxel names (`k`, `j`, `i`) now raise; for oblique data they used to select axes of
+  the resampled display grid rather than the array's own voxel axes
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
 ### :sparkles: Enhancements

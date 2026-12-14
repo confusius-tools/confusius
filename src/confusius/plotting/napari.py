@@ -15,7 +15,7 @@ import napari
 import numpy as np
 import xarray as xr
 
-from confusius._dims import CORE_DIMS, POSE_DIM, TIME_DIM, WORLD_DIMS
+from confusius._dims import CORE_DIMS, POSE_DIM, TIME_DIM, VOXEL_DIMS, WORLD_DIMS
 from confusius._utils.napari import (
     build_napari_layer_data,
     get_napari_layer_geometry,
@@ -49,9 +49,9 @@ def _add_layer(
     show_colorbar : bool
         Whether to show the colorbar. Only applies to image layers.
     dim_order : tuple[str, ...], optional
-        Dimension ordering for the spatial axes. If not provided, singleton spatial
-        dimensions are placed first so the canvas always shows the two axes that
-        actually vary.
+        Dimension ordering for the spatial axes, given as world axis names
+        (`z`/`y`/`x`). If not provided, singleton spatial dimensions are placed
+        first so the canvas always shows the two axes that actually vary.
     layer_kwargs : dict[str, Any]
         Caller-provided keyword arguments for the layer creation method. They take
         precedence over the built ones and are not modified.
@@ -66,7 +66,8 @@ def _add_layer(
     Raises
     ------
     ValueError
-        If `dim_order` does not match the layer's spatial dimensions.
+        If `dim_order` does not list every world axis (and every other non-time
+        dimension) exactly once.
     """
     plot_data, built_kwargs, resolved_layer_type = built_layer
     layer_kwargs = dict(layer_kwargs)
@@ -77,12 +78,19 @@ def _add_layer(
     spatial_dims = [d for d in all_dims if d != time_dim]
 
     if dim_order is not None:
-        if set(dim_order) != set(spatial_dims):
+        # The display grid is world-aligned (see build_napari_layer_data), so its
+        # native dims k/j/i run along world z/y/x.
+        world_to_voxel = dict(zip(WORLD_DIMS, VOXEL_DIMS, strict=True))
+        expected = [
+            dict(zip(VOXEL_DIMS, WORLD_DIMS, strict=True)).get(d, d)
+            for d in spatial_dims
+        ]
+        if len(dim_order) != len(spatial_dims) or set(dim_order) != set(expected):
             raise ValueError(
-                f"dim_order {dim_order} does not match spatial dimensions "
-                f"{spatial_dims}. Ensure 'dim_order' contains all spatial "
-                "dimension names."
+                f"dim_order {tuple(dim_order)} does not match the displayed axes "
+                f"{tuple(expected)}."
             )
+        dim_order = tuple(world_to_voxel.get(d, d) for d in dim_order)
     else:
         # Planar data has one or more singleton spatial dims (e.g. the elevation
         # axis of a single-slice acquisition). Default to displaying those as
@@ -156,11 +164,10 @@ def plot_napari(
         Whether to show the scale bar.
     dim_order : tuple[str, ...], optional
         Dimension ordering for the spatial axes (last three dimensions), given as
-        the array's voxel dimension names, e.g. `("j", "k", "i")`. If not
+        world axis names, e.g. `("y", "z", "x")` to slice along depth. If not
         provided, singleton spatial dimensions (e.g. the elevation axis of a
         single-slice acquisition) are placed first so the canvas always shows the
-        two axes that actually vary; otherwise the dimensions' native ordering in
-        `data` is used.
+        two axes that actually vary; otherwise the `(z, y, x)` order is used.
     viewer : napari.Viewer, optional
         Existing napari viewer to add the layer to. If not provided, a new viewer
         is created.
@@ -231,7 +238,7 @@ def plot_napari(
     >>> viewer, layers = plot_napari(data, contrast_limits=(0, 100))
 
     >>> # Different dimension ordering (e.g., depth, elevation, lateral)
-    >>> viewer, layers = plot_napari(data, dim_order=("j", "k", "i"))
+    >>> viewer, layers = plot_napari(data, dim_order=("y", "z", "x"))
 
     >>> # Add a second dataset as a new layer in an existing viewer
     >>> viewer, layers = plot_napari(data1)

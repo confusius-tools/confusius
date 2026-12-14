@@ -288,26 +288,59 @@ class TestPlotNapari:
         plot_napari(
             sample_voxeldata_3dt,
             viewer=viewer,
-            dim_order=("j", "k", "i"),
+            dim_order=("y", "z", "x"),
             show_colorbar=False,
             show_scale_bar=False,
         )
-        # all_dims = (time, k, j, i); requested = (j, k, i) → indices (2, 1, 3),
+        # all_dims = (time, k, j, i); requested = (y, z, x), i.e. (j, k, i) on the
+        # world-aligned display grid → indices (2, 1, 3),
         # prepended with the time-dim index (0).
         assert tuple(viewer.dims.order) == (0, 2, 1, 3)
         viewer.close()
 
-    def test_dim_order_mismatch_raises(self, sample_voxeldata_3dt, make_napari_viewer):
-        """`dim_order` must list every spatial dim by name."""
+    @pytest.mark.parametrize(
+        "dim_order", [("z", "y", "foo"), ("k", "j", "i"), ("z", "y"), ("z", "z", "x")]
+    )
+    def test_dim_order_mismatch_raises(
+        self, sample_voxeldata_3dt, make_napari_viewer, dim_order
+    ):
+        """`dim_order` must list every world axis once, by its world name."""
         viewer = make_napari_viewer()
-        with pytest.raises(ValueError, match="dim_order"):
+        with pytest.raises(ValueError, match="does not match the displayed axes"):
             plot_napari(
                 sample_voxeldata_3dt,
                 viewer=viewer,
-                dim_order=("k", "j", "foo"),
+                dim_order=dim_order,
                 show_colorbar=False,
                 show_scale_bar=False,
             )
+        viewer.close()
+
+    def test_dim_order_names_world_axes_of_oblique_data(self, make_napari_viewer):
+        """World names in `dim_order` select world axes, not the input's voxel axes.
+
+        Native `k` runs along world `x` here, so the input is resampled onto a
+        world-aligned grid whose native `k` runs along world `z`. Asking for `x`
+        as the slider must pick the display axis labeled `x`.
+        """
+        voxel_to_world = np.array(
+            [[0, 0, 0.1, 0], [0, 0.2, 0, 0], [0.3, 0, 0, 0], [0, 0, 0, 1.0]]
+        )
+        data = create_voxeldata(
+            np.random.default_rng(0).random((4, 5, 6)),
+            dims=("k", "j", "i"),
+            voxel_to_world=voxel_to_world,
+        )
+        viewer = make_napari_viewer()
+        _, [layer] = plot_napari(
+            data,
+            viewer=viewer,
+            dim_order=("x", "z", "y"),
+            show_colorbar=False,
+            show_scale_bar=False,
+        )
+        slider_axis = viewer.dims.order[0]
+        assert layer.axis_labels[slider_axis] == "x"
         viewer.close()
 
     def test_default_dim_order_puts_singleton_planar_axis_first(

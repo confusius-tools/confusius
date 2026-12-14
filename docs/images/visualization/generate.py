@@ -523,7 +523,7 @@ try:
         colormap="gray",
         contrast_limits=_ANGIO_DB_LIMITS,
         name=vol_3d_name,
-        dim_order=("k", "j", "i"),
+        dim_order=("z", "y", "x"),
     )
     viewer_orbit.dims.ndisplay = 3
 
