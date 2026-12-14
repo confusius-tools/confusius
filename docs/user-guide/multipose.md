@@ -36,8 +36,8 @@ one voxel-to-world affine per pose, and `data.vd.geometry_dims` is `("pose",)`.
   Conventions](voxeldata.md#temporal-conventions) for what the timestamps and their
   attributes describe in each case.
 - **Dimension order**: Only the trailing `(k, j, i)` order is fixed. `time`, `pose`,
-  and other leading dimensions keep the order you give them; stacking separate poses
-  gives `(time, pose, k, j, i)`.
+  and other leading dimensions keep the order you give them or the order of the file;
+  stacking separate poses gives `(pose, time, k, j, i)`.
 - **Pose labels**: Any unique values, such as integers or names. Relabel poses with
   `.vd.assign_geometry_coords(pose=[...])` rather than `.assign_coords()`, which
   cannot update the geometry.
@@ -195,7 +195,7 @@ For other formats, you can build a multi-pose array in either of two ways.
     names = ["one", "two", "three", "four"]
     poses = [cf.load(f"pose-{name}.nii.gz") for name in names]
     multipose = stack_poses(poses, pose=names)
-    # Dimensions: (time, pose, k, j, i)
+    # Dimensions: (pose, time, k, j, i)
     ```
 
   Without `pose`, the poses are labeled `0`, `1`, and so on. If the poses have

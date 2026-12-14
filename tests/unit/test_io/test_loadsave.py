@@ -231,7 +231,7 @@ class TestSaveDispatch:
         args, kwargs = mock.call_args
         xr.testing.assert_identical(args[0], canonicalize_voxeldata(saveable_volume))
         assert args[1] == path.resolve()
-        assert kwargs == {"mode": "w", "zarr_format": 2, "preserve_dim_order": True}
+        assert kwargs == {"mode": "w", "zarr_format": 2}
 
     def test_zarr_writes_readable_store(self, tmp_path, saveable_volume):
         """.zarr extension writes a store that reloads to the same data."""
@@ -432,9 +432,7 @@ class TestLoadZarr:
         path = tmp_path / "data.zarr"
         with patch("voxeldata.load_array", return_value=saveable_volume) as mock:
             result = load(path, variable="power", chunks=chunks)
-        mock.assert_called_once_with(
-            path.resolve(), variable="power", chunks=chunks, preserve_dim_order=True
-        )
+        mock.assert_called_once_with(path.resolve(), variable="power", chunks=chunks)
         assert result is saveable_volume
 
     def test_zarr_default_remains_dask_backed(self, single_var_zarr):

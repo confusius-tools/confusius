@@ -242,8 +242,7 @@ have a NumPy, Dask, or array-like object and want to create a VoxelData
 array. This is useful when you have raw data from a custom acquisition system or a
 non-standard file format. The function will attach VoxelData dimensions, coordinates,
 and metadata. The constructor preserves leading dimension order and places `(k, j, i)`
-last. ConfUSIus canonicalization groups extra dimensions first and retains the
-relative order of `time` and `pose`.
+last.
 
 ```python
 import confusius as cf
@@ -769,7 +768,7 @@ array, whatever its geometry dimensions:
 # Creates sub-01_task-awake_pose-0_pwd.nii.gz, sub-01_task-awake_pose-1_pwd.nii.gz, ...
 multipose.fusi.save("sub-01_task-awake_pose-{chunk}_pwd.nii.gz")
 
-# Loads every pose back into one (time, pose, k, j, i) array.
+# Loads every pose back into one (pose, time, k, j, i) array.
 multipose = cf.load("sub-01_task-awake_pose-{chunk}_pwd.nii.gz")
 ```
 

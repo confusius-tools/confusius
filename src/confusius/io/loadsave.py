@@ -139,9 +139,7 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
                     stacklevel=2,
                 )
                 variable = names[0]
-        data_array = vd.load_array(
-            path, variable=variable, preserve_dim_order=True, **kwargs
-        )
+        data_array = vd.load_array(path, variable=variable, **kwargs)
         if "affines" in data_array.attrs and not data_array.vd.transforms:
             warnings.warn(
                 f"{name} stores space transforms in the legacy attrs['affines'] "
@@ -198,9 +196,7 @@ def save(data_array: xr.DataArray, path: str | Path, **kwargs: Any) -> None:
         _nifti.save_nifti(data_array, path, **kwargs)
         return
     if name.endswith(".zarr"):
-        vd.save(
-            canonicalize_voxeldata(data_array), path, preserve_dim_order=True, **kwargs
-        )
+        vd.save(canonicalize_voxeldata(data_array), path, **kwargs)
         return
 
     raise ValueError(

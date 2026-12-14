@@ -11,7 +11,7 @@ from voxeldata import require_positive_finite
 from voxeldata import validate_voxeldata as validate_generic_voxeldata
 from voxeldata.validation import RegularSpacingDims
 
-from confusius._dims import CORE_DIMS, POSE_DIM, TIME_DIM, VOXEL_DIMS
+from confusius._dims import CORE_DIMS, TIME_DIM
 from confusius._utils.deprecation import move_legacy_affines_attr
 from confusius.timing import (
     TIMING_REFERENCE_FACTORS,
@@ -177,10 +177,9 @@ def canonicalize_voxeldata(data: xr.DataArray, **validate_kwargs: Any) -> xr.Dat
 
     Scalar indexing such as `data.isel(j=0)` removes `j` from the array dimensions
     but retains it as a scalar coordinate. This function restores every missing
-    native voxel dimension (`k`, `j`, `i`) as a length-one dimension, then orders all
-    extra dimensions first, followed by the input order of `time` and `pose`,
-    then `(k, j, i)`. It preserves coordinate
-    values and their order. When scalar indexing fixed a dimension in a
+    native voxel dimension (`k`, `j`, `i`) as a length-one dimension and places
+    `(k, j, i)` last; other dimensions and coordinates keep their order. When scalar
+    indexing fixed a dimension in a
     `VoxelToWorldIndex`, its geometry is rebuilt from the unchanged voxel-to-world
     affine, preserving the world-space units. Missing time acquisition metadata
     also defaults where possible. The result is checked with
@@ -213,19 +212,8 @@ def canonicalize_voxeldata(data: xr.DataArray, **validate_kwargs: Any) -> xr.Dat
     UserWarning
         If missing `time` or `slice_time` acquisition metadata is defaulted.
     """
-    result = canonicalize_generic_voxeldata(data, preserve_dim_order=True)
+    result = canonicalize_generic_voxeldata(data)
     result = move_legacy_affines_attr(result)
-    result = result.transpose(
-        *(d for d in result.dims if d not in CORE_DIMS),
-        *(d for d in result.dims if d in (TIME_DIM, POSE_DIM)),
-        *VOXEL_DIMS,
-    )
-    # Slice timestamps have their own required (time, sweep) order even when
-    # the signal is pose-first and pose is the sweep dimension.
-    if "slice_time" in result.coords and result.slice_time.dims == (POSE_DIM, TIME_DIM):
-        result = result.assign_coords(
-            slice_time=result.slice_time.transpose(TIME_DIM, ...)
-        )
     result = ensure_time_acquisition_attrs(result)
     result = ensure_slice_time_acquisition_attrs(result)
     validate_voxeldata(result, **validate_kwargs)

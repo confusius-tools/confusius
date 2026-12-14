@@ -22,8 +22,8 @@ def test_geometry_owned_by_external_package(sample_voxeldata_3d):
         ("pose", "time", "component", "k", "j", "i"),
     ],
 )
-def test_leading_order_preserved_and_canonicalization_optional(dims):
-    """Creation and validation preserve order; canonicalization is explicit."""
+def test_leading_order_preserved(dims):
+    """Creation, validation, and canonicalization keep the leading dimension order."""
     sizes = {"time": 3, "component": 2, "pose": 2, "k": 1, "j": 2, "i": 3}
     values = np.arange(np.prod([sizes[dim] for dim in dims])).reshape(
         tuple(sizes[dim] for dim in dims)
@@ -38,12 +38,11 @@ def test_leading_order_preserved_and_canonicalization_optional(dims):
     validate_voxeldata(data.assign_coords(time=data.time.transpose("pose", "time")))
 
     canonical = canonicalize_voxeldata(data)
-    acquisition_order = tuple(dim for dim in dims if dim in ("time", "pose"))
-    assert canonical.dims == ("component", *acquisition_order, "k", "j", "i")
+    assert canonical.dims == dims
     np.testing.assert_allclose(
         canonical.time.transpose("time", "pose"), [[0, 0.2], [1, 1.2], [2, 2.2]]
     )
-    np.testing.assert_array_equal(canonical.transpose(*dims).values, values)
+    np.testing.assert_array_equal(canonical.values, values)
     assert canonical.time.attrs["volume_acquisition_duration"] == pytest.approx(0.2)
     stripped = data.assign_coords(time=data.time.copy())
     del stripped.time.attrs["volume_acquisition_duration"]

@@ -121,9 +121,8 @@ not a probe position. Origins, orientations, and spatial scales may differ;
 `.vd.origin` then needs a selected pose, and so does `.vd.spacing` when scales
 differ. Pose labels only need to be unique; relabel them with
 `data.vd.assign_geometry_coords(pose=[...])`, not `assign_coords`. Do not silently
-resample mismatched grids. Leading dimensions may have any order; optional
-canonicalization places extra axes first and keeps `time` and `pose` in their input
-order.
+resample mismatched grids. Leading dimensions may have any order, and canonicalization
+keeps it.
 
 Sequential probe poses need their own timestamps, represented by a `time`
 coordinate with dimensions `(time, pose)` or `(pose, time)`. Simultaneous poses

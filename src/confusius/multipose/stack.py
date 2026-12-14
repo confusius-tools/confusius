@@ -10,7 +10,7 @@ from voxeldata.geometry import (
     get_voxel_to_world_units,
 )
 
-from confusius._dims import CORE_DIMS, POSE_DIM, TIME_DIM
+from confusius._dims import POSE_DIM, TIME_DIM
 from confusius.validation import canonicalize_voxeldata, validate_voxeldata
 
 
@@ -143,11 +143,6 @@ def stack_poses(
         geometry_dims=stacked.vd.geometry_dims,
         transforms=transforms,
     )
-    # expand_dims prepends "pose" at axis 0; restore canonical core dim order
-    # (...extra, time, pose, k, j, i).
-    extra_dims = [d for d in stacked.dims if d not in CORE_DIMS]
-    ordered_core = [d for d in CORE_DIMS if d in stacked.dims]
-    stacked = stacked.transpose(*extra_dims, *ordered_core)
     if per_pose_time is not None:
         stacked = stacked.assign_coords(
             {TIME_DIM: ((TIME_DIM, POSE_DIM), per_pose_time, time_attrs)}

@@ -118,20 +118,14 @@ usual meanings, but their order is flexible:
 | `j` | int | No | Axial / depth | Tens to hundreds |
 | `i` | int | No | Lateral | Tens to hundreds |
 
-[`create_voxeldata`][confusius.xarray.create_voxeldata] preserves the relative
-order of leading dimensions. Both `(time, pose, k, j, i)` and
-`(pose, time, k, j, i)` are valid, as are arrays with extra leading dimensions.
-Validation checks validity without changing the order.
-
-When a stable order is useful,
-[`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata] places extra
-dimensions first, then `time` and `pose` in their input order, then `(k, j, i)`, and
-fills in acquisition metadata.
+Leading dimensions keep the order you give them: both `(time, pose, k, j, i)` and
+`(pose, time, k, j, i)` are valid, and neither
+[`create_voxeldata`][confusius.xarray.create_voxeldata] nor
+[`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata] reorders them.
+Refer to dimensions by name rather than by axis position.
 
 Keeping spatial dimensions last has practical benefits:
 
-- **Spatial blocks:** the last axes describe one volume. Use named selection such
-  as `data.isel(time=t, pose=g)` rather than assuming what the first array axis means.
 - **`(samples, features)` for free:** flattening the trailing `(k, j, i)` axes gives
   a `(time, space)` matrix without copy, matching the
   [scikit-learn](https://scikit-learn.org/stable/)/

@@ -306,10 +306,10 @@ def _expected_confusius(raw: np.ndarray) -> np.ndarray:
     numpy.ndarray
         Payload in VoxelData dimension order.
     """
-    swapped = np.transpose(raw, [5, 3, 4, 1, 2, 0])
+    swapped = np.transpose(raw, [5, 4, 3, 1, 2, 0])
     if swapped.shape[0] == 1:
         swapped = swapped.squeeze(axis=0)
-    pose_axis = 2 if swapped.ndim == 6 else 1
+    pose_axis = 1 if swapped.ndim == 6 else 0
     if swapped.shape[pose_axis] == 1:
         swapped = swapped.squeeze(axis=pose_axis)
     return swapped
@@ -574,8 +574,8 @@ class TestLoadScanV2Multipose:
     def test_loads_with_pose_affines(self, scan_v2_multipose_path: Path) -> None:
         """Multi-pose v2 files carry a pose dim and one affine per pose."""
         da = load_scan(scan_v2_multipose_path)
-        assert da.dims == ("time", "pose", "k", "j", "i")
-        assert da.shape == (_N_TIME, 2, 2, _SIZE_Z, _SIZE_X)
+        assert da.dims == ("pose", "time", "k", "j", "i")
+        assert da.shape == (2, _N_TIME, 2, _SIZE_Z, _SIZE_X)
         assert get_voxel_to_world_affine(da).shape == (2, 4, 4)
 
     def test_static_multipose_has_no_time_dim(self, tmp_path: Path) -> None:

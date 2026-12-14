@@ -2996,43 +2996,6 @@ class TestSaveNifti:
         with pytest.raises(ValueError, match="must have dims"):
             save_nifti(da, output_path)
 
-    def test_save_2d_slice_time_on_non_spatial_dim_is_skipped(self, tmp_path) -> None:
-        """A `slice_time` coordinate must keep `time` first after canonicalization."""
-        da = _add_identity_voxel_to_world(
-            xr.DataArray(
-                np.zeros((2, 2, 4, 3, 2), dtype=np.float32),
-                dims=["channel", "time", "k", "j", "i"],
-                coords={
-                    "channel": [0, 1],
-                    "time": xr.DataArray(
-                        [0.0, 1.0],
-                        dims=["time"],
-                        attrs={
-                            "units": "s",
-                            "volume_acquisition_reference": "start",
-                            "volume_acquisition_duration": 1.0,
-                        },
-                    ),
-                    "k": np.arange(4),
-                    "j": np.arange(3),
-                    "i": np.arange(2),
-                    "slice_time": xr.DataArray(
-                        np.zeros((2, 2)),
-                        dims=("time", "channel"),
-                        attrs={
-                            "units": "s",
-                            "volume_acquisition_reference": "start",
-                            "volume_acquisition_duration": 0.1,
-                        },
-                    ),
-                },
-            )
-        )
-
-        output_path = tmp_path / "slice_time_2d_non_spatial_dim.nii.gz"
-        with pytest.raises(ValueError, match="must have dims"):
-            save_nifti(da, output_path)
-
     def test_save_2d_slice_time_without_time_coordinate_warns(self, tmp_path) -> None:
         """A 2D `slice_time` without a `time` coordinate cannot be exported."""
         da = _add_identity_voxel_to_world(

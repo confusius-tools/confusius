@@ -49,8 +49,11 @@ Current development version for the next ConfUSIus release.
   `canonicalize_voxeldata` move transforms left in `attrs["affines"]` onto the index,
   renamed the same way, with a `FutureWarning`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Leading dimensions keep their input order: `create_voxeldata` no longer moves them
-  to `(..., time, pose, k, j, i)`, and validation accepts any order.
+- Leading dimensions keep their input order: `create_voxeldata`,
+  `canonicalize_voxeldata`, and saving no longer move them to
+  `(..., time, pose, k, j, i)`, and validation accepts any order. Multi-pose SCAN v2
+  files and `stack_poses`, including chunked NIfTI loading, now return
+  `(pose, time, k, j, i)`, the order of the data in memory.
   `canonicalize_voxeldata` and Zarr saving place extra dimensions first
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - `.vd` extraction neither fills in missing acquisition metadata nor validates fUSI

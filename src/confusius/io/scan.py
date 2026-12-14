@@ -510,7 +510,7 @@ def load_scan(
         - v1 `3Dscan` → `(pose, k, j, i)`.
         - v1 `4Dscan`/`4DscanCustom` → `(time, pose, k, j, i)`.
         - v2 single-pose → `(time, k, j, i)`.
-        - v2 multi-pose → `(time, pose, k, j, i)`.
+        - v2 multi-pose → `(pose, time, k, j, i)`.
         - v2 dim6 payloads prepend a `dim6` dimension.
 
         World coordinates `z`, `y`, `x` are in millimeters. The `time` coordinate is in
@@ -1053,8 +1053,8 @@ def _load_scan_v2(
 
     The header stores Iconeus-ordered dimensions `(size_x=lateral, size_y=elevation,
     size_z=depth, n_time, npose, dim6)`. The payload is Fortran-ordered with the same
-    axis order. Output dims are VoxelData-ordered: optional `dim6`, optional `time`,
-    optional `pose`, then `(k, j, i)`.
+    axis order. Output dims keep the payload's nonspatial order: optional `dim6`,
+    optional `pose`, optional `time`, then `(k, j, i)`.
 
     Parameters
     ----------
@@ -1067,7 +1067,7 @@ def _load_scan_v2(
     -------
     xarray.DataArray
         Lazy VoxelData array with dims `(time, k, j, i)` or
-        `(time, pose, k, j, i)` and
+        `(pose, time, k, j, i)` and
         world coordinates derived from a `VoxelToWorldIndex` affine (depth origin
         from the header when found; lateral/elevation centered on zero — see
         `load_scan` Notes).
@@ -1112,22 +1112,24 @@ def _load_scan_v2(
         chunks,
         order="F",
     )
-    data_lazy = da.transpose(raw_lazy, [5, 3, 4, 1, 2, 0])
+    # Nonspatial axes keep the payload's memory order (pose varies slower than time);
+    # only the spatial axes move to (k=elevation, j=depth, i=lateral).
+    data_lazy = da.transpose(raw_lazy, [5, 4, 3, 1, 2, 0])
 
     scan_mode = _scan_v2_mode(meta)
     include_time = n_time > 1 or scan_mode == "2Dscan"
     include_pose = npose > 1
-    dims_list = ["dim6", "time", "pose", "k", "j", "i"]
+    dims_list = ["dim6", "pose", "time", "k", "j", "i"]
     squeeze_axes = []
     if dim6_count == 1:
         squeeze_axes.append(0)
         dims_list.remove("dim6")
-    if not include_time:
-        squeeze_axes.append(1)
-        dims_list.remove("time")
     if not include_pose:
-        squeeze_axes.append(2)
+        squeeze_axes.append(1)
         dims_list.remove("pose")
+    if not include_time:
+        squeeze_axes.append(2)
+        dims_list.remove("time")
     if squeeze_axes:
         data_lazy = da.squeeze(data_lazy, axis=tuple(squeeze_axes))
 
