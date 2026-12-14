@@ -59,7 +59,6 @@ nav = [
         { "Datasets" = "api/datasets.md" },
         { "Temporal Resampling" = "api/timing.md" },
         { "Spatial Processing" = "api/spatial.md" },
-        { "Signal Extraction" = "api/extract.md" },
         { "Signal Processing" = "api/signal.md" },
         { "Decomposition" = "api/decomposition.md" },
         { "Decoding" = "api/decoding.md" },
@@ -67,7 +66,6 @@ nav = [
         { "General Linear Model" = "api/glm.md" },
         { "Statistical Inference" = "api/stats.md" },
         { "Xarray Integration" = "api/xarray.md" },
-        { "VoxelData Geometry" = "api/voxeldata.md" },
     ]},
     { "Examples" = [
         { "Overview" = "examples/index.md" },
@@ -195,6 +193,7 @@ inventories = [
     "https://nilearn.github.io/stable/objects.inv",
     "https://pandas.pydata.org/docs/objects.inv",
     "https://nipype.readthedocs.io/en/latest/objects.inv",
+    "https://confusius.tools/voxeldata/latest/objects.inv",
     "https://scikit-image.org/objects.inv",
     "https://brainglobe.info/objects.inv",
     "https://treelib.readthedocs.io/en/latest/objects.inv",
@@ -205,7 +204,7 @@ inventories = [
 paths = ["src"]
 
 [project.plugins.mkdocstrings.handlers.python.options]
-preload_modules = ["sklearn", "pydantic", "voxeldata"]
+preload_modules = ["sklearn", "pydantic"]
 extensions = ["tools/griffe_external_xarray.py:ExternalXarray"]
 docstring_style = "numpy"
 docstring_section_style = "list"
