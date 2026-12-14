@@ -1,0 +1,16 @@
+name: Docs preview request
+
+# Unprivileged signal: its completion triggers the `workflow_run` path of
+# `docs-preview.yml`, since GitHub blocks `pull_request_target` by default.
+on:
+  pull_request:
+    types: [labeled]
+
+permissions: {}
+
+jobs:
+  request:
+    if: github.event.label.name == 'docs-preview'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Docs preview requested for PR #${{ github.event.number }}."
