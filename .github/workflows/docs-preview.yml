@@ -1,18 +1,15 @@
 name: Preview docs on request
 
 on:
-  pull_request_target:
-    types: [labeled]
   workflow_run:
-    workflows: [Docs]
+    workflows: [Docs, Docs preview request]
     types: [completed]
 
 jobs:
   request-preview:
     if: >-
-      (github.event_name == 'pull_request_target' && github.event.label.name == 'docs-preview') ||
-      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
-       github.event.workflow_run.conclusion == 'success')
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     outputs:
       ready: ${{ steps.request.outputs.ready }}
@@ -27,7 +24,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      PR_NUMBER: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
+      PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
       BUILD_SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
       - name: Select opted-in PR build
@@ -144,4 +141,4 @@ jobs:
           message: |
             📖 Doc preview for `${{ needs.request-preview.outputs.head_sha }}`: https://confusius.tools/pr-preview/pr-${{ needs.request-preview.outputs.pr_number }}/
 
-            Successful Docs builds will refresh this preview automatically. Remove the `docs-preview` label to delete this preview.
+            Successful Docs builds will refresh this preview automatically. Remove the `docs-preview` label to delete this preview at the next nightly cleanup.

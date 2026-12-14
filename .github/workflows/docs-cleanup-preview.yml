@@ -1,12 +1,14 @@
-name: Clean up doc preview
+name: Clean up doc previews
 
+# GitHub blocks `pull_request_target` by default, so sweep published previews instead
+# of reacting to PR events.
 on:
-  pull_request_target:
-    types: [closed, unlabeled]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
 
 jobs:
   cleanup:
-    if: github.event.action == 'closed' || github.event.label.name == 'docs-preview'
     runs-on: ubuntu-latest
     concurrency:
       group: docs-publish
@@ -16,61 +18,58 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      # Fork previews need deployment secrets; only run trusted default-branch code.
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
-      - name: Remove preview from docs repo
-        id: cleanup
+      - name: Remove stale previews
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.number }}
+          DOCS_DEPLOY_TOKEN: ${{ secrets.DOCS_DEPLOY_TOKEN }}
         run: |
           set -euo pipefail
           git clone --depth 1 \
-            "https://x-access-token:${{ secrets.DOCS_DEPLOY_TOKEN }}@github.com/confusius-tools/confusius-docs.git" \
+            "https://x-access-token:$DOCS_DEPLOY_TOKEN@github.com/confusius-tools/confusius-docs.git" \
             docs-repo
           cd docs-repo
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          # Recheck after queueing and cloning in case the PR was reopened or relabeled.
-          PR=$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER")
-          if jq -e '.state == "open" and any(.labels[]; .name == "docs-preview")' <<< "$PR" > /dev/null; then
-            echo 'removed=false' >> "$GITHUB_OUTPUT"
+          # A failed lookup aborts the run before anything is published.
+          STALE=()
+          for dir in pr-preview/pr-*/; do
+            NUMBER=$(basename "$dir")
+            NUMBER=${NUMBER#pr-}
+            [[ $NUMBER =~ ^[0-9]+$ ]] || continue
+            PR=$(gh api "repos/$GH_REPO/pulls/$NUMBER")
+            KEEP=$(jq '.state == "open" and any(.labels[]; .name == "docs-preview")' <<< "$PR")
+            [ "$KEEP" = true ] || STALE+=("$NUMBER")
+          done
+          if [ ${#STALE[@]} -eq 0 ]; then
             exit 0
           fi
 
-          PR_DIR="pr-preview/pr-${{ github.event.number }}"
-          if [ -d "$PR_DIR" ]; then
-            git rm -rf "$PR_DIR"
+          VERSIONS=pr-preview/versions.json
+          for NUMBER in "${STALE[@]}"; do
+            git rm -rq "pr-preview/pr-$NUMBER"
+          done
+          if [ -f "$VERSIONS" ]; then
+            jq '[.[] | select(.version | IN($ARGS.positional[]) | not)]' \
+              --args "${STALE[@]/#/pr-}" < "$VERSIONS" > "$VERSIONS.tmp"
+            mv "$VERSIONS.tmp" "$VERSIONS"
           fi
-
-          VERSIONS_FILE="pr-preview/versions.json"
-          if [ -f "$VERSIONS_FILE" ]; then
-            PR_ENTRY=$(jq --arg ver "pr-${{ github.event.number }}" \
-              '.[] | select(.version == $ver)' "$VERSIONS_FILE")
-            if [ -n "$PR_ENTRY" ]; then
-              jq --arg ver "pr-${{ github.event.number }}" \
-                '[.[] | select(.version != $ver)]' "$VERSIONS_FILE" > versions_new.json
-              mv versions_new.json "$VERSIONS_FILE"
-              git add "$VERSIONS_FILE"
-            fi
-          fi
-
           python ../tools/deduplicate_docs_assets.py .
           git add -A
-          if ! git diff --cached --quiet; then
-            git commit -m "docs: remove preview for PR #${{ github.event.number }}"
-            git push
-          fi
-          echo 'removed=true' >> "$GITHUB_OUTPUT"
+          git commit -m "docs: remove stale previews for PR$(printf ' #%s' "${STALE[@]}")"
+          git push
 
-      - name: Delete preview comment
-        if: steps.cleanup.outputs.removed == 'true'
-        uses: marocchino/sticky-pull-request-comment@v3
-        with:
-          delete: true
+          for NUMBER in "${STALE[@]}"; do
+            gh api --paginate "repos/$GH_REPO/issues/$NUMBER/comments" --jq '.[]
+              | select(.user.login == "github-actions[bot]"
+                and (.body | contains("<!-- Sticky Pull Request Comment -->")))
+              | .id' |
+              while read -r COMMENT_ID; do
+                gh api --method DELETE "repos/$GH_REPO/issues/comments/$COMMENT_ID"
+              done
+          done
