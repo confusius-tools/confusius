@@ -174,6 +174,12 @@ Current development version for the next ConfUSIus release.
   reporting that the `time` coordinate lacks `volume_acquisition_duration`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
+### :books: Documentation
+
+- The Working with Xarray page is now a short introduction to Xarray for new users,
+  with accessor tables pointing to the relevant ConfUSIus and VoxelData guides
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+
 ### :frame_photo: Napari plugin
 
 - Zarr stores holding several variables, such as atlases, open as one layer per
