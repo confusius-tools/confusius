@@ -26,6 +26,9 @@ hide:
   <a href="https://github.com/confusius-tools/confusius/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">
     <img src="https://img.shields.io/github/license/confusius-tools/confusius?style=flat-square&color=3ad9a4" alt="License">
   </a>
+  <a href="https://doi.org/10.64898/2026.10.27.762250" target="_blank" rel="noopener noreferrer">
+    <img src="https://img.shields.io/badge/DOI-10.64898%2F2026.10.27.762250-8b7ff7?style=flat-square" alt="ConfUSIus preprint DOI">
+  </a>
   <a href="https://discord.gg/mZd87tgmy2" target="_blank" rel="noopener noreferrer">
     <img src="https://img.shields.io/badge/Discord-join-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord">
   </a>
