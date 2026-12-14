@@ -170,7 +170,8 @@ depth, and elevation. Once the data is resampled or registered, world space beco
 whatever space that operation targeted instead: an atlas template (e.g. Allen CCFv3),
 another recording's grid, or any other space you choose.
 
-World coordinates are set when attaching a `VoxelToWorldIndex` to the DataArray.
+World coordinates are set when attaching a
+[`VoxelToWorldIndex`][voxeldata.geometry.VoxelToWorldIndex] to the DataArray.
 Different loaders derive them in different ways:
 
 - **EchoFrame**: Lateral and axial coordinates are read from the acquisition metadata

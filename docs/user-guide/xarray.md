@@ -117,8 +117,8 @@ Reading the output from top to bottom, a DataArray has four components:
 - **Coordinates**: timestamps, integer voxel labels (`k`, `j`, `i`), and world
   positions, typically in seconds and millimeters. The world coordinates `z`, `y`, and
   `x` are derived from the voxel labels and the voxel-to-world geometry (via the
-  `VoxelToWorldIndex` shown under `Indexes`) and enable slicing to work in physical
-  units rather than array indices.
+  [`VoxelToWorldIndex`][voxeldata.geometry.VoxelToWorldIndex] shown under `Indexes`) and
+  enable slicing to work in physical units rather than array indices.
 - **Attributes**: acquisition metadata as a flat key-value dictionary. Attributes are
   preserved through most ConfUSIus operations, and some are required for certain
   functions (for example, `transmit_frequency` is needed for velocity calculations).
