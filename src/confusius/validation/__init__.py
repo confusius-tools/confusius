@@ -1,4 +1,9 @@
-"""Data validation utilities for confusius."""
+"""Data validation utilities for ConfUSIus.
+
+These validators add fUSI acquisition checks, such as time metadata and one affine
+per `pose`, on top of VoxelData's
+[`validate_voxeldata`][voxeldata.validation.validate_voxeldata].
+"""
 
 from confusius.validation.atlas import validate_atlas
 from confusius.validation.coordinates import validate_matching_coordinates

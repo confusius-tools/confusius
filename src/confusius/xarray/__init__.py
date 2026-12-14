@@ -1,4 +1,8 @@
-"""Xarray extensions for fUSI data analysis."""
+"""Xarray extensions for fUSI data analysis.
+
+Geometry (affines, space transforms, world units) lives on VoxelData's
+[`.vd`][voxeldata.accessors.VoxelDataAccessor] accessor; `.fusi` adds fUSI analysis.
+"""
 
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
