@@ -4,10 +4,10 @@ icon: lucide/funnel
 
 # Signal extraction
 
-Mask extraction, label aggregation, and reconstruction are implemented by the
-standalone [`voxeldata`](https://github.com/confusius-tools/voxeldata) package. Use
-the `.vd` accessor methods, or import the functions below from `voxeldata`; ConfUSIus
-does not re-export them.
+Mask extraction, label aggregation, and reconstruction are implemented by the standalone
+[`voxeldata`](https://github.com/confusius-tools/voxeldata) package. Use the `.vd`
+accessor methods, or import the functions below from `voxeldata`; ConfUSIus does not
+re-export them.
 
 ```python
 signals = data.vd.extract_with_mask(mask)
