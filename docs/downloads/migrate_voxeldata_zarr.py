@@ -41,7 +41,11 @@ for array in arrays:
         continue
     stacked = np.ndim(attrs["voxel_to_world"]) == 3
     attrs["voxel_to_world_geometry_dims"] = ["pose"] if stacked else []
-    attrs["voxel_to_world_named_transforms"] = attrs.pop("affines", {})
+    # Transform keys name their target space since v0.11: "world_to_lab" is now "lab".
+    attrs["voxel_to_world_named_transforms"] = {
+        name.removeprefix("world_to_"): transform
+        for name, transform in attrs.pop("affines", {}).items()
+    }
     array.attrs.put(attrs)
 
 if consolidated is not None:

@@ -44,7 +44,7 @@ def downgrade(path: Path, frame_owner: str, *, atlas: bool = False) -> None:
                 root.attrs["voxel_to_world"] = attrs.pop("voxel_to_world")
                 root.attrs["voxel_to_world_units"] = attrs.pop("voxel_to_world_units")
             array.attrs.put(attrs)
-        root[frame_owner].attrs["affines"] = {"lab": FRAME.tolist()}
+        root[frame_owner].attrs["affines"] = {"world_to_lab": FRAME.tolist()}
         zarr.consolidate_metadata(path)
 
 
