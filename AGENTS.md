@@ -99,7 +99,7 @@ just generate-doc-images # regenerate docs/images/*/generate.py outputs
 
 Run a single test: `uv run pytest path/to/test_file.py::TestClass::test_method`.
 
-Docs are built on CI and deployed to a separate `confusius-docs` repo; see
+Docs are built on CI and deployed to the `confusius-tools.github.io` repo; see
 `.github/workflows/docs.yml` and `tools/prefetch_doc_datasets.py` for the pipeline
 (gallery build, image generation, dataset prefetch/cache) and `docs/contributing.md`
 for the human contributor workflow.

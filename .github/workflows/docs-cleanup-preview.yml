@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           git clone --depth 1 \
-            "https://x-access-token:$DOCS_DEPLOY_TOKEN@github.com/confusius-tools/confusius-docs.git" \
+            "https://x-access-token:$DOCS_DEPLOY_TOKEN@github.com/confusius-tools/confusius-tools.github.io.git" \
             docs-repo
           cd docs-repo
           git config user.name "github-actions[bot]"
