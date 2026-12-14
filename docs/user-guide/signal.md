@@ -7,7 +7,8 @@ icon: lucide/brush-cleaning
 !!! info "Coming soon"
     This page is currently under construction. The signal processing modules provide:
 
-    **Extraction** (from VoxelData, also available as `.vd` methods):
+    **Extraction** (from VoxelData, also available as `.vd` methods; see VoxelData's
+    [Signal Extraction guide](https://confusius.tools/voxeldata/latest/user-guide/extraction/)):
  
     - [`extract_with_mask`][voxeldata.extract.mask.extract_with_mask]: Flatten the mask dimensions into a voxel array using a boolean mask.
     - [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels]: Reduce signals within each region of an integer label map, averaging by default.
