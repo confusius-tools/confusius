@@ -89,10 +89,8 @@ single grid: `multipose.sel(pose=1).vd.geometry_dims` is `()`.
 ConfUSIus reserves **`pose`** for probe positions. A `pose` dimension is always a
 geometry dimension: the array carries one affine per pose, shared by every time point
 and other leading dimension. Identical matrices are allowed, but a single shared
-affine is rejected. Generic VoxelData arrays may declare other dependencies, such as
-`geometry_dims=("time", "view")` with `(ntime, nview, 4, 4)` affines. Timestamps may
-depend on nonspatial dimensions too, independently of geometry (see [Temporal
-Conventions](#temporal-conventions)).
+affine is rejected. Timestamps may depend on nonspatial dimensions too, independently
+of geometry (see [Temporal Conventions](#temporal-conventions)).
 
 !!! warning "Selecting and relabeling geometry dimensions"
     For the dimensions listed in `data.vd.geometry_dims`:
@@ -157,9 +155,6 @@ attributes from requirement 3 above have the following meanings:
 | `units` | Physical unit of the `time` coordinate values (`"s"` is typical). |
 | `volume_acquisition_reference` | Which point of the acquisition window each `time` value marks: `"start"`, `"center"`, or `"end"`. |
 | `volume_acquisition_duration` | Duration to acquire the whole `(k, j, i)` grid, in the same units as `time`. |
-
-The world coordinates have a unit of their own, which belongs to the index rather than
-to the `time` coordinate or the DataArray attributes; see [World units](#world-units).
 
 ### Creating and Validating VoxelData Arrays
 
@@ -501,8 +496,7 @@ A few rules apply:
 ConfUSIus stores affine transformations relating the DataArray's current world space to
 any number of other named spaces on the VoxelData index. Read them through
 `data.vd.transforms` (or `data.vd.transforms[name]` for one space); add or remove them with
-`data.vd.set_transform(name, matrix)` and `data.vd.remove_transform(name)`. Mutators return
-a new DataArray unless `inplace=True` is specified. Reference spaces can be an atlas
+`data.vd.set_transform(name, matrix)` and `data.vd.remove_transform(name)`. Reference spaces can be an atlas
 space, a scanner or lab space, another recording's world space, or a space the data has
 already moved away from (e.g. the raw probe-relative space a recording started in).
 Space transforms are expressed in the array's [world units](#world-units): a transform
