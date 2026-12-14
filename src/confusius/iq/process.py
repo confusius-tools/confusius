@@ -9,10 +9,6 @@ import numpy as np
 import numpy.typing as npt
 import xarray as xr
 from voxeldata.coordinates import get_representative_step
-from voxeldata.geometry import (
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
-)
 
 from confusius._utils.filtering import (
     design_butterworth_filter,
@@ -128,9 +124,9 @@ def _attach_iq_output_geometry(
         k=iq.coords["k"],
         j=iq.coords["j"],
         i=iq.coords["i"],
-        voxel_to_world=get_voxel_to_world_affine(iq),
+        voxel_to_world=iq.vd.voxel_to_world,
         transforms=iq.vd.transforms,
-        units=get_voxel_to_world_units(iq),
+        units=iq.vd.world_units,
         name=name,
         attrs=attrs,
     ).assign_coords(time=time)

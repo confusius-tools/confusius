@@ -9,7 +9,6 @@ import dask.array as dask_array
 import numpy as np
 import pytest
 import xarray as xr
-from voxeldata.geometry import get_voxel_to_world_affine
 
 from confusius.bids import FUSI_BIDS_FIELDS, from_bids, to_bids
 from confusius.io.scan import (
@@ -496,7 +495,7 @@ class TestLoadScanV2:
         from coordinate steps -- it must come from the voxel-to-world affine
         itself, matching the `y_voxel_m` header field.
         """
-        affine = get_voxel_to_world_affine(scan_v2)
+        affine = scan_v2.vd.voxel_to_world
         spacing_z = np.linalg.norm(affine[:3, 0])
         np.testing.assert_allclose(spacing_z, _DY_M * 1e3)
 
@@ -576,7 +575,7 @@ class TestLoadScanV2Multipose:
         da = load_scan(scan_v2_multipose_path)
         assert da.dims == ("pose", "time", "k", "j", "i")
         assert da.shape == (2, _N_TIME, 2, _SIZE_Z, _SIZE_X)
-        assert get_voxel_to_world_affine(da).shape == (2, 4, 4)
+        assert da.vd.voxel_to_world.shape == (2, 4, 4)
 
     def test_static_multipose_has_no_time_dim(self, tmp_path: Path) -> None:
         """A single-time multi-pose v2 file loads as static 3Dscan data."""
@@ -757,14 +756,14 @@ class TestLoadScanV2Acquisition:
         ]
 
         np.testing.assert_allclose(
-            get_voxel_to_world_affine(scan_v2_acq),
+            scan_v2_acq.vd.voxel_to_world,
             probe_to_lab @ local_affine,
             atol=1e-9,
         )
         # The fixture's pose is the typical coronal rotation, so the rotated world axes
         # align with the voxel grid.
         np.testing.assert_allclose(
-            get_voxel_to_world_affine(scan_v2_acq)[:3, :3],
+            scan_v2_acq.vd.voxel_to_world[:3, :3],
             local_affine[:3, :3],
             atol=1e-9,
         )

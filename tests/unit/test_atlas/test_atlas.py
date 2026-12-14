@@ -588,7 +588,7 @@ class TestIO:
             [[1.0, 0, 0, 0.5], [0, 1, 0, -0.2], [0, 0, 1, 0.3], [0, 0, 0, 1.0]]
         )
         reference = atlas_ds.atlas.template.copy()
-        reference = reference.vd.set_transform("sform", aff)
+        reference = reference.vd.assign_transforms(sform=aff)
         resampled = atlas_ds.atlas.resample_like(reference, np.eye(4))
         assert bool(resampled["template"].vd.transforms)  # guards the scenario.
 
@@ -955,7 +955,7 @@ class TestTransformComposition:
         field = _field_on_grid(reference, data)
         init = np.eye(4)
         init[2, 3] = 0.01  # its inverse seeds the iteration near the true pre-image
-        field = field.vd.set_transform("bspline_initialization", init)
+        field = field.vd.assign_transforms(bspline_initialization=init)
         ds = _with_world_to_base_transform(atlas_ds, field)
 
         warped, _ = ds.atlas.get_meshes(997)["root"]

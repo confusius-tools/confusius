@@ -14,10 +14,6 @@ import numpy.testing as npt
 import pytest
 import voxeldata as vd
 import xarray as xr
-from voxeldata.geometry import (
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
-)
 
 from confusius._dims import WORLD_DIMS
 from confusius.io.loadsave import load, save
@@ -268,9 +264,7 @@ class TestSaveDispatch:
         assert loaded.dims == da.dims
         npt.assert_array_equal(loaded.coords["pose"].values, da.coords["pose"].values)
         npt.assert_allclose(loaded.coords["z"].values, da.coords["z"].values)
-        npt.assert_allclose(
-            get_voxel_to_world_affine(loaded), get_voxel_to_world_affine(da)
-        )
+        npt.assert_allclose(loaded.vd.voxel_to_world, da.vd.voxel_to_world)
 
     def test_compound_zarr_extension(self, tmp_path, saveable_volume):
         """.source.zarr compound extension writes a readable store."""
@@ -414,8 +408,8 @@ class TestLoadZarr:
         path = tmp_path / "data.zarr"
         variables = {}
         for da in (power, iq):
-            voxel_to_world = get_voxel_to_world_affine(da)
-            units = get_voxel_to_world_units(da)
+            voxel_to_world = da.vd.voxel_to_world
+            units = da.vd.world_units
             da = da.drop_vars(WORLD_DIMS)
             da.attrs = {
                 **da.attrs,

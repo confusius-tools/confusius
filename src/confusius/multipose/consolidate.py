@@ -11,13 +11,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
-from voxeldata.geometry import (
-    attach_voxel_to_world_index,
-    convert_length_units,
-    get_voxel_to_world_affine,
-    get_voxel_to_world_spatial_dims,
-    get_voxel_to_world_units,
-)
+from voxeldata import VOXEL_DIMS, assign_index, convert_length_units
 
 from confusius._dims import WORLD_DIMS
 from confusius._utils.stack import find_stack_level
@@ -140,8 +134,8 @@ def consolidate_poses(
     affines are identical and the probe positions are instead held by a space transform
     in `da.vd.transforms` (e.g. a stack of NIfTI DataArrays whose `qform`
     frames differ across poses), rebase onto that frame first with
-    [`.vd.apply`][voxeldata.accessors.VoxelDataAccessor.apply], e.g.
-    `da.vd.apply("qform")`, before calling this function.
+    [`.vd.set_world_space`][voxeldata.accessors.VoxelDataAccessor.set_world_space], e.g.
+    `da.vd.set_world_space("qform")`, before calling this function.
 
     The swept voxel dimension is detected from `da`'s own geometry: the per-pose
     translation's dominant direction (via SVD) is matched against each voxel
@@ -219,15 +213,15 @@ def consolidate_poses(
     if "pose" not in da.dims:
         raise ValueError("DataArray has no 'pose' dimension.")
 
-    units = get_voxel_to_world_units(da)
+    units = da.vd.world_units
     if atol is None:
         atol = float(convert_length_units(0.005, "mm", to_unit=units))
 
     # canonicalize_voxeldata above guarantees da carries a VoxelToWorldIndex, so the voxel dims
     # (and their derived world coordinates) are always available here.
-    voxel_dims = list(get_voxel_to_world_spatial_dims(da))
+    voxel_dims = [dim for dim in VOXEL_DIMS if dim in da.dims]
 
-    affine = get_voxel_to_world_affine(da)  # (npose, 4, 4) when pose-dependent.
+    affine = da.vd.voxel_to_world  # (npose, 4, 4) when pose-dependent.
     if da.vd.geometry_dims != ("pose",):
         raise ValueError(
             "consolidate_poses requires geometry that depends on 'pose' alone, got "
@@ -385,7 +379,7 @@ def consolidate_poses(
                 slice_time_attrs,
             )
         coords.update(base_coords)
-        return attach_voxel_to_world_index(
+        return assign_index(
             xr.DataArray(
                 data,
                 dims=out_dims,
@@ -394,11 +388,11 @@ def consolidate_poses(
                 name=da.name,
             ),
             new_affine,
-            units=get_voxel_to_world_units(da),
+            units=da.vd.world_units,
             transforms=new_affines,
         )
 
-    return attach_voxel_to_world_index(
+    return assign_index(
         xr.DataArray(
             data,
             dims=out_dims,
@@ -407,6 +401,6 @@ def consolidate_poses(
             name=da.name,
         ),
         new_affine,
-        units=get_voxel_to_world_units(da),
+        units=da.vd.world_units,
         transforms=new_affines,
     )

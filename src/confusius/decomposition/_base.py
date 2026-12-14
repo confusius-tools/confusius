@@ -13,8 +13,8 @@ from voxeldata.extract import extract_with_mask, unmask
 
 from confusius._utils.transforms import use_transforms_like
 from confusius.validation import (
+    canonicalize_mask,
     canonicalize_voxeldata,
-    ensure_mask,
     validate_time_series,
 )
 
@@ -281,7 +281,7 @@ class _BaseFUSIDecomposer(BaseEstimator, TransformerMixin):
                 allow_extra_dims=True,
             )
         else:
-            mask = ensure_mask(mask, X_ordered, "mask", require_exact_dims=True)
+            mask = canonicalize_mask(mask, X_ordered, "mask", require_exact_dims=True)
 
         X_proc = extract_with_mask(X_ordered, mask).values
         return X_proc, spatial_dims, mask

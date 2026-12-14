@@ -6,7 +6,6 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 import xarray as xr
-from voxeldata.geometry import get_voxel_to_world_affine
 
 from confusius.io.scan import load_scan
 from confusius.multipose import consolidate_poses
@@ -88,7 +87,7 @@ class TestConsolidatePoses:
         """Every SCAN voxel keeps its lab-space world position after consolidation."""
         da = request.getfixturevalue(fixture_name)
         result = consolidate_poses(da)
-        assert get_voxel_to_world_affine(result).shape == (4, 4)
+        assert result.vd.voxel_to_world.shape == (4, 4)
         _assert_world_positions_preserved(da, result)
 
     @pytest.mark.parametrize(
@@ -149,9 +148,7 @@ class TestConsolidatePoses:
 
         result = consolidate_poses(da)
 
-        np.testing.assert_allclose(
-            get_voxel_to_world_affine(result)[:3, :3], linear, atol=1e-12
-        )
+        np.testing.assert_allclose(result.vd.voxel_to_world[:3, :3], linear, atol=1e-12)
         _assert_world_positions_preserved(da, result)
 
     def test_constant_per_grid_frame_collapses_to_shared_frame(self) -> None:
@@ -160,7 +157,7 @@ class TestConsolidatePoses:
         frame = np.eye(4)
         frame[:3, 3] = [5.0, -2.0, 1.0]
         frames = np.broadcast_to(frame, (da.sizes["pose"], 4, 4)).copy()
-        da = da.vd.set_transform("shared", frames)
+        da = da.vd.assign_transforms(shared=frames)
 
         result = consolidate_poses(da)
 
@@ -331,12 +328,12 @@ class TestConsolidatePoses:
         affine must raise `ValueError` rather than silently producing a wrong
         consolidated affine.
         """
-        ptl = get_voxel_to_world_affine(scan_3d)
+        ptl = scan_3d.vd.voxel_to_world
         # Perturb pose 1 only: link derived from pose 0 is identity, so the chain
         # `link @ probe_to_lab` cannot reproduce the perturbed pose.
         unlinked = ptl.copy()
         unlinked[1, :3, 3] += np.array([0.5, 0.0, 0.0])
-        scan_3d.vd.set_transform("unlinked", unlinked, inplace=True)
+        scan_3d.vd.assign_transforms(unlinked=unlinked, inplace=True)
 
         with pytest.raises(
             ValueError, match="Cannot consolidate pose-dependent space transform"
@@ -347,7 +344,7 @@ class TestConsolidatePoses:
         """A static `(4, 4)` affine is carried through consolidation unchanged."""
         static = np.eye(4, dtype=np.float64)
         static[:3, 3] = [1.0, 2.0, 3.0]
-        scan_3d.vd.set_transform("static", static, inplace=True)
+        scan_3d.vd.assign_transforms(static=static, inplace=True)
 
         result = consolidate_poses(scan_3d)
 
@@ -464,7 +461,7 @@ class TestConsolidatePoses:
         geometry. To consolidate around a different, secondary space transform
         linked in attrs["affines"] (e.g. "brain" alongside a primary
         "probe_to_lab"-equivalent index) rather than the current primary,
-        `.vd.apply(<key>)` rebases the primary index onto it first,
+        `.vd.set_world_space(<key>)` rebases the primary index onto it first,
         giving the same consolidated result as data whose primary geometry was
         that affine from the start.
         """
@@ -497,7 +494,7 @@ class TestConsolidatePoses:
         )
 
         result_primary = consolidate_poses(da_primary)
-        result_rebased = consolidate_poses(da_secondary.vd.apply("my_affine"))
+        result_rebased = consolidate_poses(da_secondary.vd.set_world_space("my_affine"))
         np.testing.assert_array_equal(result_primary.values, result_rebased.values)
         # The applied key stays as identity: the consolidated world space still is
         # the "my_affine" space.
@@ -715,6 +712,6 @@ class TestConsolidatePoses:
         result = consolidate_poses(da)
 
         assert result.sizes["j"] == 1
-        output_affine = get_voxel_to_world_affine(result)
+        output_affine = result.vd.voxel_to_world
         spacing_y = np.linalg.norm(output_affine[:3, 1])
         assert spacing_y == pytest.approx(intra_step)

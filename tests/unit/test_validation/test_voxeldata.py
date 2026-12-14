@@ -5,7 +5,7 @@ from typing import Any
 import numpy as np
 import pytest
 import xarray as xr
-from voxeldata.geometry import attach_voxel_to_world_index
+from voxeldata import assign_index
 
 from confusius.validation import canonicalize_voxeldata, validate_voxeldata
 from confusius.xarray import create_voxeldata
@@ -28,7 +28,7 @@ def _make_voxel_to_world_volume() -> xr.DataArray:
             "i": xr.DataArray([0, 1, 2, 3], dims=("i",)),
         },
     )
-    return attach_voxel_to_world_index(
+    return assign_index(
         base,
         np.array(
             [
@@ -221,7 +221,7 @@ def test_validate_voxeldata_rejects_scalar_indexed_voxel_dim() -> None:
             [0.0, 0.0, 0.0, 1.0],
         ]
     )
-    data = attach_voxel_to_world_index(base, oblique)
+    data = assign_index(base, oblique)
     fixed = data.isel(k=0)
 
     with pytest.raises(ValueError, match="must include all native voxel dimensions"):

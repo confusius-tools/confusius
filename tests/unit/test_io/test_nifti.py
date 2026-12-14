@@ -12,11 +12,7 @@ import numpy as np
 import pytest
 import xarray as xr
 from dask import delayed
-from voxeldata.affine import apply_affine
-from voxeldata.geometry import (
-    attach_voxel_to_world_index,
-    get_voxel_to_world_affine,
-)
+from voxeldata import apply_affine, assign_index
 
 from confusius.io.nifti import (
     convert_from_nifti,
@@ -108,7 +104,7 @@ def _world_coord_1d(da: xr.DataArray, name: str) -> np.ndarray:
 def _add_identity_voxel_to_world(data: xr.DataArray) -> xr.DataArray:
     """Attach test voxel-to-world geometry to a k/j/i DataArray."""
     voxel_dims = tuple(dim for dim in ("k", "j", "i") if dim in data.dims)
-    return attach_voxel_to_world_index(data, np.eye(len(voxel_dims) + 1))
+    return assign_index(data, np.eye(len(voxel_dims) + 1))
 
 
 @pytest.fixture
@@ -196,7 +192,7 @@ class TestLoadNifti:
         )
         xr.testing.assert_equal(actual, expected)
         np.testing.assert_array_equal(
-            get_voxel_to_world_affine(actual), get_voxel_to_world_affine(expected)
+            actual.vd.voxel_to_world, expected.vd.voxel_to_world
         )
         np.testing.assert_array_equal(actual.vd.transforms["sform"], np.eye(4))
         np.testing.assert_array_equal(actual.pose, ordered)
@@ -1090,7 +1086,7 @@ class TestLoadNifti:
 
         np.testing.assert_allclose(_world_coord_1d(da, "z"), [0.0, 4.0])
         np.testing.assert_allclose(
-            get_voxel_to_world_affine(da)[:3, :3], np.diag([4.0, 3.0, 2.0])
+            da.vd.voxel_to_world[:3, :3], np.diag([4.0, 3.0, 2.0])
         )
         # sform is primary (identity entry); qform is the distinct secondary.
         np.testing.assert_array_equal(da.vd.transforms["sform"], np.eye(4))
@@ -1113,7 +1109,7 @@ class TestLoadNifti:
 
         np.testing.assert_allclose(_world_coord_1d(da, "z"), [0.0, 7.0])
         np.testing.assert_allclose(
-            get_voxel_to_world_affine(da)[:3, :3], np.diag([7.0, 6.0, 5.0])
+            da.vd.voxel_to_world[:3, :3], np.diag([7.0, 6.0, 5.0])
         )
         # qform is primary (identity entry); sform is the distinct secondary.
         np.testing.assert_array_equal(da.vd.transforms["qform"], np.eye(4))
@@ -1149,9 +1145,7 @@ class TestLoadNifti:
         # NIfTI data shape is (x=5, y=4, z=3); ConfUSIus order is (z=3, y=4, x=5),
         # so permuting the affine's rows/cols 0<->2 gives the expected voxel_to_world.
         expected_voxel_to_world = affine[[2, 1, 0, 3]][:, [2, 1, 0, 3]]
-        np.testing.assert_allclose(
-            get_voxel_to_world_affine(da), expected_voxel_to_world
-        )
+        np.testing.assert_allclose(da.vd.voxel_to_world, expected_voxel_to_world)
         np.testing.assert_array_equal(da.vd.transforms["sform"], np.eye(4))
 
     def test_load_nifti_sheared_affine_correct_spacing(self, tmp_path: Path) -> None:
@@ -1202,7 +1196,7 @@ class TestLoadNifti:
         img.to_filename(nifti_path)
 
         da = load_nifti(nifti_path)
-        voxel_to_world = get_voxel_to_world_affine(da)
+        voxel_to_world = da.vd.voxel_to_world
 
         # voxel_to_world uses ConfUSIus (z, y, x) row / (k, j, i) column convention:
         # voxel_to_world @ [k, j, i, 1] → [wz, wy, wx, 1].
@@ -1717,8 +1711,8 @@ class TestSaveNifti:
                 actual.isel(pose=position).time, original.isel(pose=position).time
             )
         np.testing.assert_allclose(
-            get_voxel_to_world_affine(actual),
-            get_voxel_to_world_affine(original),
+            actual.vd.voxel_to_world,
+            original.vd.voxel_to_world,
             atol=1e-6,
         )
         for label in original.pose.values:
@@ -1807,7 +1801,7 @@ class TestSaveNifti:
         """Invalid named geometry is rejected before it can reach a saver."""
         da = sample_voxeldata_3d.drop_vars("time")
         with pytest.raises(ValueError, match="must have shape"):
-            da.vd.set_transform("qform", np.zeros((3, 3)))
+            da.vd.assign_transforms(qform=np.zeros((3, 3)))
 
     def test_save_rejects_pose_dimension(
         self, tmp_path, sample_voxeldata_3dt_pose
@@ -3368,7 +3362,7 @@ class TestSaveNifti:
 
         loaded = nib.nifti1.Nifti1Image.from_filename(output_path)
         assert loaded.header.get_sform(coded=True)[1] == 2
-        expected_sform = get_voxel_to_world_affine(da)[[2, 1, 0, 3]][:, [2, 1, 0, 3]]
+        expected_sform = da.vd.voxel_to_world[[2, 1, 0, 3]][:, [2, 1, 0, 3]]
         np.testing.assert_allclose(loaded.header.get_sform(), expected_sform, atol=1e-6)
 
     def test_save_voxel_to_world_data_missing_voxel_dim_inserts_singleton(
@@ -3509,7 +3503,7 @@ class TestConvertToNifti:
 
         img, _ = convert_to_nifti(da)
 
-        expected_affine = get_voxel_to_world_affine(da)[[2, 1, 0, 3]][:, [2, 1, 0, 3]]
+        expected_affine = da.vd.voxel_to_world[[2, 1, 0, 3]][:, [2, 1, 0, 3]]
         np.testing.assert_allclose(img.affine, expected_affine, atol=1e-6)
         np.testing.assert_array_almost_equal(
             np.asarray(img.dataobj), np.asarray(da).T, decimal=5
@@ -3640,7 +3634,7 @@ class TestConvertFromNifti:
         np.testing.assert_array_almost_equal(np.asarray(da), data.T, decimal=5)
         expected_z_y_x_affine = affine[[2, 1, 0, 3]][:, [2, 1, 0, 3]]
         np.testing.assert_allclose(
-            get_voxel_to_world_affine(da), expected_z_y_x_affine, atol=1e-6
+            da.vd.voxel_to_world, expected_z_y_x_affine, atol=1e-6
         )
 
     def test_from_nifti_matches_load_nifti(self, tmp_path):
@@ -3659,8 +3653,8 @@ class TestConvertFromNifti:
             np.asarray(from_memory), np.asarray(from_file), decimal=5
         )
         np.testing.assert_allclose(
-            get_voxel_to_world_affine(from_memory),
-            get_voxel_to_world_affine(from_file),
+            from_memory.vd.voxel_to_world,
+            from_file.vd.voxel_to_world,
             atol=1e-6,
         )
 
@@ -3832,8 +3826,8 @@ class TestRoundtrip:
         )
         assert np.asarray(reloaded).dtype == original.values.dtype
         np.testing.assert_allclose(
-            get_voxel_to_world_affine(reloaded),
-            get_voxel_to_world_affine(original),
+            reloaded.vd.voxel_to_world,
+            original.vd.voxel_to_world,
             atol=1e-6,
         )
 
@@ -3932,8 +3926,8 @@ class TestRoundtrip:
         world_to_sform = np.eye(4)
         world_to_sform[0, 1] = 0.3
         world_to_sform[:3, 3] = [1.0, 2.0, 3.0]
-        da.vd.set_transform("sform", world_to_sform, inplace=True)
-        da.vd.apply("sform", inplace=True)
+        da.vd.assign_transforms(sform=world_to_sform, inplace=True)
+        da.vd.set_world_space("sform", inplace=True)
         out_path = tmp_path / "out.nii.gz"
         save_nifti(da, out_path)
         reloaded = nib.nifti1.Nifti1Image.from_filename(out_path)

@@ -26,7 +26,7 @@ from confusius._utils.io import is_h5py_backed
 from confusius._utils.progress import progress_bar
 from confusius._utils.stack import find_stack_level
 from confusius._utils.transforms import use_transforms_like
-from confusius.validation import canonicalize_voxeldata, ensure_mask
+from confusius.validation import canonicalize_mask, canonicalize_voxeldata
 
 
 def _get_masked_coordinates(mask: xr.DataArray) -> npt.NDArray[np.float64]:
@@ -49,7 +49,7 @@ def _get_masked_coordinates(mask: xr.DataArray) -> npt.NDArray[np.float64]:
     SearchLight measures `radius` in world coordinate units, so this relies on
     `mask` carrying a real `VoxelToWorldIndex` (numeric `z`/`y`/`x` by
     construction) -- callers must validate that themselves (e.g. via
-    `ensure_mask`) before reaching this function; a mask without a real index
+    `canonicalize_mask`) before reaching this function; a mask without a real index
     would otherwise silently make `radius` mean voxel indices instead, which is
     anisotropic.
     """
@@ -527,12 +527,14 @@ class SearchLight(BaseEstimator):
         if self.mask is None:
             mask = xr.ones_like(X_ordered.isel(time=0, drop=True), dtype=bool)
         else:
-            mask = ensure_mask(self.mask, X_ordered, "mask", require_exact_dims=True)
+            mask = canonicalize_mask(
+                self.mask, X_ordered, "mask", require_exact_dims=True
+            )
 
         if self.process_mask is None:
             process_mask = mask
         else:
-            process_mask = ensure_mask(
+            process_mask = canonicalize_mask(
                 self.process_mask, X_ordered, "process_mask", require_exact_dims=True
             )
             outside = int(

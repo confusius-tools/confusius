@@ -15,13 +15,10 @@ import numpy as np
 import numpy.typing as npt
 import xarray as xr
 from scipy.interpolate import interpn
-from voxeldata.affine import get_bounding_box
-from voxeldata.geometry import (
-    get_voxel_to_world_spatial_dims,
-    has_voxel_to_world_index,
-)
+from voxeldata import VOXEL_DIMS, get_bounding_box
 
 from confusius._dims import WORLD_DIMS
+from confusius._utils.geometry import has_voxel_to_world_index
 from confusius.registration.bspline import sample_displacement_field_like
 from confusius.xarray import create_voxeldata
 
@@ -156,7 +153,7 @@ def _compose_world_to_base_transforms(
     # output-grid position from the requested spacing, origin, and direction rather
     # than the derived N-D world coordinates.
     dims = list(WORLD_DIMS)
-    voxel_dims = get_voxel_to_world_spatial_dims(new_template)
+    voxel_dims = tuple(dim for dim in VOXEL_DIMS if dim in new_template.dims)
     shape = tuple(new_template.sizes[dim] for dim in voxel_dims)
     spacing = np.asarray(
         [new_template.vd.spacing[dim] for dim in voxel_dims], dtype=np.float64
@@ -225,7 +222,7 @@ def _interpolate_displacement_field(
     if not has_voxel_to_world_index(field):
         raise ValueError("field must have a voxel-to-world index.")
 
-    voxel_dims = get_voxel_to_world_spatial_dims(field)
+    voxel_dims = tuple(dim for dim in VOXEL_DIMS if dim in field.dims)
     spacing = field.vd.spacing
     origin = field.vd.origin
     world_dims = WORLD_DIMS

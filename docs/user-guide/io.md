@@ -391,7 +391,7 @@ import numpy as np
 da = cf.load("sub-01_task-awake_pwd.source.scan")
 
 brain_to_world = cf.io.load_bps("sub-01_task-awake_pwd.bps")
-da = da.vd.set_transform("brain", np.linalg.inv(brain_to_world))
+da = da.vd.assign_transforms(brain=np.linalg.inv(brain_to_world))
 ```
 
 Passing the BPS file path using the `bps_path` argument when loading a SCAN file offers

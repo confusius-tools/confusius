@@ -243,7 +243,7 @@ def test_load_sample_dataarray_applies_affine_when_requested(monkeypatch, tmp_pa
     applied: list[str] = []
 
     class _AffineAccessor:
-        def apply(self, key: str):
+        def set_world_space(self, key: str):
             applied.append(key)
             return transformed
 

@@ -6,9 +6,7 @@ import nibabel as nib
 import numpy as np
 import pytest
 import xarray as xr
-from voxeldata.geometry import (
-    attach_voxel_to_world_index,
-)
+from voxeldata import assign_index
 
 import confusius  # noqa: F401  # Import to register accessor.
 from confusius.io import convert_to_nifti
@@ -25,7 +23,7 @@ def _make_voxel_to_world_volume() -> xr.DataArray:
             "i": [0, 1, 2, 3],
         },
     )
-    return attach_voxel_to_world_index(
+    return assign_index(
         base,
         np.array(
             [
@@ -85,8 +83,8 @@ class TestFUSIAccessor:
         shifted = np.eye(4)
         shifted[:3, 3] = [1.0, 2.0, 3.0]
         data = sample_voxeldata_3d.drop_vars("time")
-        data = data.vd.set_transform("a", np.eye(4))
-        data = data.vd.set_transform("b", shifted)
+        data = data.vd.assign_transforms(a=np.eye(4))
+        data = data.vd.assign_transforms(b=shifted)
 
         img, metadata = data.fusi.to_nifti(
             2,

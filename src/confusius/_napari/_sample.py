@@ -260,7 +260,7 @@ def _load_sample_dataarray(path: Path, affine_key: str | None) -> xr.DataArray:
     """
     da = load(path).compute()
     if affine_key is not None:
-        da = da.vd.apply(affine_key)
+        da = da.vd.set_world_space(affine_key)
     return da
 
 

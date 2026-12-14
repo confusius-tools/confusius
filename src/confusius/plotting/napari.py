@@ -14,10 +14,6 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import napari
 import numpy as np
 import xarray as xr
-from voxeldata.geometry import (
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
-)
 
 from confusius._dims import CORE_DIMS, POSE_DIM, TIME_DIM, WORLD_DIMS
 from confusius._utils.napari import (
@@ -334,7 +330,7 @@ def draw_napari_labels(
     to the original grid. Thin regions and boundaries can change in this round trip.
     Prefer drawing in an existing axis-aligned acquisition/scanner frame when
     available. A known world-space transform can be applied with
-    [`.vd.apply`][voxeldata.accessors.VoxelDataAccessor.apply] without
+    [`.vd.apply_affine`][voxeldata.accessors.VoxelDataAccessor.apply_affine] without
     resampling voxels; labels must be transformed consistently when changing frames.
 
     Examples
@@ -484,8 +480,8 @@ def extract_labels_from_layer(
             pose=display_data.coords.get(POSE_DIM)
             if POSE_DIM in display_dims
             else None,
-            voxel_to_world=get_voxel_to_world_affine(display_data),
-            units=get_voxel_to_world_units(display_data),
+            voxel_to_world=display_data.vd.voxel_to_world,
+            units=display_data.vd.world_units,
         )
         label_array = resample_like(
             painted, data, np.eye(4), interpolation="nearest", fill_value=0
@@ -535,8 +531,8 @@ def extract_labels_from_layer(
         k=data.coords.get("k") if "k" in spatial_dims else None,
         j=data.coords.get("j") if "j" in spatial_dims else None,
         i=data.coords.get("i") if "i" in spatial_dims else None,
-        voxel_to_world=get_voxel_to_world_affine(data),
-        units=get_voxel_to_world_units(data),
+        voxel_to_world=data.vd.voxel_to_world,
+        units=data.vd.world_units,
         attrs={
             "long_name": "Drawn label map",
             "labels_layer_name": labels_layer.name,

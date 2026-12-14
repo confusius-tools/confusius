@@ -162,7 +162,7 @@ def _load_and_prepare_fusi(pwd_path: Path) -> xr.DataArray:
     # 2. Apply the `qform` frame to have metric world coordinates. It is
     #    applied in full (rotation included), since it settles which world axis
     #    (z/y/x) each voxel axis ends up mapping to.
-    da = da.vd.apply("qform")
+    da = da.vd.set_world_space("qform")
 
     # 3. `qform` (checked empirically) lands elevation on world "x",
     #    depth on world "z", and lateral on world "y" -- a 3-cycle, not a pairwise
@@ -173,7 +173,7 @@ def _load_and_prepare_fusi(pwd_path: Path) -> xr.DataArray:
     permute_zyx_cycle[1, 0] = 1  # y <- old z (depth)
     permute_zyx_cycle[2, 1] = 1  # x <- old y (lateral)
     permute_zyx_cycle[3, 3] = 1
-    da = da.vd.apply(permute_zyx_cycle)
+    da = da.vd.apply_affine(permute_zyx_cycle)
 
     # 4. Flip "x" (lateral). Swapping the k/j labels in step 1 left the direction
     #    matrix improper (det -1, a reflection); the cyclic permutation of step 3

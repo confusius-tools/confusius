@@ -42,8 +42,8 @@ A VoxelData array is **always**:
   `geometry_dims`. World coordinates are never stored directly.
 - One affine per pose when a `pose` dim exists, even for a single pose (stricter than
   generic VoxelData, which accepts a shared affine).
-- Space transforms live on the index (`.vd.transforms`, `.vd.set_transform`,
-  `.vd.remove_transform`), never in `attrs["affines"]`. Each maps world space to the
+- Space transforms live on the index (`.vd.transforms`, `.vd.assign_transforms`,
+  `.vd.drop_transforms`), never in `attrs["affines"]`. Each maps world space to the
   space named by its key: `"brain"`, not `"world_to_brain"`. Say "space", not
   "frame": "frame" means a time frame of a recording.
 
@@ -74,9 +74,11 @@ Use `confusius.xarray.create_voxeldata` to build VoxelData regardless of what th
 array's content represents, including IQ data. IQ-specific metadata such as
 `transmit_frequency` and `beamforming_sound_velocity` are plain DataArray attrs,
 validated with `require_velocity_attrs=True` when needed.
-`voxeldata.geometry.attach_voxel_to_world_index`/`has_voxel_to_world_index` are
-low-level helpers used by `create_voxeldata` itself—reach for them directly only in rare
-cases (e.g. genuine I/O boundary code).
+`voxeldata.assign_index` wraps an existing DataArray; use it directly only in rare
+cases (e.g. genuine I/O boundary code). Read geometry through the `.vd` accessor
+(`.vd.voxel_to_world`, `.vd.world_units`, ...): VoxelData exposes no getter functions.
+`confusius._utils.geometry.has_voxel_to_world_index` tells VoxelData arrays apart
+without raising.
 
 **There is no second supported data shape.** Do not add "plain z/y/x dims or k/j/i with
 an index" branches, or code that silently degrades to plain-coordinate handling when
@@ -98,7 +100,7 @@ Two exceptions:
    `confusius._utils.mask.select_masked_features`. Both are internal, existing only
    to serve this small set of dual-input consumers. This does not loosen the
    VoxelData requirement for functions whose input is meant to be spatial
-   (`.vd.extract_with_mask`, `.vd.unmask`, `ensure_mask`, `ensure_labels`, ...).
+   (`.vd.extract_with_mask`, `.vd.unmask`, `canonicalize_mask`, `canonicalize_labels`, ...).
    `_BaseFUSIDecomposer` (PCA/FastICA/NMF) is VoxelData-only, not a dual-input
    consumer: decomposing an already-reduced signals table is regular tabular
    PCA/ICA/NMF with no spatial structure to track, so use scikit-learn directly for

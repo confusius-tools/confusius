@@ -4,16 +4,16 @@ Some consumers (`signal/confounds.py`, `stats/thresholding.py`, `plotting/image.
 operate on either a canonical VoxelData array or an already-extracted, non-spatial
 signals array (e.g. `extract_with_labels` output). This module holds the shared
 dispatch logic so each consumer doesn't reimplement the branch on
-`voxeldata.geometry.has_voxel_to_world_index`.
+`confusius._utils.geometry.has_voxel_to_world_index`.
 """
 
 import xarray as xr
 from voxeldata.extract import extract_with_mask
-from voxeldata.geometry import has_voxel_to_world_index
 from voxeldata.masks import check_mask_dtype
 
+from confusius._utils.geometry import has_voxel_to_world_index
 from confusius.validation.coordinates import validate_matching_coordinates
-from confusius.validation.mask import ensure_mask
+from confusius.validation.mask import canonicalize_mask
 
 
 def _validate_feature_mask(
@@ -41,12 +41,12 @@ def _validate_feature_mask(
         background, at most one non-zero value = foreground).
     data : xarray.DataArray
         Data array to validate `mask` against. May carry dimensions `mask` doesn't
-        (e.g. `time`), same as [`ensure_mask`][confusius.validation.ensure_mask].
+        (e.g. `time`), same as [`canonicalize_mask`][confusius.validation.canonicalize_mask].
     mask_name : str
         Label used for `mask` in error messages.
     require_exact_dims : bool, default: False
         Whether `mask`'s dimensions must match all non-`time` dimensions of `data` in
-        the same order, mirroring `ensure_mask`'s parameter of the same name.
+        the same order, mirroring `canonicalize_mask`'s parameter of the same name.
 
     Returns
     -------
@@ -98,9 +98,9 @@ def validate_spatial_or_feature_mask(
 ) -> xr.DataArray:
     """Validate a mask against `data`, whether it's VoxelData or extracted signals.
 
-    Dispatches on `voxeldata.geometry.has_voxel_to_world_index`:
+    Dispatches on `confusius._utils.geometry.has_voxel_to_world_index`:
     if `data` is a canonical VoxelData array, `mask` is validated against it via
-    [`ensure_mask`][confusius.validation.ensure_mask] (full grid semantics:
+    [`canonicalize_mask`][confusius.validation.canonicalize_mask] (full grid semantics:
     `VoxelToWorldIndex`, `voxel_to_world` affine, and voxel-space coordinates must all
     match). Otherwise `data` is treated as an already-extracted, non-spatial signals
     array (e.g. [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels]
@@ -135,7 +135,9 @@ def validate_spatial_or_feature_mask(
         coordinates (already-extracted case).
     """
     if has_voxel_to_world_index(data):
-        return ensure_mask(mask, data, mask_name, require_exact_dims=require_exact_dims)
+        return canonicalize_mask(
+            mask, data, mask_name, require_exact_dims=require_exact_dims
+        )
     return _validate_feature_mask(
         mask, data, mask_name, require_exact_dims=require_exact_dims
     )
@@ -149,7 +151,7 @@ def select_masked_features(
 ) -> xr.DataArray:
     """Select masked elements from `data`, whether it's VoxelData or extracted signals.
 
-    Dispatches on `voxeldata.geometry.has_voxel_to_world_index`:
+    Dispatches on `confusius._utils.geometry.has_voxel_to_world_index`:
     for a canonical VoxelData `data` (native voxel dims `k`/`j`/`i` and a
     `VoxelToWorldIndex`), this is [`extract_with_mask`][voxeldata.extract.mask.extract_with_mask]
     with full grid validation. For an already-extracted, non-spatial signals array

@@ -171,7 +171,7 @@ whatever space that operation targeted instead: an atlas template (e.g. Allen CC
 another recording's grid, or any other space you choose.
 
 World coordinates are set when attaching a
-[`VoxelToWorldIndex`][voxeldata.geometry.VoxelToWorldIndex] to the DataArray.
+[`VoxelToWorldIndex`][voxeldata.index.VoxelToWorldIndex] to the DataArray.
 Different loaders derive them in different ways:
 
 - **EchoFrame**: Lateral and axial coordinates are read from the acquisition metadata
@@ -243,5 +243,5 @@ Registration transforms are handled separately from `.vd.transforms`.
 transform explicitly but does not store it in `.vd.transforms`.
 
 To make one of these spaces the world space, for example to express a NIfTI recording
-in its `qform` space, use `data.vd.apply("qform")`; see [Switching World
+in its `qform` space, use `data.vd.set_world_space("qform")`; see [Switching World
 Spaces](https://confusius.tools/voxeldata/latest/user-guide/voxeldata/#switching-world-spaces).

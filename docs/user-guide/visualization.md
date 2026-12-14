@@ -319,7 +319,7 @@ Label IDs are preserved, but boundaries can change and thin regions can disappea
 
 Prefer drawing in an existing axis-aligned acquisition/scanner frame when available. A
 known transform can be applied afterward to both the image and extracted labels using
-[`.vd.apply`][voxeldata.accessors.VoxelDataAccessor.apply] without resampling.
+[`.vd.apply_affine`][voxeldata.accessors.VoxelDataAccessor.apply_affine] without resampling.
 
 ## Static Volume Plots
 

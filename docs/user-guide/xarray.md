@@ -117,7 +117,7 @@ Reading the output from top to bottom, a DataArray has four components:
 - **Coordinates**: timestamps, integer voxel labels (`k`, `j`, `i`), and world
   positions, typically in seconds and millimeters. The world coordinates `z`, `y`, and
   `x` are derived from the voxel labels and the voxel-to-world geometry (via the
-  [`VoxelToWorldIndex`][voxeldata.geometry.VoxelToWorldIndex] shown under `Indexes`) and
+  [`VoxelToWorldIndex`][voxeldata.index.VoxelToWorldIndex] shown under `Indexes`) and
   enable slicing to work in physical units rather than array indices.
 - **Attributes**: acquisition metadata as a flat key-value dictionary. Attributes are
   preserved through most ConfUSIus operations, and some are required for certain
@@ -335,7 +335,7 @@ covers geometry, extraction, and reconstruction:
 | Accessor | Description |
 |---|---|
 | `.vd.spacing`, `.vd.origin`, `.vd.direction`, `.vd.voxel_to_world`, `.vd.bounding_box`, `.vd.geometry_center` | [Read the geometry](#reading-geometry) of the voxel grid. |
-| `.vd.transforms`, `.vd.set_transform`, `.vd.remove_transform`, `.vd.apply`, `.vd.get_relative_transform` | Manage [reference spaces](#reference-spaces) and switch world space. |
+| `.vd.transforms`, `.vd.assign_transforms`, `.vd.drop_transforms`, `.vd.set_world_space`, `.vd.apply_affine`, `.vd.get_relative_transform` | Manage [reference spaces](#reference-spaces) and switch world space. |
 | `.vd.translate`, `.vd.rotate`, `.vd.zoom`, `.vd.flip`, `.vd.set_voxel_to_world` | [Move the grid](#world-space-transforms-without-resampling) without resampling. |
 | `.vd.reindex_voxels`, `.vd.reindex_voxels_like` | [Rebase voxel labels](#rebasing-voxel-coordinates-to-dense-positions). |
 | `.vd.world_units`, `.vd.convert_world_units`, `.vd.geometry_dims`, `.vd.assign_geometry_coords` | [Units and geometry labels](#units-and-geometry-labels). |
@@ -436,25 +436,25 @@ example recording is such a case: its time steps vary between 0.300 and 0.387 s,
 
 Space transforms mapping the world space to [reference
 spaces](voxeldata.md#reference-spaces) are read from `.vd.transforms` and managed with
-[`set_transform`][voxeldata.accessors.VoxelDataAccessor.set_transform] and
-[`remove_transform`][voxeldata.accessors.VoxelDataAccessor.remove_transform].
-[`apply`][voxeldata.accessors.VoxelDataAccessor.apply] re-expresses the world
-coordinates through an affine—either a `(4, 4)` array, or the name of a space whose transform is stored
-in `.vd.transforms`, which then [becomes the world
-space](https://confusius.tools/voxeldata/latest/user-guide/voxeldata/#switching-world-spaces):
+[`assign_transforms`][voxeldata.accessors.VoxelDataAccessor.assign_transforms] and
+[`drop_transforms`][voxeldata.accessors.VoxelDataAccessor.drop_transforms].
+[`set_world_space`][voxeldata.accessors.VoxelDataAccessor.set_world_space] makes a stored space [the world
+space](https://confusius.tools/voxeldata/latest/user-guide/voxeldata/#switching-world-spaces),
+and [`apply_affine`][voxeldata.accessors.VoxelDataAccessor.apply_affine] moves the grid by any `(4, 4)` world-space
+affine:
 
 ```python
 list(pwd.vd.transforms)
 # ['qform']
 
-# By name: the "qform" reference space becomes the world space.
-in_qform = pwd.vd.apply("qform")
+# The "qform" reference space becomes the world space.
+in_qform = pwd.vd.set_world_space("qform")
 
-# By array: apply an arbitrary (4, 4) world-space affine directly.
-shifted = pwd.vd.apply(my_affine)
+# Move the grid by an arbitrary (4, 4) world-space affine.
+shifted = pwd.vd.apply_affine(my_affine)
 
 # Add a space of your own.
-pwd = pwd.vd.set_transform("lab", world_to_lab)
+pwd = pwd.vd.assign_transforms(lab=world_to_lab)
 ```
 
 To compute the affine relating two DataArrays' world spaces through a space they both

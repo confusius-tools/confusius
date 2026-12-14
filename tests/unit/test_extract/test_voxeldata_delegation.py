@@ -4,10 +4,10 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from confusius.validation import ensure_labels, ensure_mask
+from confusius.validation import canonicalize_labels, canonicalize_mask
 
 
-@pytest.mark.parametrize("operation", [ensure_mask, ensure_labels])
+@pytest.mark.parametrize("operation", [canonicalize_mask, canonicalize_labels])
 def test_mask_validators_retain_acquisition_validation(sample_voxeldata_3dt, operation):
     """Explicit ConfUSIus validation still rejects invalid acquisition metadata."""
     data = sample_voxeldata_3dt.copy(deep=True)
@@ -59,7 +59,7 @@ def test_voxeldata_unmask_preserves_mask_named_frames(sample_voxeldata_3d_obliqu
             [0.0, 0.0, 0.0, 1.0],
         ]
     )
-    mask = mask.vd.set_transform("reference", frame)
+    mask = mask.vd.assign_transforms(reference=frame)
     signals = xr.DataArray([3.0, 8.0], dims="space")
     result = signals.vd.unmask(mask, fill_value=-1.0)
     expected = np.full(mask.shape, -1.0)

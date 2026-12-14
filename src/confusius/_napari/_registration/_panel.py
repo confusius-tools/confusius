@@ -1460,7 +1460,7 @@ class RegistrationPanel(QWidget):
         source DataArray of the layer selected in `reference_combo`, so the mask
         passes coordinate validation against that layer during registration.
         `_get_source_dataarray` always returns VoxelData (a real ConfUSIus DataArray,
-        or a reconstruction that ends with `attach_voxel_to_world_index`), so scale
+        or a reconstruction that ends with `assign_index`), so scale
         and translate are read from the `VoxelToWorldIndex` via
         `.vd.spacing`/`.vd.origin` -- not from raw per-dimension coordinate
         differences, which would silently be wrong for an oblique affine.

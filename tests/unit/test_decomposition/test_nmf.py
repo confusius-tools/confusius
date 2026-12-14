@@ -5,11 +5,7 @@ import pytest
 import xarray as xr
 from sklearn.decomposition import NMF as SklearnNMF
 from sklearn.utils.validation import check_is_fitted
-from voxeldata.geometry import (
-    attach_voxel_to_world_index,
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
-)
+from voxeldata import assign_index
 
 from confusius.decomposition import NMF
 from confusius.xarray import create_voxeldata
@@ -37,10 +33,10 @@ def _make_mask(
         dims=dims,
         coords={dim: reference.coords[dim] for dim in dims},
     )
-    return attach_voxel_to_world_index(
+    return assign_index(
         mask,
-        get_voxel_to_world_affine(reference),
-        units=get_voxel_to_world_units(reference),
+        reference.vd.voxel_to_world,
+        units=reference.vd.world_units,
     )
 
 

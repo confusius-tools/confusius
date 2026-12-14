@@ -1612,8 +1612,8 @@ class TestProcessIqToBmode:
         """Output carries over the input's voxel-to-world geometry, not just its shape."""
         probe = np.eye(4)
         probe[:3, 3] = (1, 2, 3)
-        iq = sample_voxeldata_iq_dataarray.vd.set_transform("probe", probe)
-        iq = iq.vd.set_transform("scanner", np.eye(4))
+        iq = sample_voxeldata_iq_dataarray.vd.assign_transforms(probe=probe)
+        iq = iq.vd.assign_transforms(scanner=np.eye(4))
         result = process_iq_to_bmode(
             iq,
             bmode_window_width=10,

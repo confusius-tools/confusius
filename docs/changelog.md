@@ -24,7 +24,7 @@ Current development version for the next ConfUSIus release.
     |---|---|
     | `.fusi.affine.voxel_to_world`, `.fusi.affine.set_voxel_to_world()` | `.vd.voxel_to_world`, `.vd.set_voxel_to_world()` |
     | `.fusi.affine.units`, `.fusi.affine.set_units()` | `.vd.world_units`, `.vd.set_world_units()` |
-    | `.fusi.affine.apply()` | `.vd.apply()` |
+    | `.fusi.affine.apply()` | `.vd.set_world_space()` for a space name, `.vd.apply_affine()` for a matrix |
     | `.fusi.affine.to(other, via=...)` | `.vd.get_relative_transform(other, via=...)` |
     | `.fusi.affine.bounding_box`, `.fusi.affine.geometry_center` | `.vd.bounding_box`, `.vd.geometry_center` |
     | `.fusi.affine.reindex_voxels()`, `.fusi.affine.reindex_voxels_like()` | `.vd.reindex_voxels()`, `.vd.reindex_voxels_like()` |
@@ -36,11 +36,16 @@ Current development version for the next ConfUSIus release.
     | `confusius.xarray.apply_affine()`, `apply_translation()`, `apply_rotation()`, `apply_zoom()`, `apply_flip()`, `get_bounding_box()`, `get_geometry_center()`, `reindex_voxels()`, `reindex_voxels_like()` | The same functions in `voxeldata` |
     | `confusius.xarray.get_relative_affine()` | `voxeldata.get_relative_transform()` |
     | `ensure_voxeldata()` | [`canonicalize_voxeldata()`][confusius.validation.canonicalize_voxeldata] |
-    | `attrs["affines"][name]` | `.vd.transforms[name]`, `.vd.set_transform()`, `.vd.remove_transform()` |
+    | `attrs["affines"][name]` | `.vd.transforms[name]`, `.vd.assign_transforms()`, `.vd.drop_transforms()` |
 
     `FUSIAffineAccessor`, `FUSIExtractAccessor`, `check_mask_dtype`, and
     `check_spatial_alignment` are removed without deprecation; the last two are in
     `voxeldata`.
+- `ensure_mask` and `ensure_labels` are renamed
+  [`canonicalize_mask`][confusius.validation.canonicalize_mask] and
+  [`canonicalize_labels`][confusius.validation.canonicalize_labels], matching
+  [`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata]
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Space transforms live on the VoxelData index
   ([`.vd.transforms`][voxeldata.accessors.VoxelDataAccessor.transforms]) instead of
   `attrs["affines"]`, and their keys name the target space without the `world_to_`
@@ -790,8 +795,8 @@ Released 2026-08-31.
   plain, non-indexed atlas shape.
 - Split `validate_mask`/`validate_labels` into a pure check (`mask`/`data` must
   already be canonical VoxelData; returns `None`) and new
-  [`ensure_mask`][confusius.validation.ensure_mask]/
-  [`ensure_labels`][confusius.validation.ensure_labels] (canonicalize via
+  `ensure_mask`/
+  `ensure_labels` (canonicalize via
   `ensure_voxeldata`, then validate; returns the canonicalized/coerced array) —
   mirroring `validate_voxeldata`/`ensure_voxeldata`. Callers that relied on
   `validate_mask`/`validate_labels`'s return value should switch to

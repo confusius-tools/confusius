@@ -55,7 +55,7 @@ def move_legacy_affines_attr(data: xr.DataArray) -> xr.DataArray:
         return data
     warn_deprecated(
         'Storing space transforms in attrs["affines"]',
-        ".vd.set_transform()",
+        ".vd.assign_transforms()",
         removed_in="0.12.0",
     )
     legacy = data.attrs["affines"]
@@ -64,5 +64,5 @@ def move_legacy_affines_attr(data: xr.DataArray) -> xr.DataArray:
     for legacy_name, affine in legacy.items():
         name = legacy_name.removeprefix("world_to_")
         if name not in result.vd.transforms:
-            result = result.vd.set_transform(name, affine)
+            result = result.vd.assign_transforms({name: affine})
     return result

@@ -11,8 +11,7 @@ from typing import TYPE_CHECKING, Literal, TypeGuard
 import numpy as np
 import xarray as xr
 from scipy.spatial.transform import Rotation
-from voxeldata.affine import get_geometry_center
-from voxeldata.geometry import get_voxel_to_world_spatial_dims
+from voxeldata import get_geometry_center
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
 from confusius.validation import canonicalize_voxeldata
@@ -105,7 +104,7 @@ def _rotation_matrix_aligning_vectors(
 
 def _get_voxel_to_world_slice_normal(data: xr.DataArray) -> np.ndarray:
     """Return the world-space normal of a single-slice voxel-to-world volume."""
-    voxel_dims = get_voxel_to_world_spatial_dims(data)
+    voxel_dims = tuple(dim for dim in VOXEL_DIMS if dim in data.dims)
     singleton_axes = [i for i, dim in enumerate(voxel_dims) if data.sizes[dim] == 1]
     if len(singleton_axes) != 1:
         raise ValueError(

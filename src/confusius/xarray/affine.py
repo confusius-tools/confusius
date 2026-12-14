@@ -154,7 +154,7 @@ class FUSIAffineAccessor:
         return self._obj.vd.get_relative_transform(other, via=via)
 
     def apply(self, affine: Any, inplace: bool = False) -> xr.DataArray:
-        """Apply an affine to the geometry. Deprecated: use `.vd.apply()`.
+        """Apply an affine to the geometry. Deprecated: use `.vd.set_world_space()` or `.vd.apply_affine()`.
 
         Parameters
         ----------
@@ -168,8 +168,15 @@ class FUSIAffineAccessor:
         xarray.DataArray
             Array with the transformed geometry.
         """
-        warn_deprecated(".fusi.affine.apply()", ".vd.apply()", removed_in="0.12.0")
-        return self._obj.vd.apply(affine, inplace=inplace)
+        if isinstance(affine, str):
+            warn_deprecated(
+                ".fusi.affine.apply()", ".vd.set_world_space()", removed_in="0.12.0"
+            )
+            return self._obj.vd.set_world_space(affine, inplace=inplace)
+        warn_deprecated(
+            ".fusi.affine.apply()", ".vd.apply_affine()", removed_in="0.12.0"
+        )
+        return self._obj.vd.apply_affine(affine, inplace=inplace)
 
     def reindex_voxels(self, *, inplace: bool = False) -> xr.DataArray:
         """Rebase voxel coordinates. Deprecated: use `.vd.reindex_voxels()`.

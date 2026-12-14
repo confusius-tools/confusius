@@ -228,7 +228,7 @@ class TestFirstLevelModelFit:
         """Contrast maps keep the data's space transforms when the mask carries none."""
         frame = np.eye(4)
         frame[:3, 3] = [1.0, 2.0, 3.0]
-        data = fusi_data.vd.set_transform("brain", frame)
+        data = fusi_data.vd.assign_transforms(brain=frame)
         mask = xr.ones_like(fusi_data.isel(time=0, drop=True), dtype=bool)
         assert mask.vd.transforms == {}
 

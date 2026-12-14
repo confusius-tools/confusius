@@ -4,11 +4,7 @@ from collections.abc import Hashable, Sequence
 
 import numpy as np
 import xarray as xr
-from voxeldata.geometry import (
-    attach_voxel_to_world_index,
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
-)
+from voxeldata import assign_index
 
 from confusius._dims import POSE_DIM, TIME_DIM
 from confusius.validation import canonicalize_voxeldata, validate_voxeldata
@@ -90,7 +86,7 @@ def stack_poses(
         raise ValueError(f"pose labels must be unique and finite, got {pose_labels!r}.")
     # Checked before stacking: mixed units otherwise surface as an alignment error
     # on the world coordinates that does not mention units.
-    world_units = [get_voxel_to_world_units(da) for da in poses]
+    world_units = [da.vd.world_units for da in poses]
     if len(set(world_units)) != 1:
         raise ValueError(
             f"All poses must use the same world units, got {world_units!r}. Convert "
@@ -116,15 +112,15 @@ def stack_poses(
 
     promoted = []
     for da, label in zip(poses, pose_labels, strict=True):
-        affine = get_voxel_to_world_affine(da)[np.newaxis]
+        affine = da.vd.voxel_to_world[np.newaxis]
         expanded = da.expand_dims({POSE_DIM: [label]})
         if per_pose_time is not None:
             expanded = expanded.drop_vars(TIME_DIM)
         promoted.append(
-            attach_voxel_to_world_index(
+            assign_index(
                 expanded,
                 affine,
-                units=get_voxel_to_world_units(da),
+                units=da.vd.world_units,
                 geometry_dims=(POSE_DIM,),
             )
         )

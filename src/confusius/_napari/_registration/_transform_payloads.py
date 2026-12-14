@@ -17,13 +17,9 @@ from typing import (
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
-from voxeldata.geometry import (
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
-    has_voxel_to_world_index,
-)
 
 from confusius._dims import WORLD_DIMS
+from confusius._utils.geometry import has_voxel_to_world_index
 from confusius.io import load as load_dataarray
 from confusius.io import save as save_dataarray
 from confusius.validation import validate_bspline
@@ -152,7 +148,7 @@ def make_output_grid_payload(reference: xr.DataArray) -> OutputGridPayload:
         "spacing": [resolved_spacing[dim] for dim in voxel_dims],
         "origin": [float(origin[dim]) for dim in dims],
         "direction": np.asarray(reference.vd.direction, dtype=float).tolist(),
-        "units": [get_voxel_to_world_units(reference)] * len(dims),
+        "units": [reference.vd.world_units] * len(dims),
     }
 
 
@@ -266,9 +262,9 @@ def _serialize_bspline_dataarray(transform: xr.DataArray) -> BSplineDataArrayPay
     validate_bspline(transform)
     attrs = {
         **transform.attrs,
-        "voxel_to_world": get_voxel_to_world_affine(transform).tolist(),
-        "voxel_to_world_units": get_voxel_to_world_units(transform),
-        "voxel_to_world_named_transforms": transform.vd.transforms,
+        "voxel_to_world": transform.vd.voxel_to_world.tolist(),
+        "voxel_to_world_units": transform.vd.world_units,
+        "voxel_to_world_named_transforms": dict(transform.vd.transforms),
     }
     return {
         "dims": [str(dim) for dim in transform.dims],
@@ -339,7 +335,7 @@ def _normalize_loaded_bspline_transform(transform: xr.DataArray) -> xr.DataArray
     if has_voxel_to_world_index(normalized):
         for name in ("qform", "sform"):
             if name in normalized.vd.transforms:
-                normalized = normalized.vd.remove_transform(name)
+                normalized = normalized.vd.drop_transforms(name)
 
     component_values = [str(v) for v in normalized.coords["component"].values]
     spatial_dims = list(normalized.dims[1:])
@@ -359,7 +355,7 @@ def _normalize_loaded_bspline_transform(transform: xr.DataArray) -> xr.DataArray
         # B-spline control-point grid is always axis-aligned): reorder both the array
         # axes and the voxel-to-world affine to match, preserving the index instead of
         # dropping it.
-        old_affine = get_voxel_to_world_affine(normalized)
+        old_affine = normalized.vd.voxel_to_world
         permutation = [spatial_dims.index(dim) for dim in component_values]
         new_affine = np.eye(len(component_values) + 1, dtype=np.float64)
         new_affine[:-1, :-1] = old_affine[:-1, :-1][np.ix_(permutation, permutation)]
@@ -370,7 +366,7 @@ def _normalize_loaded_bspline_transform(transform: xr.DataArray) -> xr.DataArray
             [1 + spatial_dims.index(dim) for dim in component_values],
             list(range(1, len(component_values) + 1)),
         )
-        units = get_voxel_to_world_units(normalized)
+        units = normalized.vd.world_units
         normalized = create_voxeldata(
             values,
             dims=("component", *component_values),
@@ -708,7 +704,7 @@ def _load_bspline_transform_payload(path: str | Path) -> BSplineTransformPayload
         voxel_to_world = np.eye(len(spatial_dims) + 1, dtype=np.float64)
         voxel_to_world[:-1, :-1] = direction * spacing
         voxel_to_world[:-1, -1] = origin
-        units = get_voxel_to_world_units(transform)
+        units = transform.vd.world_units
         transform = create_voxeldata(
             transform.values,
             dims=("component", *spatial_dims),

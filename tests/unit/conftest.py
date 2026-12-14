@@ -12,11 +12,7 @@ import numpy.typing as npt
 import pytest
 import xarray as xr
 from brainglobe_atlasapi.structure_class import StructuresDict
-from voxeldata.geometry import (
-    attach_voxel_to_world_index,
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
-)
+from voxeldata import assign_index
 
 from confusius.io.scan import load_scan
 from confusius.xarray import create_voxeldata
@@ -676,7 +672,7 @@ def sample_voxeldata_3dt_pose(sample_voxeldata_3dt):
     poses -- the real shape for multi-pose recordings per the VoxelData model, see
     docs/user-guide/multipose.md.
     """
-    base_affine = get_voxel_to_world_affine(sample_voxeldata_3dt)
+    base_affine = sample_voxeldata_3dt.vd.voxel_to_world
     pose_affine = base_affine.copy()
     pose_affine[:3, 3] += [0.4, 0.0, 0.0]
     base_time = sample_voxeldata_3dt.coords["time"].values
@@ -768,7 +764,7 @@ def sample_voxeldata_3d_irregular_voxels():
         dims=("k", "j", "i"),
         coords={"k": [0, 2], "j": [0, 1, 3], "i": [0, 2, 3, 7]},
     )
-    return attach_voxel_to_world_index(data, np.diag([10.0, 2.0, 3.0, 1.0]))
+    return assign_index(data, np.diag([10.0, 2.0, 3.0, 1.0]))
 
 
 @pytest.fixture
@@ -788,7 +784,7 @@ def sample_voxeldata_3d_nonmonotonic_voxels():
         dims=("k", "j", "i"),
         coords={"k": [0, 1], "j": [0, 3, 1], "i": [0, 1, 2, 3]},
     )
-    return attach_voxel_to_world_index(data, np.diag([10.0, 2.0, 3.0, 1.0]))
+    return assign_index(data, np.diag([10.0, 2.0, 3.0, 1.0]))
 
 
 @pytest.fixture
@@ -971,10 +967,10 @@ def make_sample_voxeldata_mask(sample_voxeldata_3dt):
                 if "time" not in coord.dims
             },
         )
-        return attach_voxel_to_world_index(
+        return assign_index(
             mask,
-            get_voxel_to_world_affine(sample_voxeldata_3dt),
-            units=get_voxel_to_world_units(sample_voxeldata_3dt),
+            sample_voxeldata_3dt.vd.voxel_to_world,
+            units=sample_voxeldata_3dt.vd.world_units,
         )
 
     return _make

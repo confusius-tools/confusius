@@ -6,10 +6,6 @@ import numpy as np
 import pytest
 import xarray as xr
 from numpy.testing import assert_allclose, assert_array_equal
-from voxeldata.geometry import (
-    get_affine_direction_matrix,
-    get_voxel_to_world_affine,
-)
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
 from confusius._utils.coordinates import get_grid_info_from_dataarray
@@ -60,9 +56,7 @@ def _resample_volume_grid_kwargs(data: xr.DataArray) -> dict:
         "output_sizes": data.sizes,
         "output_spacing": data.vd.spacing,
         "output_origin": data.vd.origin,
-        "output_direction": get_affine_direction_matrix(
-            get_voxel_to_world_affine(data)
-        ),
+        "output_direction": data.vd.direction,
     }
 
 
@@ -591,9 +585,7 @@ class TestRegisterVolumeOutput:
             resample=True,
         )
 
-        assert_allclose(
-            get_voxel_to_world_affine(result), get_voxel_to_world_affine(fixed)
-        )
+        assert_allclose(result.vd.voxel_to_world, fixed.vd.voxel_to_world)
         assert type(result.xindexes["x"]).__name__ == "VoxelToWorldIndex"
         assert result.coords["i"].dims == fixed.coords["i"].dims
 
@@ -1340,10 +1332,10 @@ class TestInitialization:
         translation = np.eye(4, dtype=np.float64)
         translation[:3, 3] = [-25.0, 4.0, 7.5]
         expected_transform = translation @ rotation
-        moving = fixed.vd.apply(expected_transform)
+        moving = fixed.vd.apply_affine(expected_transform)
 
         initial_transform = initialize_single_slice_rigid_transform(fixed, moving)
-        seeded = moving.vd.apply(np.linalg.inv(initial_transform))
+        seeded = moving.vd.apply_affine(np.linalg.inv(initial_transform))
 
         assert_allclose(initial_transform, expected_transform, atol=1e-10)
         assert_allclose(seeded.vd.direction, fixed.vd.direction, atol=1e-10)
@@ -1373,7 +1365,7 @@ class TestInitialization:
         # fixed's plane back onto moving's flipped plane.
         assert_allclose(rotation @ rotation.T, np.eye(3), atol=1e-10)
         assert_allclose(np.linalg.det(rotation), 1.0, atol=1e-10)
-        seeded = moving.vd.apply(np.linalg.inv(initial_transform))
+        seeded = moving.vd.apply_affine(np.linalg.inv(initial_transform))
         assert_allclose(seeded.vd.direction[:, 0], fixed.vd.direction[:, 0], atol=1e-10)
 
     def test_plane_initializer_requires_single_singleton_dim(self):
@@ -2004,7 +1996,7 @@ class TestDisplacementField:
             ],
             dtype=np.float64,
         )
-        fixed = _make_voxel_to_world_single_slice().vd.apply(rotation)
+        fixed = _make_voxel_to_world_single_slice().vd.apply_affine(rotation)
         _, bspline_tx, _ = register_volume(fixed, fixed, transform_type="bspline")
 
         field = sample_displacement_field_like(bspline_tx, fixed)
@@ -2357,7 +2349,7 @@ class TestResampleLike:
     def test_inherits_reference_voxel_to_world_geometry(self):
         """resample_like output inherits reference's grid, not moving's."""
         moving = _make_voxel_to_world_single_slice()
-        reference = moving.vd.apply(
+        reference = moving.vd.apply_affine(
             np.array(
                 [
                     [1.0, 0.0, 0.0, 100.0],
@@ -2370,12 +2362,8 @@ class TestResampleLike:
 
         result = resample_like(moving, reference, np.eye(4))
 
-        assert_allclose(
-            get_voxel_to_world_affine(result), get_voxel_to_world_affine(reference)
-        )
-        assert not np.allclose(
-            get_voxel_to_world_affine(result), get_voxel_to_world_affine(moving)
-        )
+        assert_allclose(result.vd.voxel_to_world, reference.vd.voxel_to_world)
+        assert not np.allclose(result.vd.voxel_to_world, moving.vd.voxel_to_world)
         assert type(result.xindexes["x"]).__name__ == "VoxelToWorldIndex"
         assert result.coords["i"].dims == reference.coords["i"].dims
 

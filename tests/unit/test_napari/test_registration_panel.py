@@ -209,8 +209,8 @@ class TestRefreshLayers:
 class TestTransformPayloads:
     def test_legacy_bspline_payload_keeps_initialization_with_deprecation(self):
         """A payload keeping space transforms in legacy `attrs["affines"]` still loads them."""
-        transform = _make_bspline_transform().vd.set_transform(
-            "bspline_initialization", np.eye(4)
+        transform = _make_bspline_transform().vd.assign_transforms(
+            bspline_initialization=np.eye(4)
         )
         payload = make_bspline_transform_payload(
             transform,
@@ -237,7 +237,7 @@ class TestTransformPayloads:
         transform = _make_bspline_transform()
         init = np.eye(4)
         init[:3, 3] = [1.0, -2.0, 3.0]
-        transform = transform.vd.set_transform("bspline_initialization", init)
+        transform = transform.vd.assign_transforms(bspline_initialization=init)
         payload = make_bspline_transform_payload(
             transform,
             reference=transform.isel(component=0, drop=True),

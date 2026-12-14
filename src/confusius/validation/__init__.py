@@ -8,8 +8,8 @@ per `pose`, on top of VoxelData's
 from confusius.validation.atlas import validate_atlas
 from confusius.validation.coordinates import validate_matching_coordinates
 from confusius.validation.mask import (
-    ensure_labels,
-    ensure_mask,
+    canonicalize_labels,
+    canonicalize_mask,
     validate_labels,
     validate_mask,
 )
@@ -31,9 +31,9 @@ from confusius.validation.voxeldata import (
 from confusius.validation.voxeldata import ensure_voxeldata as ensure_voxeldata
 
 __all__ = [
+    "canonicalize_labels",
+    "canonicalize_mask",
     "canonicalize_voxeldata",
-    "ensure_labels",
-    "ensure_mask",
     "ensure_time_aligned",
     "validate_atlas",
     "validate_bspline",

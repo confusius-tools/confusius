@@ -7,12 +7,12 @@ from typing import Any
 import numpy as np
 import xarray as xr
 from voxeldata import canonicalize_voxeldata as canonicalize_generic_voxeldata
-from voxeldata import require_positive_finite
 from voxeldata import validate_voxeldata as validate_generic_voxeldata
 from voxeldata.validation import RegularSpacingDims
 
 from confusius._dims import CORE_DIMS, TIME_DIM
 from confusius._utils.deprecation import move_legacy_affines_attr
+from confusius._utils.validation import require_positive_finite
 from confusius.timing import (
     TIMING_REFERENCE_FACTORS,
     convert_time_reference,

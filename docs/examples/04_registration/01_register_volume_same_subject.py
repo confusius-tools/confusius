@@ -62,7 +62,7 @@ def _load_angio_for_registration(session: str) -> xr.DataArray:
         / f"sub-rat75_ses-{session}_acq-{acq}_rec-minframe2d_pwd.nii.gz"
     )
     angio = cf.load(path).fusi.scale.db().compute()
-    return angio.vd.apply("qform")
+    return angio.vd.set_world_space("qform")
 
 
 fixed = _load_angio_for_registration(sessions[0])
@@ -258,7 +258,7 @@ composite_field = cf.registration.sample_displacement_field_like(
 
 # Local-only field: drop the rigid pre-affine, stored as a space transform, before
 # sampling.
-local_bspline = bspline_transform.vd.remove_transform("bspline_initialization")
+local_bspline = bspline_transform.vd.drop_transforms("bspline_initialization")
 local_field = cf.registration.sample_displacement_field_like(local_bspline, fixed)
 
 # For display, invert the pull fields so the arrows show apparent motion toward

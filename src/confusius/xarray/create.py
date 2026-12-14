@@ -9,12 +9,12 @@ import numpy as np
 import numpy.typing as npt
 import xarray as xr
 from voxeldata import create_voxeldata as create_generic_voxeldata
-from voxeldata import require_positive_finite
 
 from confusius._dims import TIME_DIM
 from confusius._utils.coordinates import get_probe_surface_origin
 from confusius._utils.deprecation import move_legacy_affines_attr
 from confusius._utils.timing import infer_per_pose_duration
+from confusius._utils.validation import require_positive_finite
 from confusius.timing import TIMING_REFERENCE_FACTORS, VolumeAcquisitionReference
 from confusius.validation.voxeldata import validate_voxeldata
 

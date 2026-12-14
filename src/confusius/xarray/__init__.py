@@ -46,7 +46,7 @@ _DEPRECATED_VOXELDATA_FUNCTIONS = {
     "reindex_voxels": "reindex_voxels",
     "reindex_voxels_like": "reindex_voxels_like",
 }
-"""Former geometry functions, mapped to their `voxeldata.affine` replacements."""
+"""Former geometry functions, mapped to their `voxeldata.geometry` replacements."""
 
 
 # SPEC-0001 recommends PEP 562-based lazy loading for public namespaces.
@@ -56,9 +56,9 @@ def __getattr__(name: str) -> Any:
 
         new = _DEPRECATED_VOXELDATA_FUNCTIONS[name]
         warn_deprecated(
-            f"confusius.xarray.{name}", f"voxeldata.affine.{new}", removed_in="0.12.0"
+            f"confusius.xarray.{name}", f"voxeldata.geometry.{new}", removed_in="0.12.0"
         )
-        return getattr(import_module("voxeldata.affine"), new)
+        return getattr(import_module("voxeldata.geometry"), new)
 
     module_name = _ATTR_TO_MODULE.get(name)
     if module_name is None:

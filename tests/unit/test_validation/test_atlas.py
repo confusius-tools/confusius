@@ -149,7 +149,7 @@ def test_named_frames_shared_by_atlas_variables() -> None:
     affine = np.eye(4)
     affine[0, 3] = 5.0
     ds = xr.Dataset(
-        {name: ds[name].vd.set_transform("sform", affine) for name in ds.data_vars},
+        {name: ds[name].vd.assign_transforms(sform=affine) for name in ds.data_vars},
         attrs=ds.attrs,
     )
     validate_atlas(ds)

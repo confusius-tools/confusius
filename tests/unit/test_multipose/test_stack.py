@@ -3,7 +3,6 @@
 import numpy as np
 import pytest
 import xarray as xr
-from voxeldata.geometry import get_voxel_to_world_affine
 
 from confusius.multipose import stack_poses
 from confusius.xarray import create_voxeldata
@@ -49,7 +48,7 @@ class TestStackPoses:
         assert result.dims == ("pose", "k", "j", "i")
         assert result.vd.geometry_dims == ("pose",)
         np.testing.assert_array_equal(result.coords["pose"].values, [0, 1])
-        np.testing.assert_allclose(get_voxel_to_world_affine(result), np.stack(affines))
+        np.testing.assert_allclose(result.vd.voxel_to_world, np.stack(affines))
         for i, da in enumerate(poses):
             np.testing.assert_array_equal(result.isel(pose=i).values, da.values)
 
@@ -176,7 +175,9 @@ class TestStackPoses:
         poses = [_make_pose(np.eye(4)), _make_pose(np.eye(4))]
         for position, name in enumerate(frame_names):
             if name is not None:
-                poses[position] = poses[position].vd.set_transform(name, np.eye(4))
+                poses[position] = poses[position].vd.assign_transforms(
+                    {name: np.eye(4)}
+                )
 
         with pytest.raises(ValueError, match="same space transforms"):
             stack_poses(poses)

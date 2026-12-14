@@ -6,12 +6,8 @@ import pandas as pd
 import pytest
 import xarray as xr
 from numpy.testing import assert_allclose
+from voxeldata import assign_index
 from voxeldata.extract import extract_with_labels
-from voxeldata.geometry import (
-    attach_voxel_to_world_index,
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
-)
 
 from confusius.signal import censor_samples, interpolate_samples
 
@@ -321,10 +317,10 @@ def test_interpolate_accepts_time_match_with_unrelated_scalar_coord(
             },
         },
     )
-    labels = attach_voxel_to_world_index(
+    labels = assign_index(
         labels,
-        get_voxel_to_world_affine(sample_voxeldata_3dt),
-        units=get_voxel_to_world_units(sample_voxeldata_3dt),
+        sample_voxeldata_3dt.vd.voxel_to_world,
+        units=sample_voxeldata_3dt.vd.world_units,
     )
     signals = extract_with_labels(sample_voxeldata_3dt, labels.isel(mask=0))
     mask_values = np.ones(signals.sizes["time"], dtype=bool)
@@ -439,10 +435,10 @@ def test_censor_accepts_time_match_with_unrelated_scalar_coord(sample_voxeldata_
             },
         },
     )
-    labels = attach_voxel_to_world_index(
+    labels = assign_index(
         labels,
-        get_voxel_to_world_affine(sample_voxeldata_3dt),
-        units=get_voxel_to_world_units(sample_voxeldata_3dt),
+        sample_voxeldata_3dt.vd.voxel_to_world,
+        units=sample_voxeldata_3dt.vd.world_units,
     )
     signals = extract_with_labels(sample_voxeldata_3dt, labels.isel(mask=0))
     mask_values = np.ones(signals.sizes["time"], dtype=bool)

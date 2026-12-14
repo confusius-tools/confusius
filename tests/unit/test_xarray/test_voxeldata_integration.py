@@ -92,7 +92,7 @@ def test_canonicalization_keeps_acquisition_validation_requirements(
 def test_scalar_selection_canonicalized_before_geometry_mutation(sample_voxeldata_3d):
     """Restore scalar-selected voxel axes explicitly before using VoxelData mutators."""
     selected = sample_voxeldata_3d.isel(k=1)
-    result = canonicalize_voxeldata(selected).vd.apply(np.eye(4))
+    result = canonicalize_voxeldata(selected).vd.apply_affine(np.eye(4))
     assert result.sizes["k"] == 1
     np.testing.assert_array_equal(result.squeeze("k").values, selected.values)
     for dim in ("z", "y", "x"):

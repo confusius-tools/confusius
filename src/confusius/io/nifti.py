@@ -20,15 +20,10 @@ import numpy.typing as npt
 import xarray as xr
 from dask.utils import parse_bytes
 from pydantic import ValidationError
-from voxeldata.affine import reindex_voxels
+from voxeldata import reindex_voxels
 from voxeldata.coordinates import (
     get_coordinate_spacing_info,
     get_representative_step,
-)
-from voxeldata.geometry import (
-    get_array_spacing,
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
 )
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
@@ -477,7 +472,7 @@ def _resolve_spatial_geometry_from_nifti(
 
     Selects the primary affine (sform preferred over qform when both are valid)
     and derives the full voxel-to-world affine plus its shared unit, ready to
-    pass straight to `attach_voxel_to_world_index` as `voxel_to_world=`/`units=`.
+    pass straight to `assign_index` as `voxel_to_world=`/`units=`.
     When a valid affine is available, `voxel_to_world`
     carries it exactly (any rotation/shear included) -- no axis-aligned-only
     decomposition. The world space is defined by the primary
@@ -1590,7 +1585,7 @@ def load_nifti(
       identity `"qform"` entry is written.
 
     The primary form's identity entry is what keeps that form recoverable after
-    [`apply`][voxeldata.accessors.VoxelDataAccessor.apply] re-anchors the world
+    [`set_world_space`][voxeldata.accessors.VoxelDataAccessor.set_world_space] re-anchors the world
     frame elsewhere: it is re-expressed along with the other entries, so
     [`save_nifti`][confusius.io.save_nifti] can still write the original header form.
 
@@ -1986,7 +1981,7 @@ def _get_spatial_spacings(data_array: xr.DataArray) -> list[float]:
     list[float]
         Signed spatial spacings for the NIfTI `x`, `y`, and `z` axes.
     """
-    voxel_spacings = get_array_spacing(data_array)
+    voxel_spacings = data_array.vd.spacing
     spacings = [voxel_spacings.get(dim) for dim in reversed(VOXEL_DIMS)]
     return [1.0 if spacing is None else float(spacing) for spacing in spacings]
 
@@ -2204,7 +2199,7 @@ def _build_nifti_voxel_to_world_affine(
                     f"voxel coordinates, but {dim!r} is irregular."
                 )
 
-    confusius_affine = get_voxel_to_world_affine(reindex_voxels(data_array))
+    confusius_affine = reindex_voxels(data_array).vd.voxel_to_world
     return confusius_affine[[2, 1, 0, 3]][:, [2, 1, 0, 3]]
 
 
@@ -2551,9 +2546,7 @@ def _create_nifti_image(
     # codes are zero. Otherwise NiBabel may recreate an sform during serialization.
     nifti_img.set_sform(sform_affine, code=resolved_sform_code)
 
-    space_unit_nib = _CONFUSIUS_TO_NIFTI_SPACE_UNITS.get(
-        get_voxel_to_world_units(data_array)
-    )
+    space_unit_nib = _CONFUSIUS_TO_NIFTI_SPACE_UNITS.get(data_array.vd.world_units)
     if space_unit_nib is not None:
         nifti_img.header.set_xyzt_units(xyz=space_unit_nib, t="sec")
 
@@ -2653,7 +2646,7 @@ def convert_to_nifti(
             "A NIfTI file stores a single voxel-to-world affine, but the data has "
             f"one per label of {geometry_dims!r}. Select a single label first."
         )
-    world_units = get_voxel_to_world_units(data_array)
+    world_units = data_array.vd.world_units
     if world_units not in _CONFUSIUS_TO_NIFTI_SPACE_UNITS:
         # Without a spatial unit in the header, the file would reload as millimeters
         # with unchanged numbers, silently rescaling the geometry.
@@ -2800,7 +2793,7 @@ def save_nifti(
     ...     spacing=(0.4, 0.1, 0.1),
     ... )
     >>> cf.io.save_nifti(da, "output.nii.gz")
-    >>> da = da.vd.set_transform("template", np.eye(4))
+    >>> da = da.vd.assign_transforms(template=np.eye(4))
     >>> cf.io.save_nifti(da, "output.nii.gz", sform="template")
     """
     path = Path(path)

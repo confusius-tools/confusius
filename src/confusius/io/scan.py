@@ -308,7 +308,7 @@ def _build_scan_affines(
     `sform`/`qform` entry of the selected NIfTI affine), and
     `probe` maps world coordinates to the first pose's probe space (`z`
     elevation, `y` depth, `x` lateral). Both are single `(4, 4)` affines so that
-    `.vd.apply("probe")` places every pose relative to the first one
+    `.vd.set_world_space("probe")` places every pose relative to the first one
     and pose consolidation passes them through.
 
     Parameters
@@ -535,7 +535,7 @@ def load_scan(
 
     `da.vd.transforms` contains `lab` (identity) and `probe`
     (relative to the first probe pose). These can be applied with
-    `da.vd.apply(...)`. If `bps_path` is provided, `brain` is also
+    `da.vd.apply_affine(...)`. If `bps_path` is provided, `brain` is also
     stored, mapping world coordinates to native Iconeus brain coordinates.
 
     Provenance metadata (`iconeus_*`, `software_version`, `device_serial_number`) are
