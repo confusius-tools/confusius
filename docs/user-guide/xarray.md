@@ -199,7 +199,7 @@ band = pwd.sel(y=slice(3, 5))                   # depths 3-5 mm, by coordinate.
 
 Selection by world coordinate follows a few rules of its own, such as when a value
 must match a voxel center exactly; see [Selecting by world
-coordinate](voxeldata.md#selecting-by-world-coordinate).
+coordinate](https://confusius.tools/voxeldata/latest/user-guide/voxeldata/#selecting-by-world-coordinate).
 
 !!! warning "Multi-pose caveat"
     For recordings with a `pose` dimension, world coordinates are pose-dependent.
@@ -291,7 +291,7 @@ multipose = cf.create_voxeldata(
 )
 ```
 
-See [Geometry Dimensions](voxeldata.md#geometry-dimensions) for the resulting geometry
+See [Probe Poses](voxeldata.md#probe-poses) for the resulting geometry
 and the [Multi-Pose Data guide](multipose.md) for a full example.
 
 ### Beamformed IQ Data
@@ -372,8 +372,9 @@ section shows the operations; the model page explains the concepts behind them.
 ### Reading Geometry
 
 `.vd.spacing`, `.vd.origin`, and `.vd.direction` describe the voxel-to-world affine in
-the form most imaging tools expect; see [World Space](voxeldata.md#world-space) for
-how the three combine.
+the form most imaging tools expect; see [Origin, Spacing,
+Direction](https://confusius.tools/voxeldata/latest/user-guide/voxeldata/#origin-spacing-direction)
+for how the three combine.
 
 - [`.vd.spacing`][voxeldata.accessors.VoxelDataAccessor.spacing] returns the step size
   along each voxel dimension as a dictionary in world units:
@@ -440,7 +441,7 @@ spaces](voxeldata.md#reference-spaces) are read from `.vd.transforms` and manage
 [`apply`][voxeldata.accessors.VoxelDataAccessor.apply] re-expresses the world
 coordinates through an affine—either a `(4, 4)` array, or the name of a space whose transform is stored
 in `.vd.transforms`, which then [becomes the world
-space](voxeldata.md#switching-world-spaces):
+space](https://confusius.tools/voxeldata/latest/user-guide/voxeldata/#switching-world-spaces):
 
 ```python
 list(pwd.vd.transforms)
@@ -554,7 +555,7 @@ pwd_um.vd.spacing
 # {'k': 400.0000059604645, 'j': 48.31999912858009, 'i': 100.00000149011612}
 ```
 
-The labels of a [geometry dimension](voxeldata.md#geometry-dimensions) such as `pose`
+The labels of a [geometry dimension](https://confusius.tools/voxeldata/latest/user-guide/voxeldata/#geometry-dimensions) such as `pose`
 are tied to the affines. Select or reorder them with `.isel()`/`.sel()`, and relabel
 them with
 [`assign_geometry_coords`][voxeldata.accessors.VoxelDataAccessor.assign_geometry_coords]

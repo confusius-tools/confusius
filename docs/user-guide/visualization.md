@@ -113,7 +113,7 @@ VoxelData arrays have voxel dimensions `k`, `j`, `i`. Their world coordinates `z
 consequences:
 
 - `slice_mode` and `slice_coords` take world names and world positions, as in
-  [selection by world coordinate](voxeldata.md#selecting-by-world-coordinate). Only
+  [selection by world coordinate](https://confusius.tools/voxeldata/latest/user-guide/voxeldata/#selecting-by-world-coordinate). Only
   napari's `dim_order` takes voxel dimension names.
 - `data["z"].values` is a 3D array, not a 1D axis. For an axis-aligned volume, read
   the world position of each slice along one line of voxels:

@@ -2,7 +2,7 @@
 # # Transforms 101
 #
 # A VoxelData array stores values on a voxel grid positioned in world space by a
-# [voxel-to-world affine](../../../user-guide/voxeldata.md#world-space). The
+# [voxel-to-world affine](https://confusius.tools/voxeldata/latest/user-guide/voxeldata/#voxel-to-world-affine). The
 # [`.vd`][voxeldata.accessors.VoxelDataAccessor] accessor lets you translate, rotate,
 # zoom, and flip that grid by updating its affine. **The data values are not
 # resampled**: resampling occurs when plotting (e.g.,

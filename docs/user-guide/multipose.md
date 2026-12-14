@@ -22,7 +22,7 @@ one voxel-to-world affine per pose, and `data.vd.geometry_dims` is `("pose",)`.
 - **Geometry**: World coordinates `(z, y, x)` have dimensions `(pose, k, j, i)`. Poses
   may have identical affines, but a `pose` dimension sharing a single `(4, 4)` affine
   is rejected; use another dimension name for axes that are not probe positions. See
-  [Geometry Dimensions](voxeldata.md#geometry-dimensions).
+  [Probe Poses](voxeldata.md#probe-poses).
 - **Timing**: When poses are acquired sequentially, their timestamps differ. The time
   coordinate then has dimensions `(time, pose)` rather than `(time,)`. Selecting one
   pose gives its 1D time coordinate:
@@ -229,7 +229,7 @@ Because each pose has its own grid, other operations need more care:
     ```
 
   The same holds for `.vd.origin` and, with per-pose timestamps, `.vd.dt`. See
-  [Selecting by world coordinate](voxeldata.md#selecting-by-world-coordinate).
+  [Selecting by World Coordinate](https://confusius.tools/voxeldata/latest/user-guide/voxeldata/#selecting-by-world-coordinate).
 - **Masks and label maps** need a `pose` dimension of their own, such as `(pose, k, j,
   i)`. A single `(k, j, i)` map is only accepted when every pose has the same grid.
 - **Reducing over `pose`**, as in `pwd.mean("pose")`, returns a plain array without
