@@ -10,7 +10,7 @@ A **VoxelData array** is an
 [xarray.DataArray](https://docs.xarray.dev/en/stable/getting-started-guide/why-xarray.html#core-data-structures)
 whose voxels are located in physical space by a voxel-to-world index. The model comes
 from the modality-independent
-[`voxeldata`](https://github.com/confusius-tools/voxeldata) package. ConfUSIus uses it
+[VoxelData](https://confusius.tools/voxeldata/) package. ConfUSIus uses it
 for beamformed IQ and fUSI recordings, atlas volumes, decomposition maps, and
 displacement fields. Importing ConfUSIus registers two accessors on every DataArray:
 VoxelData's **`.vd`** for geometry, extraction, and reconstruction, and **`.fusi`**
@@ -125,14 +125,10 @@ order of leading dimensions. Both `(time, pose, k, j, i)` and
 `(pose, time, k, j, i)` are valid, as are arrays with extra leading dimensions.
 Validation checks validity without changing the order.
 
-When a stable order is useful, ConfUSIus's
-[`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata] places
-extra axes first, keeps `time` and `pose` in their input order, and places
-`(k, j, i)` last. It also fills in and validates acquisition metadata. The generic
-`data.vd.canonicalize()` uses `(...extra_dims, time, k, j, i)`, where `pose` is an
-extra dimension like any other. Both preserve the relative order of extra dimensions
-and restore scalar-selected voxel dimensions without inserting absent nonspatial
-dimensions.
+When a stable order is useful,
+[`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata] places extra
+dimensions first, then `time` and `pose` in their input order, then `(k, j, i)`, and
+fills in acquisition metadata.
 
 Keeping spatial dimensions last has practical benefits:
 
@@ -175,8 +171,7 @@ VoxelData array and want to check that it still satisfies the VoxelData model, u
 ConfUSIus consumers use
 [`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata] to restore voxel
 dimensions collapsed by [`.isel`][xarray.DataArray.isel], fill in missing acquisition
-metadata, and validate the array. Canonicalization preserves the relative order of the
-acquisition axes.
+metadata, and validate the array.
 
 ## Temporal Conventions
 
@@ -261,7 +256,6 @@ For most recordings, one voxel-to-world affine defines one world grid for the wh
 DataArray. A recording with a `pose` dimension always carries one affine per pose,
 even when the matrices are identical. Its world coordinates then depend on `pose`:
 select a pose before [selecting by world coordinate](#selecting-by-world-coordinate).
-Consolidating a spatial sweep requires distinct grid positions along the sweep axis.
 
 Each space feeds the next: array position gets a voxel label, a voxel label gets a world
 coordinate, and a world coordinate can reach any number of reference spaces:
@@ -389,12 +383,6 @@ The voxel-to-world affine can be read with
 replaced outright with
 [`.vd.set_voxel_to_world`][voxeldata.accessors.VoxelDataAccessor.set_voxel_to_world].
 
-Scalar spatial selection, such as `data.isel(k=0)`, removes a required voxel
-dimension. Every `.vd` method that changes geometry, such as `.vd.apply()` or
-`.vd.set_transform()`, restores it automatically; with `inplace=True` they raise
-instead. A scalar-selected `pose` is not restored; it selects one probe pose and
-its geometry.
-
 That raw mapping is rarely what you want directly, though: most tools that consume
 world-space geometry think in [array space](#array-space), not in whatever labels the
 `(k, j, i)` coordinates happen to carry after upstream cropping or striding. If you
@@ -433,7 +421,7 @@ world coordinates from array position rather than from labels:
 world = origin + direction @ (spacing * array_position)
 ```
 
-### World units
+### World Units
 
 World coordinates, voxel spacing, origins, and [reference spaces](#reference-spaces) of
 one array share a single length unit. It is stored on the `VoxelToWorldIndex` and read
@@ -472,19 +460,12 @@ ValueError: Cannot automatically align VoxelToWorldIndex-backed arrays with diff
 ```
 
 !!! warning "Don't set attributes on world coordinates directly"
-    World coordinates `(z, y, x)` are always derived fresh from the
-    `VoxelToWorldIndex`; any operation that touches the index (`.isel`,
-    `.assign_coords`, etc.) regenerates them, including their `.attrs`, from the index's
-    own state. Mutating `data.coords["z"].attrs[...]` directly is unsupported: the
-    mutation is silently discarded the next time the coordinate is rebuilt. The index
-    does write `units` onto each world coordinate's `.attrs` too, purely so external
-    packages that read it from there still see it — but some xarray operations that
-    combine several arrays (e.g. `xr.where`, which only keeps attrs from its `x`
-    argument) can drop that copy from the result without touching the index's own
-    `units`. Always trust `.vd.world_units`, never `.coords["z"].attrs["units"]`,
-    when correctness matters.
+    World coordinates `(z, y, x)` are regenerated from the `VoxelToWorldIndex`
+    whenever the index is touched, so edits to their `.attrs` are discarded. Read the
+    unit from `.vd.world_units`, not from `.coords["z"].attrs["units"]`, which some
+    xarray operations drop.
 
-### Selecting by world coordinate
+### Selecting by World Coordinate
 
 [`.sel`][xarray.DataArray.sel] accepts the world coordinates `z`, `y`, and `x`, in
 world units. The `volume` above has voxel centers at depths (`y`) 2.0, 2.2, ..., 3.0:
