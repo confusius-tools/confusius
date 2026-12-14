@@ -42,8 +42,9 @@ def move_legacy_affines_attr(data: xr.DataArray) -> xr.DataArray:
     -------
     xarray.DataArray
         `data` unchanged when it has no `attrs["affines"]`. Otherwise a copy with
-        those frames set on the index, except names the index already holds, and the
-        attribute removed.
+        those transforms set on the index under their current names (`"world_to_lab"`
+        becomes `"lab"`), except names the index already holds, and the attribute
+        removed.
 
     Warns
     -----
@@ -60,7 +61,8 @@ def move_legacy_affines_attr(data: xr.DataArray) -> xr.DataArray:
     legacy = data.attrs["affines"]
     result = data.copy(deep=False)
     result.attrs = {k: v for k, v in data.attrs.items() if k != "affines"}
-    for name, affine in legacy.items():
+    for legacy_name, affine in legacy.items():
+        name = legacy_name.removeprefix("world_to_")
         if name not in result.vd.transforms:
             result = result.vd.set_transform(name, affine)
     return result

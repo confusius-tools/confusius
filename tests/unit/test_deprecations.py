@@ -174,14 +174,14 @@ def test_legacy_affines_attr_moves_onto_index():
             np.zeros((2, 3, 4)),
             dims=("k", "j", "i"),
             spacing=(1.0, 1.0, 1.0),
-            attrs={"affines": {"lab": np.diag([2.0, 2.0, 2.0, 1.0])}},
+            attrs={"affines": {"world_to_lab": np.diag([2.0, 2.0, 2.0, 1.0])}},
         )
     assert "affines" not in data.attrs
     np.testing.assert_array_equal(
         data.vd.transforms["lab"], np.diag([2.0, 2.0, 2.0, 1.0])
     )
 
-    legacy = data.assign_attrs(affines={"brain": np.eye(4)})
+    legacy = data.assign_attrs(affines={"world_to_brain": np.eye(4)})
     with DEPRECATED:
         result = canonicalize_voxeldata(legacy)
     assert set(result.vd.transforms) == {"lab", "brain"}

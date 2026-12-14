@@ -47,7 +47,7 @@ Current development version for the next ConfUSIus release.
   prefix: NIfTI headers load as `qform` and `sform`, and SCAN recordings carry `lab`,
   `probe`, and `brain`. [`create_voxeldata`][confusius.xarray.create_voxeldata] and
   `canonicalize_voxeldata` move transforms left in `attrs["affines"]` onto the index,
-  under their old names, with a `FutureWarning`
+  renamed the same way, with a `FutureWarning`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Leading dimensions keep their input order: `create_voxeldata` no longer moves them
   to `(..., time, pose, k, j, i)`, and validation accepts any order.
