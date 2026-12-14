@@ -111,7 +111,7 @@ jobs:
             '.state == "open" and .head.sha == $sha and any(.labels[]; .name == "docs-preview")' \
             <<< "$PR" > /dev/null
           git clone --depth 1 \
-            "https://x-access-token:$DOCS_DEPLOY_TOKEN@github.com/confusius-tools/confusius-docs.git" \
+            "https://x-access-token:$DOCS_DEPLOY_TOKEN@github.com/confusius-tools/confusius-tools.github.io.git" \
             /tmp/confusius-docs
           git -C /tmp/confusius-docs config user.name "github-actions[bot]"
           git -C /tmp/confusius-docs config user.email "github-actions[bot]@users.noreply.github.com"

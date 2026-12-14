@@ -75,7 +75,8 @@ just pre-commit
 ### Documentation
 
 Documentation is built on GitHub Actions and deployed to a separate GitHub Pages
-repository ([confusius-tools/confusius-docs](https://github.com/confusius-tools/confusius-docs)).
+repository, the organization site
+([confusius-tools/confusius-tools.github.io](https://github.com/confusius-tools/confusius-tools.github.io)).
 Documentation is built and checked for every pull request. To publish a preview,
 add the **`docs-preview` GitHub label** to the PR. The latest successful Docs build
 for its current commit is deployed, and subsequent successful builds refresh the
