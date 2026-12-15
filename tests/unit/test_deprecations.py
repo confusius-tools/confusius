@@ -97,6 +97,19 @@ def test_fusi_affine_accessor_forwards_to_vd(sample_voxeldata_3d):
         )
 
 
+def test_fusi_affine_accepts_former_world_to_names(sample_voxeldata_3d):
+    data = sample_voxeldata_3d.vd.assign_transforms(lab=np.diag([2, 2, 2, 1]))
+    with DEPRECATED:
+        np.testing.assert_array_equal(
+            data.fusi.affine.apply("world_to_lab").vd.voxel_to_world,
+            data.vd.set_world_space("lab").vd.voxel_to_world,
+        )
+    with DEPRECATED:
+        np.testing.assert_array_equal(
+            data.fusi.affine.to(data, via="world_to_lab"), np.eye(4)
+        )
+
+
 def test_fusi_affine_set_voxel_to_world_keeps_named_frames(sample_voxeldata_3d):
     """Unlike `.vd.set_voxel_to_world()`, the former API kept space transforms."""
     data = sample_voxeldata_3d.vd.assign_transforms(lab=np.diag([2, 2, 2, 1]))
@@ -145,14 +158,12 @@ def test_extract_module_canonicalizes_like_before(sample_voxeldata_3dt, mask):
 @pytest.mark.parametrize(
     ("name", "new"),
     [
-        ("apply_affine", "apply_affine"),
         ("apply_flip", "apply_flip"),
         ("apply_rotation", "apply_rotation"),
         ("apply_translation", "apply_translation"),
         ("apply_zoom", "apply_zoom"),
         ("get_bounding_box", "get_bounding_box"),
         ("get_geometry_center", "get_geometry_center"),
-        ("get_relative_affine", "get_relative_transform"),
         ("reindex_voxels", "reindex_voxels"),
         ("reindex_voxels_like", "reindex_voxels_like"),
     ],
@@ -163,6 +174,27 @@ def test_xarray_geometry_functions_forward_to_voxeldata(name, new):
     with pytest.warns(FutureWarning, match=rf"voxeldata\.geometry\.{new}\b"):
         function = getattr(namespace, name)
     assert function is getattr(voxeldata.geometry, new)
+
+
+@pytest.mark.parametrize("lab", ["lab", "world_to_lab"])
+def test_xarray_affine_functions_accept_former_names(sample_voxeldata_3d, lab):
+    from confusius.xarray import apply_affine, get_relative_affine
+
+    data = sample_voxeldata_3d.vd.assign_transforms(lab=np.diag([2, 2, 2, 1]))
+    shift = np.eye(4)
+    shift[0, 3] = 5.0
+    with DEPRECATED:
+        np.testing.assert_array_equal(
+            apply_affine(data, shift).vd.voxel_to_world,
+            data.vd.apply_affine(shift).vd.voxel_to_world,
+        )
+    with DEPRECATED:
+        np.testing.assert_array_equal(
+            apply_affine(data, lab).vd.voxel_to_world,
+            data.vd.set_world_space("lab").vd.voxel_to_world,
+        )
+    with DEPRECATED:
+        np.testing.assert_array_equal(get_relative_affine(data, data, lab), np.eye(4))
 
 
 def test_ensure_voxeldata_forwards_to_canonicalize(sample_voxeldata_3d):

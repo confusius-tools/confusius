@@ -1,8 +1,15 @@
-"""Deprecated `.fusi.affine` accessor, forwarding to VoxelData's `.vd` accessor."""
+"""Deprecated geometry API, forwarding to VoxelData.
+
+Space transforms lost their `world_to_` prefix in 0.11.0, so the deprecated functions
+and methods that take a space name strip it to keep accepting the former names.
+"""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+
+from voxeldata.geometry import apply_affine as voxeldata_apply_affine
+from voxeldata.geometry import get_relative_transform, set_world_space
 
 from confusius._utils.deprecation import warn_deprecated
 
@@ -10,6 +17,67 @@ if TYPE_CHECKING:
     import numpy as np
     import numpy.typing as npt
     import xarray as xr
+
+
+def apply_affine(
+    da: xr.DataArray, affine: npt.ArrayLike | str, inplace: bool = False
+) -> xr.DataArray:
+    """Apply an affine. Deprecated: use `voxeldata.geometry.apply_affine()`.
+
+    Parameters
+    ----------
+    da : xarray.DataArray
+        VoxelData array.
+    affine : numpy.typing.ArrayLike or str
+        Affine, or the name of a space transform to make the world space. A former
+        `world_to_` name, such as `"world_to_probe"`, is also accepted.
+    inplace : bool, default: False
+        Whether to modify the array in place.
+
+    Returns
+    -------
+    xarray.DataArray
+        Array with the transformed geometry.
+    """
+    if isinstance(affine, str):
+        warn_deprecated(
+            "confusius.xarray.apply_affine()",
+            "voxeldata.geometry.set_world_space()",
+            removed_in="0.12.0",
+        )
+        return set_world_space(da, affine.removeprefix("world_to_"), inplace=inplace)
+    warn_deprecated(
+        "confusius.xarray.apply_affine()",
+        "voxeldata.geometry.apply_affine()",
+        removed_in="0.12.0",
+    )
+    return voxeldata_apply_affine(da, affine, inplace=inplace)
+
+
+def get_relative_affine(da: xr.DataArray, other: xr.DataArray, via: str) -> np.ndarray:
+    """Relative affine. Deprecated: use `voxeldata.geometry.get_relative_transform()`.
+
+    Parameters
+    ----------
+    da : xarray.DataArray
+        Source VoxelData array.
+    other : xarray.DataArray
+        Target VoxelData array.
+    via : str
+        Space transform shared by both arrays. A former `world_to_` name, such as
+        `"world_to_lab"`, is also accepted.
+
+    Returns
+    -------
+    numpy.ndarray
+        Affine from `da`'s world space to `other`'s.
+    """
+    warn_deprecated(
+        "confusius.xarray.get_relative_affine()",
+        "voxeldata.geometry.get_relative_transform()",
+        removed_in="0.12.0",
+    )
+    return get_relative_transform(da, other, via.removeprefix("world_to_"))
 
 
 class FUSIAffineAccessor:
@@ -141,7 +209,8 @@ class FUSIAffineAccessor:
         other : xarray.DataArray
             Target VoxelData array.
         via : str
-            Space transform shared by both arrays.
+            Space transform shared by both arrays. A former `world_to_` name, such
+            as `"world_to_lab"`, is also accepted.
 
         Returns
         -------
@@ -151,15 +220,18 @@ class FUSIAffineAccessor:
         warn_deprecated(
             ".fusi.affine.to()", ".vd.get_relative_transform()", removed_in="0.12.0"
         )
-        return self._obj.vd.get_relative_transform(other, via=via)
+        return self._obj.vd.get_relative_transform(
+            other, via=via.removeprefix("world_to_")
+        )
 
     def apply(self, affine: Any, inplace: bool = False) -> xr.DataArray:
-        """Apply an affine to the geometry. Deprecated: use `.vd.set_world_space()` or `.vd.apply_affine()`.
+        """Apply an affine. Deprecated: use `.vd.apply_affine()` or `.vd.set_world_space()`.
 
         Parameters
         ----------
         affine : numpy.ndarray or str
-            Affine, or the name of a space transform.
+            Affine, or the name of a space transform. A former `world_to_` name, such
+            as `"world_to_probe"`, is also accepted.
         inplace : bool, default: False
             Whether to modify the array in place.
 
@@ -172,7 +244,9 @@ class FUSIAffineAccessor:
             warn_deprecated(
                 ".fusi.affine.apply()", ".vd.set_world_space()", removed_in="0.12.0"
             )
-            return self._obj.vd.set_world_space(affine, inplace=inplace)
+            return self._obj.vd.set_world_space(
+                affine.removeprefix("world_to_"), inplace=inplace
+            )
         warn_deprecated(
             ".fusi.affine.apply()", ".vd.apply_affine()", removed_in="0.12.0"
         )
