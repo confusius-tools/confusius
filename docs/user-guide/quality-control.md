@@ -16,7 +16,6 @@ ConfUSIus provides three QC metrics, divided into two categories:
 | Coefficient of variation | [`compute_cv`][confusius.qc.compute_cv] | Spatial | Mapping temporal variability |
 | Temporal SNR | [`compute_tsnr`][confusius.qc.compute_tsnr] | Spatial | — see note below |
 
-
 ??? example "Example dataset setup (Landemard *et al.*, 2026)"
     The figures on this page are generated using the Landemard *et al.* (2026)
     dataset[^landemard2026] obtained with
@@ -327,14 +326,6 @@ variability.
 
     ![tSNR spatial map](../images/qc/qc-tsnr-light.png#only-light)
     ![tSNR spatial map](../images/qc/qc-tsnr-dark.png#only-dark)
-
-## Next Steps
-
-After quality control, you're ready to move on to:
-
-1. **[Registration](registration.md)**: Correct for motion and align acquisitions to an
-   anatomical template.
-2. **[Signal Processing](signal.md)**: Extract regional signals and apply denoising.
 
 ## API Reference
 

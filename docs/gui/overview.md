@@ -10,7 +10,7 @@ control—no scripting required.
 
 !!! question "New to napari?"
     This guide only covers ConfUSIus-specific features. If you are new to napari, the
-    official [napari tutorials](https://napari.org/dev/tutorials/index.html) are a great
+    official [napari tutorials](https://napari.org/stable/tutorials/index.html) are a great
     starting point for learning the viewer, layer system, and annotation tools. napari
     also has a rich [plugin hub](https://napari-hub.org) with plugins for loading videos,
     multimodal recordings, and much more—all of which can be used alongside ConfUSIus.
@@ -140,7 +140,7 @@ from another layer.
   plotting from Python.
 - [Quality Control](../user-guide/quality-control.md): background and interpretation of
   the QC metrics computed by the plugin.
-- [napari tutorials](https://napari.org/dev/tutorials/index.html): official guides
+- [napari tutorials](https://napari.org/stable/tutorials/index.html): official guides
   covering the viewer, layer system, and annotation tools.
 - [napari hub](https://napari-hub.org): community plugins for loading additional data
   types and extending the viewer.
