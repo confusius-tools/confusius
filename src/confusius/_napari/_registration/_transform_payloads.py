@@ -318,7 +318,6 @@ def _normalize_loaded_bspline_transform(transform: xr.DataArray) -> xr.DataArray
     normalized.attrs = normalized.attrs.copy()
     for key in (
         "confusius_transform_kind",
-        "confusius_transform_metadata_json",
         "name",
         "source_layer_name",
         "target_layer_name",
@@ -621,7 +620,7 @@ def _save_bspline_transform_payload(
 
 
 def _load_bspline_transform_payload(path: str | Path) -> BSplineTransformPayload:
-    """Load a B-spline transform payload from NIfTI or legacy Zarr.
+    """Load a B-spline transform payload from NIfTI.
 
     Parameters
     ----------
@@ -634,86 +633,28 @@ def _load_bspline_transform_payload(path: str | Path) -> BSplineTransformPayload
         Loaded B-spline transform payload.
     """
     path = Path(path)
-    if path.suffix == ".zarr":
-        ds = xr.open_zarr(path)
-        try:
-            if ds.attrs.get("confusius_transform_kind") != "bspline":
-                raise ValueError(
-                    "Zarr transform store does not contain a ConfUSIus B-spline transform."
-                )
-            payload_metadata = json.loads(
-                cast("str", ds.attrs["confusius_transform_payload_json"])
-            )
-            if not isinstance(payload_metadata, dict):
-                # "does not contain a ConfUSIus transform" checks above.
-                raise ValueError("Stored transform payload metadata is malformed.")  # noqa: TRY004
-            transform = ds["bspline_transform"].load()
-        finally:
-            ds.close()
-
-        if "bspline" in payload_metadata:
-            payload_with_kind = {"kind": "bspline", **payload_metadata}
-            return cast("BSplineTransformPayload", payload_with_kind)
-    else:
-        transform = load_dataarray(path)
-        if transform.attrs.get("confusius_transform_kind") != "bspline":
-            raise ValueError(
-                "NIfTI transform file does not contain a ConfUSIus B-spline transform."
-            )
-        if "confusius_transform_metadata_json" in transform.attrs:
-            payload_metadata = json.loads(
-                cast("str", transform.attrs["confusius_transform_metadata_json"])
-            )
-            if not isinstance(payload_metadata, dict):
-                # "does not contain a ConfUSIus transform" checks above.
-                raise ValueError("Stored transform payload metadata is malformed.")
-        else:
-            payload_metadata = {
-                key: transform.attrs[key]
-                for key in (
-                    "name",
-                    "source_layer_name",
-                    "target_layer_name",
-                    "operation",
-                    "transform_model",
-                    "metric",
-                    "output_grid",
-                    "diagnostics",
-                )
-                if key in transform.attrs
-            }
-            if "input_grid" in transform.attrs:
-                payload_metadata["input_grid"] = transform.attrs["input_grid"]
+    transform = load_dataarray(path)
+    if transform.attrs.get("confusius_transform_kind") != "bspline":
+        raise ValueError(
+            "NIfTI transform file does not contain a ConfUSIus B-spline transform."
+        )
+    payload_metadata = {
+        key: transform.attrs[key]
+        for key in (
+            "name",
+            "source_layer_name",
+            "target_layer_name",
+            "operation",
+            "transform_model",
+            "metric",
+            "output_grid",
+            "input_grid",
+            "diagnostics",
+        )
+        if key in transform.attrs
+    }
 
     transform = _normalize_loaded_bspline_transform(transform)
-    grid = get_input_grid_from_payload(
-        payload_metadata
-    ) or get_output_grid_from_payload(payload_metadata)
-    component_values = [str(v) for v in transform.coords["component"].values]
-    if grid["dims"] == component_values:
-        # Legacy NIfTI files (no confusius_transform_metadata_json sidecar) don't
-        # carry the control-point grid's own geometry reliably; recover it from the
-        # recorded output/input grid instead, rebuilding the voxel-to-world index
-        # (rather than assigning raw coordinate arrays) to keep `transform`
-        # a VoxelData array.
-        spatial_dims = [str(dim) for dim in transform.dims[1:]]
-        order = [grid["dims"].index(dim) for dim in spatial_dims]
-        direction = np.asarray(transform.vd.direction, dtype=np.float64)
-        spacing = np.asarray(grid["spacing"], dtype=np.float64)[order]
-        origin = np.asarray(grid["origin"], dtype=np.float64)[order]
-        voxel_to_world = np.eye(len(spatial_dims) + 1, dtype=np.float64)
-        voxel_to_world[:-1, :-1] = direction * spacing
-        voxel_to_world[:-1, -1] = origin
-        units = transform.vd.world_units
-        transform = create_voxeldata(
-            transform.values,
-            dims=("component", *spatial_dims),
-            extra_coords={"component": transform.coords["component"].values},
-            voxel_to_world=voxel_to_world,
-            units=units,
-            transforms=transform.vd.transforms,
-            attrs=transform.attrs,
-        )
     validate_bspline(transform)
     payload: BSplineTransformPayload = {
         "kind": "bspline",
@@ -779,11 +720,7 @@ def load_transform_payload(path: str | Path) -> TransformPayload:
         Loaded transform payload.
     """
     path = Path(path)
-    if (
-        path.suffix == ".zarr"
-        or path.name.endswith(".nii")
-        or path.name.endswith(".nii.gz")
-    ):
+    if path.name.endswith((".nii", ".nii.gz")):
         return _load_bspline_transform_payload(path)
 
     payload = json.loads(path.read_text())

@@ -704,7 +704,7 @@ def load_transform(panel: RegistrationPanel) -> None:
         panel,
         "Load transform",
         start,
-        "Transform files (*.json *.nii *.nii.gz *.zarr)",
+        "Transform files (*.json *.nii *.nii.gz)",
     )
     if not path_str:
         return

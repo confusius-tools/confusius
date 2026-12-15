@@ -132,6 +132,28 @@ def test_fusi_affine_set_voxel_to_world_accepts_pose_stacks():
     np.testing.assert_array_equal(result.vd.voxel_to_world, shifted)
 
 
+def test_fusi_affine_set_voxel_to_world_rejects_one_affine_for_poses():
+    stack = np.stack([np.eye(4), np.eye(4)])
+    stack[1, 0, 3] = 2.0
+    data = create_voxeldata(
+        np.zeros((2, 2, 3, 4)), dims=("pose", "k", "j", "i"), voxel_to_world=stack
+    )
+    with DEPRECATED, pytest.raises(ValueError, match="one voxel-to-world affine per"):
+        data.fusi.affine.set_voxel_to_world(np.eye(4))
+
+
+def test_fusi_affine_set_voxel_to_world_accepts_plain_arrays():
+    """The former API also built the geometry of a DataArray without one."""
+    data = xr.DataArray(
+        np.zeros((2, 3, 4)),
+        dims=("k", "j", "i"),
+        coords={"k": [0, 1], "j": [0, 1, 2], "i": [0, 1, 2, 3]},
+    )
+    with DEPRECATED:
+        result = data.fusi.affine.set_voxel_to_world(np.diag([2, 2, 2, 1]))
+    np.testing.assert_array_equal(result.vd.voxel_to_world, np.diag([2, 2, 2, 1]))
+
+
 def test_fusi_affine_set_voxel_to_world_keeps_named_frames(sample_voxeldata_3d):
     """Unlike `.vd.set_voxel_to_world()`, the former API kept space transforms."""
     data = sample_voxeldata_3d.vd.assign_transforms(lab=np.diag([2, 2, 2, 1]))
@@ -225,22 +247,3 @@ def test_ensure_voxeldata_forwards_to_canonicalize(sample_voxeldata_3d):
     xr.testing.assert_identical(
         result, canonicalize_voxeldata(sample_voxeldata_3d.isel(k=0))
     )
-
-
-def test_legacy_affines_attr_moves_onto_index():
-    with DEPRECATED:
-        data = create_voxeldata(
-            np.zeros((2, 3, 4)),
-            dims=("k", "j", "i"),
-            spacing=(1.0, 1.0, 1.0),
-            attrs={"affines": {"world_to_lab": np.diag([2.0, 2.0, 2.0, 1.0])}},
-        )
-    assert "affines" not in data.attrs
-    np.testing.assert_array_equal(
-        data.vd.transforms["lab"], np.diag([2.0, 2.0, 2.0, 1.0])
-    )
-
-    legacy = data.assign_attrs(affines={"world_to_brain": np.eye(4)})
-    with DEPRECATED:
-        result = canonicalize_voxeldata(legacy)
-    assert set(result.vd.transforms) == {"lab", "brain"}

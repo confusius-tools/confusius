@@ -128,7 +128,9 @@ def stack_poses(
     transforms = {}
     for name in sorted(space_names):
         stack = np.stack([value.vd.transforms[name] for value in poses])
-        transforms[name] = stack[0] if np.allclose(stack, stack[0]) else stack
+        transforms[name] = (
+            stack[0] if np.allclose(stack, stack[0], atol=1e-6) else stack
+        )
 
     stacked = xr.concat(promoted, dim=POSE_DIM, join="exact")
     stacked = stacked.vd.set_voxel_to_world(

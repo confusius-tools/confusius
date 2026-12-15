@@ -42,7 +42,7 @@ def _consolidate_transforms(
     result = {}
     for name, affine in affines.items():
         if affine.ndim == 3:
-            if not np.allclose(affine, affine[0]):
+            if not np.allclose(affine, affine[0], atol=1e-6):
                 raise ValueError(
                     f"Cannot consolidate pose-dependent space transform {name!r}. "
                     "Apply a common frame or explicitly remove this frame first."
@@ -134,8 +134,10 @@ def consolidate_poses(
     affines are identical and the probe positions are instead held by a space transform
     in `da.vd.transforms` (e.g. a stack of NIfTI DataArrays whose `qform`
     frames differ across poses), rebase onto that frame first with
-    [`.vd.set_world_space`][voxeldata.accessors.VoxelDataAccessor.set_world_space], e.g.
-    `da.vd.set_world_space("qform")`, before calling this function.
+    [`.vd.set_world_space`][voxeldata.accessors.VoxelDataAccessor.set_world_space].
+    Transforms to the other spaces then differ across poses, so remove them with
+    [`.vd.drop_transforms`][voxeldata.accessors.VoxelDataAccessor.drop_transforms],
+    e.g. `da.vd.set_world_space("qform").vd.drop_transforms("sform")`.
 
     The swept voxel dimension is detected from `da`'s own geometry: the per-pose
     translation's dominant direction (via SVD) is matched against each voxel
@@ -222,13 +224,6 @@ def consolidate_poses(
     voxel_dims = [dim for dim in VOXEL_DIMS if dim in da.dims]
 
     affine = da.vd.voxel_to_world  # (npose, 4, 4) when pose-dependent.
-    if da.vd.geometry_dims != ("pose",):
-        raise ValueError(
-            "consolidate_poses requires geometry that depends on 'pose' alone, got "
-            f"geometry dimensions {da.vd.geometry_dims!r}. Select the other "
-            "geometry dimensions first."
-        )
-
     rotations: npt.NDArray[np.float64] = affine[:, :3, :3]  # (npose, 3, 3)
     t: npt.NDArray[np.float64] = affine[:, :3, 3]  # (npose, 3), per-pose translation.
     if not np.allclose(rotations, rotations[0], rtol=1e-6, atol=0):

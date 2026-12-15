@@ -1,4 +1,4 @@
-"""General named geometry at ConfUSIus construction, timing, extraction, and I/O boundaries."""
+"""Per-pose geometry and multi-dimensional timing at construction and I/O boundaries."""
 
 import numpy as np
 import pytest
@@ -12,24 +12,24 @@ from confusius.xarray import create_voxeldata
 def test_constructor_forwards_ordered_geometry_dependencies(
     sample_named_geometry_voxeldata,
 ):
-    """Geometry depends on time/view, not channel or the parent dimension order."""
+    """Geometry depends on pose, not channel or the parent dimension order."""
     data = sample_named_geometry_voxeldata
-    assert data.vd.geometry_dims == ("time", "view")
-    assert data.z.dims == ("time", "view", "k", "j", "i")
+    assert data.vd.geometry_dims == ("pose",)
+    assert data.z.dims == ("pose", "k", "j", "i")
     assert data.time.attrs["volume_acquisition_duration"] == 1.0
     validate_voxeldata(data)
     canonical = canonicalize_voxeldata(data.isel(j=1))
-    assert canonical.vd.geometry_dims == ("time", "view")
+    assert canonical.vd.geometry_dims == ("pose",)
     np.testing.assert_array_equal(
         canonical.vd.transforms["lab"], data.vd.transforms["lab"]
     )
     np.testing.assert_allclose(
-        canonical.isel(time=2, view=1).z.squeeze("j"), data.isel(time=2, view=1, j=1).z
+        canonical.isel(pose=1).z.squeeze("j"), data.isel(pose=1, j=1).z
     )
 
 
 def test_named_timestamps_independent_of_shared_geometry():
-    """fUSI timing defaults follow named timestamp axes, not affine dependencies."""
+    """Offsets across a dimension other than `pose` aren't volume durations."""
     time = xr.DataArray(
         [[0.0, 0.2], [1.0, 1.2], [2.0, 2.2]],
         dims=("time", "view"),
@@ -41,33 +41,29 @@ def test_named_timestamps_independent_of_shared_geometry():
         extra_coords={"view": [11, 41]},
         time=time.transpose("view", "time"),
         voxel_to_world=np.eye(4),
-        geometry_dims=(),
     )
     assert data.vd.geometry_dims == ()
     np.testing.assert_allclose(data.time, time)
-    assert data.time.attrs["volume_acquisition_duration"] == pytest.approx(0.2)
+    assert data.time.attrs["volume_acquisition_duration"] == pytest.approx(1.0)
     assert data.time.attrs["volume_acquisition_reference"] == "start"
     validate_voxeldata(data)
 
 
-@pytest.mark.parametrize("dim", ["view", "pose"])
-def test_zarr_roundtrip_preserves_named_geometry_axes(
-    tmp_path, sample_named_geometry_voxeldata, dim
+def test_zarr_roundtrip_preserves_pose_geometry(
+    tmp_path, sample_named_geometry_voxeldata
 ):
-    """Persist dependency names/order, full frame stacks, and fUSI timing metadata."""
+    """Persist the pose dependency, full frame stacks, and fUSI timing metadata."""
     data = sample_named_geometry_voxeldata
-    if dim != "view":
-        data = data.rename(view=dim)
     path = tmp_path / "geometry.zarr"
     io.save(data, path)
     stored = xr.open_zarr(path)
     assert stored[next(iter(stored.data_vars))].attrs[
         "voxel_to_world_geometry_dims"
-    ] == ["time", dim]
+    ] == ["pose"]
     assert not {"z", "y", "x"} & set(stored.coords)
     stored.close()
     restored = io.load(path)
-    assert restored.vd.geometry_dims == ("time", dim)
+    assert restored.vd.geometry_dims == ("pose",)
     np.testing.assert_array_equal(restored.transpose(*data.dims).values, data.values)
     np.testing.assert_allclose(restored.vd.voxel_to_world, data.vd.voxel_to_world)
     np.testing.assert_array_equal(
@@ -76,7 +72,7 @@ def test_zarr_roundtrip_preserves_named_geometry_axes(
     assert restored.time.attrs == data.time.attrs
     assert "voxel_to_world_geometry_dims" not in restored.attrs
     np.testing.assert_allclose(
-        restored.isel({"time": 2, dim: 1}).z, data.isel({"time": 2, dim: 1}).z
+        restored.isel(pose=1).z, data.isel(pose=1).z
     )
 
 
@@ -93,25 +89,25 @@ def test_named_multiaxis_timestamps_roundtrip(
     )
     timestamps = xr.DataArray(
         values,
-        dims=("time", "view", "channel"),
+        dims=("time", "pose", "channel"),
         attrs={"units": "s", "volume_acquisition_reference": "end"},
     )
     data = create_voxeldata(
         source.data,
         dims=source.dims,
-        time=timestamps.transpose("view", "channel", "time"),
-        extra_coords={"view": source.view, "channel": source.channel},
+        time=timestamps.transpose("pose", "channel", "time"),
+        extra_coords={"channel": source.channel},
+        pose=source.pose,
         k=source.k,
         j=source.j,
         i=source.i,
         voxel_to_world=source.vd.voxel_to_world,
-        geometry_dims=source.vd.geometry_dims,
         transforms=source.vd.transforms,
         volume_acquisition_duration=duration,
     )
-    assert data.vd.geometry_dims == ("time", "view")
+    assert data.vd.geometry_dims == ("pose",)
     np.testing.assert_array_equal(
-        data.time.transpose("time", "view", "channel"), values
+        data.time.transpose("time", "pose", "channel"), values
     )
     assert data.time.attrs["volume_acquisition_reference"] == "end"
     assert data.time.attrs["volume_acquisition_duration"] == pytest.approx(
@@ -122,7 +118,7 @@ def test_named_multiaxis_timestamps_roundtrip(
     io.save(data, path)
     restored = io.load(path)
     np.testing.assert_array_equal(
-        restored.time.transpose("time", "view", "channel"), values
+        restored.time.transpose("time", "pose", "channel"), values
     )
     assert restored.time.attrs == data.time.attrs
     assert restored.vd.geometry_dims == data.vd.geometry_dims
@@ -151,7 +147,7 @@ def test_zarr_affine_stack_requires_dependency_metadata(
     tmp_path, sample_named_geometry_voxeldata
 ):
     """Serialized affine stacks must name their geometry dependencies."""
-    data = sample_named_geometry_voxeldata.isel(time=0, drop=True).rename(view="pose")
+    data = sample_named_geometry_voxeldata.isel(time=0, drop=True)
     raw = data.drop_vars(["z", "y", "x"])
     raw.attrs = {
         "voxel_to_world": data.vd.voxel_to_world.tolist(),
@@ -170,10 +166,8 @@ def test_geometry_axis_reindex_is_documented_as_unsupported(
 ):
     """Use label selection for reordering; reject stale geometry on VoxelData access."""
     data = sample_named_geometry_voxeldata
-    safe = data.sel(view=[41, 11])
-    np.testing.assert_array_equal(
-        safe.vd.voxel_to_world, data.vd.voxel_to_world[:, [1, 0]]
-    )
-    stale = data.reindex(view=[41, 11])
+    safe = data.sel(pose=[41, 11])
+    np.testing.assert_array_equal(safe.vd.voxel_to_world, data.vd.voxel_to_world[[1, 0]])
+    stale = data.reindex(pose=[41, 11])
     with pytest.raises(ValueError, match="no longer matches the affine index"):
         validate_voxeldata(stale)

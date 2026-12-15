@@ -272,6 +272,17 @@ def save_atlas(ds: xr.Dataset, path: str | Path, **kwargs: Any) -> None:
     # numpy affine is left in attrs and JSON-encoded like any other array on save.
     world_to_base = to_save.attrs.get("world_to_base")
     if isinstance(world_to_base, xr.DataArray):
+        # Saving aligns the field with the atlas by voxel labels, which would fill a
+        # field on another grid with NaN.
+        template = to_save["template"]
+        if any(
+            world_to_base.sizes.get(dim) != template.sizes[dim] for dim in template.dims
+        ) or not np.allclose(
+            world_to_base.vd.voxel_to_world, template.vd.voxel_to_world
+        ):
+            raise ValueError(
+                "The world_to_base displacement field must lie on the atlas grid."
+            )
         to_save = to_save.assign(world_to_base=world_to_base)
         to_save.attrs = {k: v for k, v in to_save.attrs.items() if k != "world_to_base"}
 

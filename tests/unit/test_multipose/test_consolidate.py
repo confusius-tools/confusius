@@ -365,19 +365,6 @@ class TestConsolidatePoses:
         with pytest.raises(ValueError, match="Every pose must carry its own affine"):
             consolidate_poses(da)
 
-    def test_geometry_depending_on_another_dimension_raises(self):
-        """A sweep is only defined when geometry depends on `pose` alone."""
-        affines = np.broadcast_to(np.eye(4), (2, 2, 4, 4)).copy()
-        affines[:, 1, 0, 3] = 1
-        data = create_voxeldata(
-            np.zeros((2, 2, 1, 2, 2)),
-            dims=("view", "pose", "k", "j", "i"),
-            voxel_to_world=affines,
-            geometry_dims=("view", "pose"),
-        )
-        with pytest.raises(ValueError, match="depends on 'pose' alone"):
-            consolidate_poses(data)
-
     def test_irregular_positions_raises(self, scan_3d_irregular_path: Path) -> None:
         """consolidate_poses raises ValueError when positions are not regularly spaced."""
         da = load_scan(scan_3d_irregular_path)

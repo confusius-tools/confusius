@@ -126,27 +126,13 @@ def _compose_world_to_base_transforms(
     # Shape-check before np.allclose: a malformed (non-(4, 4)) affine must be
     # rejected by _validate_world_to_base_transform below with a clear error, not
     # crash here with an opaque numpy broadcast error.
-    if (
-        isinstance(old_transform, np.ndarray)
-        and old_transform.shape == (4, 4)
-        and np.allclose(old_transform, np.eye(4))
-    ):
-        return (
-            new_transform.copy(deep=False)
-            if isinstance(new_transform, xr.DataArray)
-            else new_transform.copy()
-        )
-    if (
-        isinstance(new_transform, np.ndarray)
-        and new_transform.shape == (4, 4)
-        and np.allclose(new_transform, np.eye(4))
-    ):
-        return (
-            old_transform.copy(deep=False)
-            if isinstance(old_transform, xr.DataArray)
-            else old_transform.copy()
-        )
+    # Fields are never returned as is, even composed with the identity: a B-spline
+    # grid or another field's grid isn't `new_template`'s, which saving requires.
     if isinstance(old_transform, np.ndarray) and isinstance(new_transform, np.ndarray):
+        if old_transform.shape == (4, 4) and np.allclose(old_transform, np.eye(4)):
+            return new_transform.copy()
+        if new_transform.shape == (4, 4) and np.allclose(new_transform, np.eye(4)):
+            return old_transform.copy()
         return old_transform @ new_transform
 
     # Displacement components and interpolation operate in world space. Build every

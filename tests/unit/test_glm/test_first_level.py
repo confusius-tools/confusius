@@ -239,6 +239,19 @@ class TestFirstLevelModelFit:
         assert list(z_map.vd.transforms) == ["brain"]
         assert_allclose(z_map.vd.transforms["brain"], frame)
 
+    def test_fit_runs_with_different_transforms_raises(self, fusi_data, events):
+        """Runs registered separately can't share one set of contrast maps."""
+        frame = np.eye(4)
+        frame[:3, 3] = [1.0, 2.0, 3.0]
+        runs = [
+            fusi_data.vd.assign_transforms(brain=np.eye(4)),
+            fusi_data.vd.assign_transforms(brain=frame),
+        ]
+
+        model = FirstLevelModel(noise_model="ols")
+        with pytest.raises(ValueError, match=r"runs have different space transforms"):
+            model.fit(runs, events=[events, events])
+
     def test_masked_f_contrast_effect_keeps_contrast_dim(self, fusi_data, events):
         """Masked F-contrast effect maps keep `contrast_dim` and zero-fill outside mask."""
         mask = xr.zeros_like(fusi_data.isel(time=0, drop=True), dtype=bool)

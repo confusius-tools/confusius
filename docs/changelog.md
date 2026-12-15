@@ -36,7 +36,6 @@ Current development version for the next ConfUSIus release.
     | `confusius.xarray.apply_affine()`, `apply_translation()`, `apply_rotation()`, `apply_zoom()`, `apply_flip()`, `get_bounding_box()`, `get_geometry_center()`, `reindex_voxels()`, `reindex_voxels_like()` | The same functions in `voxeldata` |
     | `confusius.xarray.get_relative_affine()` | `voxeldata.get_relative_transform()` |
     | `ensure_voxeldata()` | [`canonicalize_voxeldata()`][confusius.validation.canonicalize_voxeldata] |
-    | `attrs["affines"][name]` | `.vd.transforms[name]`, `.vd.assign_transforms()`, `.vd.drop_transforms()` |
 
     The `FUSIAffineAccessor` and `FUSIExtractAccessor` classes are no longer
     importable; `check_mask_dtype` and `check_spatial_alignment` are removed without
@@ -45,15 +44,19 @@ Current development version for the next ConfUSIus release.
 - `ensure_mask` and `ensure_labels` are renamed
   [`canonicalize_mask`][confusius.validation.canonicalize_mask] and
   [`canonicalize_labels`][confusius.validation.canonicalize_labels], matching
-  [`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata]
+  [`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata].
+  `canonicalize_voxeldata` now also validates its result, like `ensure_voxeldata`
+  did, so it raises for invalid input such as non-monotonic time
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Space transforms live on the VoxelData index
   ([`.vd.transforms`][voxeldata.accessors.VoxelDataAccessor.transforms]) instead of
   `attrs["affines"]`, and their keys name the target space without the `world_to_`
   prefix: NIfTI headers load as `qform` and `sform`, and SCAN recordings carry `lab`,
-  `probe`, and `brain`. [`create_voxeldata`][confusius.xarray.create_voxeldata] and
-  `canonicalize_voxeldata` move transforms left in `attrs["affines"]` onto the index,
-  renamed the same way, with a `FutureWarning`. NIfTI sidecars saved with 0.10 and
+  `probe`, and `brain`. Use
+  [`.vd.assign_transforms()`][voxeldata.accessors.VoxelDataAccessor.assign_transforms]
+  and [`.vd.drop_transforms()`][voxeldata.accessors.VoxelDataAccessor.drop_transforms]
+  to change them. NIfTI sidecars saved with 0.10,
+  the `sform` and `qform` arguments of [`save_nifti`][confusius.io.save_nifti], and
   the deprecated geometry functions get the same renaming
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Leading dimensions keep their input order: `create_voxeldata`,
@@ -72,12 +75,30 @@ Current development version for the next ConfUSIus release.
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - [`stack_poses`][confusius.multipose.stack_poses] requires every pose to carry the
   same space transform names. A transform that differs between poses is stacked per
-  pose instead of taken from the first pose
+  pose instead of taken from the first pose, and must be removed with
+  [`.vd.drop_transforms()`][voxeldata.accessors.VoxelDataAccessor.drop_transforms]
+  before [`consolidate_poses`][confusius.multipose.consolidate_poses]. Poses whose
+  slice timing differs, including chunked NIfTI files, raise instead of giving an
+  array that failed validation
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Arrays in different world units no longer combine silently: arithmetic,
   extraction, `.vd.get_relative_transform()`, and plot overlays or contours raise.
   Convert one with
   [`.vd.convert_world_units()`][voxeldata.accessors.VoxelDataAccessor.convert_world_units]
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- Arrays with different transforms to the same space no longer combine silently:
+  arithmetic, `xr.concat`, and extraction raise, as do estimators given such a
+  mask, [`FirstLevelModel`][confusius.glm.FirstLevelModel] given such runs, and
+  [`SecondLevelModel`][confusius.glm.SecondLevelModel] given such maps. Arithmetic
+  dropped the transforms, and the GLM models kept those of the first run or map. Make
+  them agree with
+  [`.vd.assign_transforms()`][voxeldata.accessors.VoxelDataAccessor.assign_transforms]
+  or remove them with
+  [`.vd.drop_transforms()`][voxeldata.accessors.VoxelDataAccessor.drop_transforms]
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- [`cf.save`][confusius.io.save] no longer writes to an existing Zarr store
+  incrementally: `append_dim`, `region`, and `mode="a"`, `"a-"`, or `"r+"` raise.
+  Save the complete array instead
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Zarr atlases, recordings with per-pose geometry, and recordings holding space
   transforms written by an earlier version must be upgraded with the
@@ -102,10 +123,12 @@ Current development version for the next ConfUSIus release.
 
 ### :sparkles: Enhancements
 
-- Geometry may depend on any named dimension, not only `pose`: pass `geometry_dims`
-  to [`create_voxeldata`][confusius.xarray.create_voxeldata] with a stacked
-  `voxel_to_world`. Space transforms can be passed as `transforms`, and timestamps may
-  depend on several dimensions. Zarr round-trips keep all of them
+- [`create_voxeldata`][confusius.xarray.create_voxeldata] takes space transforms
+  as [`transforms`][confusius.xarray.create_voxeldata(transforms)], and timestamps
+  that depend on several dimensions, such as one series per run. Zarr round-trips
+  keep both. The volume acquisition duration is only inferred from offsets between
+  poses, not between runs. As before, only `pose` may have one affine per label:
+  validation rejects an affine that depends on another dimension
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Atlas stores written by [`save_atlas`][confusius.io.save_atlas] are VoxelData
   Dataset stores: `voxeldata.load_dataset` reads their arrays with their geometry
@@ -172,13 +195,18 @@ Current development version for the next ConfUSIus release.
   It raised for a moving time series, and gained the reference's scalar `time`
   otherwise
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- [`save_atlas`][confusius.io.save_atlas] saves an atlas resampled with a B-spline
+  or with a displacement field on another grid. It raised an unrelated error about
+  conflicting dimension sizes
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Axial velocity estimation with a `spatial_kernel` larger than the volume filters
   with the largest odd kernel that fits each axis, without SciPy warning that the
   kernel exceeds the volume extent. Even axis sizes got a kernel one voxel too large
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- `create_voxeldata` with a single timestamp and neither `dt` nor
-  `volume_acquisition_duration` raises an error asking for one of them, instead of
-  reporting that the `time` coordinate lacks `volume_acquisition_duration`
+- `create_voxeldata` raises an error asking for `dt` or
+  `volume_acquisition_duration` when it can't infer the volume acquisition duration,
+  such as from a single timestamp, instead of reporting that the `time` coordinate
+  lacks `volume_acquisition_duration`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
 ### :books: Documentation
@@ -213,16 +241,17 @@ Current development version for the next ConfUSIus release.
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Zarr stores holding several variables, such as atlases, open as one layer per
   variable from the Data I/O panel, drag and drop, and the `confusius` command,
-  with label maps on top. Only the first variable was opened
+  with label maps on top. A nonlinear atlas's displacement field isn't shown. Only
+  the first variable was opened
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Saving keeps edits painted on a Labels layer opened from a boolean mask or from a
   label map with an oblique affine, which were silently dropped. The Data I/O panel
   also keeps oblique data on its own grid, as **File > Save Selected Layer** does,
   instead of saving the resampled copy shown in the viewer
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- B-spline transform files saved by earlier versions still load with their affine
-  initialization, with a `FutureWarning`: ConfUSIus 0.12.0 will ignore it. Run the
-  registration again to save a current file
+- Labels drawn in napari on data in micrometers are saved in `um`, the unit name
+  ConfUSIus uses, instead of `µm`. They could not be combined with the data and saved
+  to NIfTI without a unit, which reloaded them as millimeters
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - The registration panel lists only Image layers as moving and fixed images. Label
   maps, such as an atlas opened from a file, were offered too; they remain available

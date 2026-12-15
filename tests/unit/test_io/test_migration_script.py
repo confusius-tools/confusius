@@ -88,6 +88,27 @@ def test_recording_frames_are_restored(
     np.testing.assert_array_equal(loaded.values, sample_voxeldata_3d.values)
 
 
+def test_migration_keeps_both_names_of_colliding_transforms(
+    tmp_path, monkeypatch, sample_voxeldata_3d
+):
+    """A former name whose new name is already taken is kept, not overwritten."""
+    path = tmp_path / "recording.zarr"
+    save(sample_voxeldata_3d.rename("pwd"), path)
+    downgrade(path, "pwd")
+    root = zarr.open_group(path, mode="r+", use_consolidated=False)
+    root["pwd"].attrs["affines"] = {
+        "world_to_lab": FRAME.tolist(),
+        "lab": np.eye(4).tolist(),
+    }
+    zarr.consolidate_metadata(path)
+
+    migrate(path, monkeypatch)
+
+    transforms = load(path).vd.transforms
+    np.testing.assert_array_equal(transforms["world_to_lab"], FRAME)
+    np.testing.assert_array_equal(transforms["lab"], np.eye(4))
+
+
 def test_per_pose_recording_loads_after_migration(
     tmp_path, monkeypatch, sample_voxeldata_3dt_pose
 ):

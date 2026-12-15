@@ -580,6 +580,33 @@ class TestIO:
         assert isinstance(transform, np.ndarray)
         np.testing.assert_allclose(transform, np.eye(4))
 
+    def test_atlas_resampled_by_off_grid_field_roundtrips(
+        self, atlas_ds: xr.Dataset, tmp_path
+    ) -> None:
+        """A field on another grid is stored on the atlas grid, without NaN."""
+        reference = atlas_ds.atlas.template
+        coarse = reference.isel(k=slice(None, None, 2), j=slice(None, None, 2))
+        field = _field_on_grid(coarse, np.full((3, *coarse.shape), 0.01))
+        resampled = atlas_ds.atlas.resample_like(reference, field)
+
+        path = tmp_path / "atlas.zarr"
+        save_atlas(resampled, path)
+        loaded = load_atlas(path).attrs["world_to_base"]
+
+        assert not np.isnan(loaded.values).any()
+        np.testing.assert_allclose(loaded.values, 0.01)
+
+    def test_off_grid_world_to_base_field_raises_on_save(
+        self, atlas_ds: xr.Dataset, tmp_path
+    ) -> None:
+        reference = atlas_ds.atlas.template
+        coarse = reference.isel(k=slice(None, None, 2))
+        field = _field_on_grid(coarse, np.zeros((3, *coarse.shape)))
+        ds = _with_world_to_base_transform(atlas_ds, field)
+
+        with pytest.raises(ValueError, match="must lie on the atlas grid"):
+            save_atlas(ds, tmp_path / "atlas.zarr")
+
     def test_resampled_atlas_with_affines_roundtrips(
         self, atlas_ds: xr.Dataset, tmp_path
     ) -> None:

@@ -473,6 +473,21 @@ class TestDaFromNapariLayer:
         assert da["x"].attrs["units"] == "mm"
         assert da.vd.world_units == "mm"
 
+    def test_pint_micrometers_are_written_um(self) -> None:
+        """Micrometers are spelled `um`, as everywhere else in ConfUSIus."""
+        import pint
+
+        from confusius._napari._io._writers import _convert_layer_to_voxeldata
+
+        da = _convert_layer_to_voxeldata(
+            np.zeros((4, 6, 8)),
+            {
+                "axis_labels": ["z", "y", "x"],
+                "units": [pint.Unit("micrometer")] * 3,
+            },
+        )
+        assert da.vd.world_units == "um"
+
     def test_mismatched_voxel_axis_units_raise(self) -> None:
         """Voxel axes cannot declare different physical units."""
         from confusius._napari._io._writers import _convert_layer_to_voxeldata
@@ -546,7 +561,9 @@ class TestWriteEditedLabels:
             voxel_to_world=_oblique_affine(),
         )
         data, meta, _ = convert_dataarray_to_layer_data(labels, "labels")[0]
-        painted = np.full(np.asarray(data).shape, 3, dtype=np.asarray(data).dtype)
+        # napari's paint tool writes into the layer data in place.
+        painted = np.asarray(data)
+        painted[...] = 3
 
         path = tmp_path / "labels.zarr"
         write_zarr_labels(str(path), painted, dict(meta))

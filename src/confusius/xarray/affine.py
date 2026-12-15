@@ -12,6 +12,7 @@ from confusius._utils.deprecation import (
     strip_legacy_transform_prefix,
     warn_deprecated,
 )
+from confusius._utils.geometry import has_voxel_to_world_index
 
 if TYPE_CHECKING:
     import numpy.typing as npt
@@ -157,16 +158,21 @@ class FUSIAffineAccessor:
             ".vd.set_voxel_to_world()",
             removed_in="0.12.0",
         )
+        is_voxeldata = has_voxel_to_world_index(self._obj)
         # Unlike `.vd.set_voxel_to_world()`, the former API worked out which
         # dimensions index a stacked affine.
         geometry_dims = None
         if np.ndim(voxel_to_world) > 2:
-            geometry_dims = self._obj.vd.geometry_dims or ("pose",)
+            geometry_dims = (is_voxeldata and self._obj.vd.geometry_dims) or ("pose",)
+        elif "pose" in self._obj.dims:
+            raise ValueError(
+                "Data with a 'pose' dimension needs one voxel-to-world affine per pose."
+            )
         return self._obj.vd.set_voxel_to_world(
             voxel_to_world,
             units=units,
             geometry_dims=geometry_dims,
-            transforms=dict(self._obj.vd.transforms),
+            transforms=dict(self._obj.vd.transforms) if is_voxeldata else None,
             inplace=inplace,
         )
 

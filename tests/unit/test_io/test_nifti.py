@@ -1564,6 +1564,21 @@ class TestLoadNifti:
         assert "world_to_brain" not in da.vd.transforms
         np.testing.assert_array_equal(da.vd.transforms["brain"], brain)
 
+    def test_save_nifti_accepts_former_transform_names(self, tmp_path: Path) -> None:
+        """`sform="world_to_<space>"` selects the transform renamed `<space>`."""
+        brain = np.diag([2.0, 2.0, 2.0, 1.0])
+        data = create_voxeldata(
+            np.zeros((2, 3, 4), np.float32),
+            dims=("k", "j", "i"),
+            voxel_to_world=np.eye(4),
+        ).vd.assign_transforms({"brain": brain})
+
+        with pytest.warns(FutureWarning, match="'world_to_brain' was renamed 'brain'"):
+            save_nifti(data, tmp_path / "data.nii.gz", sform="world_to_brain")
+
+        image = nib.nifti1.Nifti1Image.from_filename(tmp_path / "data.nii.gz")
+        np.testing.assert_array_equal(image.get_sform(), brain)
+
     def test_load_nifti_invalid_sidecar_warns(self, tmp_path: Path) -> None:
         """Loading warns when the sidecar violates fUSI-BIDS validation rules."""
         data = np.arange(2 * 3 * 4 * 5, dtype=np.float32).reshape(2, 3, 4, 5)
@@ -3472,29 +3487,6 @@ class TestConvertToNifti:
         for image in (img, type(img).from_filename(path)):
             assert (image.header["qform_code"], image.header["sform_code"]) == (0, 0)
             np.testing.assert_allclose(image.affine, image.header.get_best_affine())
-
-    def test_rejects_geometry_stacked_along_a_dimension(self):
-        """One affine per run cannot be stored in a single NIfTI header."""
-        affines = np.stack([np.eye(4), np.eye(4)])
-        affines[1, 0, 3] = 5.0
-        data = create_voxeldata(
-            np.zeros((2, 2, 3, 4)),
-            dims=("run", "k", "j", "i"),
-            extra_coords={"run": [0, 1]},
-            voxel_to_world=affines,
-            geometry_dims=("run",),
-        )
-
-        with pytest.raises(ValueError, match="single voxel-to-world affine.*'run'"):
-            convert_to_nifti(data)
-        # A single run has one affine and converts like a volume built with it.
-        img, _ = convert_to_nifti(data.isel(run=1))
-        expected, _ = convert_to_nifti(
-            create_voxeldata(
-                np.zeros((2, 3, 4)), dims=("k", "j", "i"), voxel_to_world=affines[1]
-            )
-        )
-        np.testing.assert_allclose(img.affine, expected.affine)
 
     def test_invalid_metadata_warns(self, sample_voxeldata_3dt):
         """Object conversion reports the offending BIDS field on export."""

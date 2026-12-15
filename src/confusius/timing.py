@@ -10,7 +10,10 @@ from voxeldata.coordinates import get_representative_step
 
 from confusius._dims import TIME_DIM
 from confusius._utils.stack import find_stack_level
-from confusius._utils.timing import infer_per_pose_duration, interpolate_timeseries
+from confusius._utils.timing import (
+    infer_multidimensional_duration,
+    interpolate_timeseries,
+)
 from confusius.validation.time_series import validate_time_series
 
 VolumeAcquisitionReference = Literal["start", "center", "end"]
@@ -283,11 +286,7 @@ def ensure_time_acquisition_attrs(data: xr.DataArray) -> xr.DataArray:
         if coord.ndim == 1:
             duration, _ = get_representative_time_step(data)
         else:
-            # Acquisition offsets run across series at each named time point.
-            times = coord.transpose(TIME_DIM, ...).values.reshape(
-                data.sizes[TIME_DIM], -1
-            )
-            duration = infer_per_pose_duration(times, None)
+            duration = infer_multidimensional_duration(coord, None)
         if duration is not None and duration > 0:
             new_attrs["volume_acquisition_duration"] = duration
             defaulted.append("volume_acquisition_duration")

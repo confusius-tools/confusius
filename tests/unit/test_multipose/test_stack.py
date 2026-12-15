@@ -181,3 +181,18 @@ class TestStackPoses:
 
         with pytest.raises(ValueError, match="same space transforms"):
             stack_poses(poses)
+
+    def test_transforms_equal_up_to_single_precision_are_shared(self):
+        """Transforms reloaded from single-precision NIfTI files stay one per stack."""
+        tilt = np.eye(4)
+        tilt[1:3, 1:3] = [[0.94, -0.34], [0.34, 0.94]]
+        noisy = tilt.copy()
+        noisy[0, 1] += 4e-8
+        poses = [
+            _make_pose(np.eye(4)).vd.assign_transforms({"qform": tilt}),
+            _make_pose(np.eye(4)).vd.assign_transforms({"qform": noisy}),
+        ]
+
+        stacked = stack_poses(poses)
+
+        assert stacked.vd.transforms["qform"].shape == (4, 4)

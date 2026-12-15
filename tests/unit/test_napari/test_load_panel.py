@@ -101,6 +101,20 @@ class TestOnLoadReturned:
         assert len(viewer.layers) == 1
         assert isinstance(viewer.layers[0], Image)
 
+    def test_atlas_displacement_field_is_not_loaded(
+        self, tmp_path, sample_voxeldata_3d
+    ) -> None:
+        """A nonlinear atlas's `world_to_base` field isn't added as a layer."""
+        import voxeldata as vd
+        import xarray as xr
+
+        from confusius._utils.napari import load_voxeldata_arrays
+
+        field = sample_voxeldata_3d.rename("world_to_base")
+        vd.save(xr.merge([sample_voxeldata_3d.rename("template"), field]), tmp_path / "atlas.zarr")
+
+        assert list(load_voxeldata_arrays(tmp_path / "atlas.zarr")) == ["atlas.zarr"]
+
     def test_several_arrays_add_one_layer_each(
         self, data_panel, viewer, sample_voxeldata_3d, sample_roi_labels
     ) -> None:

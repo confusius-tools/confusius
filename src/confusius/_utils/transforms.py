@@ -4,7 +4,12 @@ import numpy as np
 import xarray as xr
 
 
-def use_transforms_like(target: xr.DataArray, source: xr.DataArray) -> xr.DataArray:
+def use_transforms_like(
+    target: xr.DataArray,
+    source: xr.DataArray,
+    *,
+    description: str = "The mask and the data",
+) -> xr.DataArray:
     """Return `target` carrying its own space transforms and those of `source`.
 
     Reconstruction through `unmask` takes space transforms from the mask, so a mask
@@ -19,6 +24,8 @@ def use_transforms_like(target: xr.DataArray, source: xr.DataArray) -> xr.DataAr
         Canonical VoxelData array, typically a mask, that receives the space transforms.
     source : xarray.DataArray
         VoxelData array providing the space transforms.
+    description : str, default: "The mask and the data"
+        Subject of the error message raised on a clash.
 
     Returns
     -------
@@ -46,8 +53,8 @@ def use_transforms_like(target: xr.DataArray, source: xr.DataArray) -> xr.DataAr
     )
     if clashes:
         raise ValueError(
-            f"The mask and the data have different space transforms to {clashes}. "
-            "Make them agree with mask.vd.assign_transforms(data.vd.transforms), or "
-            "remove the mask's with mask.vd.drop_transforms(), first."
+            f"{description} have different space transforms to {clashes}. Make "
+            "them agree with .vd.assign_transforms(), or remove them with "
+            ".vd.drop_transforms(), first."
         )
     return target.vd.assign_transforms(transforms)

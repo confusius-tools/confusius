@@ -27,7 +27,10 @@ from voxeldata.coordinates import (
 )
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
-from confusius._utils.deprecation import rename_legacy_transforms
+from confusius._utils.deprecation import (
+    rename_legacy_transforms,
+    strip_legacy_transform_prefix,
+)
 from confusius._utils.stack import find_stack_level
 from confusius._utils.timing import get_positive_duration
 from confusius.bids import (
@@ -2139,6 +2142,12 @@ def _resolve_nifti_affine_key(
     if affine_key in stored_affines:
         return affine_key
 
+    # Names started with `world_to_` before 0.11.0; remove in 0.12.0.
+    if selected_key is not None and (
+        selected_key.removeprefix("world_to_") in stored_affines
+    ):
+        return strip_legacy_transform_prefix(selected_key)
+
     if selected_key is not None:
         raise ValueError(
             f"{form_name}={selected_key!r} not found in data_array.vd.transforms."
@@ -2645,14 +2654,6 @@ def convert_to_nifti(
     >>> img, metadata = cf.io.convert_to_nifti(da)
     """
     data_array = canonicalize_voxeldata(data_array, allow_pose=False)
-    geometry_dims = data_array.vd.geometry_dims
-    if geometry_dims:
-        # A NIfTI header holds one affine, so stacked geometry has no faithful
-        # encoding; the header code would otherwise fail on the affine stack.
-        raise ValueError(
-            "A NIfTI file stores a single voxel-to-world affine, but the data has "
-            f"one per label of {geometry_dims!r}. Select a single label first."
-        )
     world_units = data_array.vd.world_units
     if world_units not in _CONFUSIUS_TO_NIFTI_SPACE_UNITS:
         # Without a spatial unit in the header, the file would reload as millimeters

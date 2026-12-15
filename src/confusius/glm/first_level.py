@@ -349,6 +349,11 @@ class FirstLevelModel(BaseEstimator):
         self.design_matrices_: list[pd.DataFrame] = design_matrices_list
         self._input_attrs: dict[str, object] = intersect_attrs(run_data)
 
+        # Contrast maps carry the space transforms of all runs, which must agree.
+        reference = run_data[0]
+        for run in run_data[1:]:
+            reference = use_transforms_like(reference, run, description="The runs")
+
         # compute_contrast always reconstructs its output via unmask, which needs a
         # mask to source spatial dims/coords/geometry from. When the user didn't
         # provide one, fall back to an all-True mask covering every voxel, so the
@@ -357,10 +362,10 @@ class FirstLevelModel(BaseEstimator):
             # unmask takes space transforms from the mask; a mask built without them
             # must not strip the frames of the data from the contrast maps.
             self._effective_mask_: xr.DataArray = use_transforms_like(
-                self.mask, run_data[0]
+                self.mask, reference
             )
         else:
-            mask_template = run_data[0].isel(time=0, drop=True)
+            mask_template = reference.isel(time=0, drop=True)
             self._effective_mask_ = canonicalize_voxeldata(
                 mask_template.copy(data=np.ones(mask_template.shape, dtype=bool)),
                 allow_extra_dims=False,

@@ -4,6 +4,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+import voxeldata
 import xarray as xr
 from voxeldata import assign_index
 
@@ -321,6 +322,38 @@ def test_canonicalize_voxeldata_reorders_dimensions() -> None:
     result = canonicalize_voxeldata(reordered)
 
     assert result.dims == ("component", "time", "k", "j", "i")
+
+
+def test_validate_voxeldata_rejects_geometry_depending_on_other_dims() -> None:
+    """Only `pose` may index the affine stack in ConfUSIus, unlike in VoxelData."""
+    affines = np.tile(np.eye(4), (3, 1, 1))
+    affines[:, 2, 3] = [0.0, 0.3, 0.6]
+    data = voxeldata.create_voxeldata(
+        np.zeros((3, 1, 4, 4)),
+        dims=("time", "k", "j", "i"),
+        time=[0.0, 1.0, 2.0],
+        voxel_to_world=affines,
+        geometry_dims=("time",),
+    )
+
+    with pytest.raises(ValueError, match=r"one per label of \['time'\]"):
+        validate_voxeldata(data)
+
+
+def test_canonicalize_voxeldata_reorders_slice_time() -> None:
+    """`slice_time` is made time-first again along with the array."""
+    time_values = _make_voxel_to_world_time_series().coords["time"].values
+    data = _make_voxel_to_world_time_series().assign_coords(
+        slice_time=xr.DataArray(
+            time_values[:, np.newaxis] + np.array([0.0, 0.2]),
+            dims=("time", "k"),
+            attrs=_SLICE_TIME_ATTRS,
+        )
+    )
+
+    result = canonicalize_voxeldata(data.transpose("k", "j", "i", "time"))
+
+    assert result["slice_time"].dims == ("time", "k")
 
 
 def test_validate_voxeldata_can_require_regular_spacing() -> None:

@@ -11,7 +11,6 @@ from voxeldata import validate_voxeldata as validate_generic_voxeldata
 from voxeldata.validation import RegularSpacingDims
 
 from confusius._dims import CORE_DIMS, TIME_DIM
-from confusius._utils.deprecation import move_legacy_affines_attr
 from confusius._utils.validation import require_positive_finite
 from confusius.timing import (
     TIMING_REFERENCE_FACTORS,
@@ -210,7 +209,11 @@ def canonicalize_voxeldata(data: xr.DataArray, **validate_kwargs: Any) -> xr.Dat
         If missing `time` or `slice_time` acquisition metadata is defaulted.
     """
     result = canonicalize_generic_voxeldata(data)
-    result = move_legacy_affines_attr(result)
+    # VoxelData reorders the array's dims but not its coordinates' dims.
+    if "slice_time" in result.coords and TIME_DIM in result["slice_time"].dims:
+        result = result.assign_coords(
+            slice_time=result["slice_time"].transpose(TIME_DIM, ...)
+        )
     result = ensure_time_acquisition_attrs(result)
     result = ensure_slice_time_acquisition_attrs(result)
     validate_voxeldata(result, **validate_kwargs)
@@ -325,6 +328,14 @@ def validate_voxeldata(
         extra_dims = sorted(str(d) for d in data.dims if d not in CORE_DIMS)
         if extra_dims:
             raise ValueError(f"Unexpected dimensions {extra_dims!r}.")
+    # TODO: support geometry depending on dimensions other than `pose`, which
+    # VoxelData allows but most ConfUSIus functions don't handle yet.
+    if other_dims := [d for d in data.vd.geometry_dims if d != "pose"]:
+        raise ValueError(
+            "ConfUSIus only supports one voxel-to-world affine per pose, but data "
+            f"has one per label of {other_dims!r}. Select a single label of "
+            f"{other_dims!r} first."
+        )
     if "pose" in data.dims:
         if not allow_pose:
             raise ValueError("DataArray must not have a 'pose' dimension.")
