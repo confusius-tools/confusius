@@ -14,8 +14,8 @@ header. For an in-app introduction, click **Take a Tour** in the sidebar header.
 - [**Events**](#events-panel): annotate periods of time (BIDS events) and shade them on
   the signal plot.
 - [**QC**](#qc-panel): compute DVARS, carpet plots, CV, and tSNR for a selected layer.
-- [**Registration**](#registration-panel): run between-scan or within-scan
-  registration, inspect progress, and save or apply transforms.
+- [**Registration**](#registration-panel): align layers or correct motion, inspect
+  progress, and save or apply transforms.
 
 ## Data I/O Panel
 
@@ -284,8 +284,8 @@ Select a layer from the **Layer** dropdown, check the metrics you want, and clic
 
 ## Registration Panel
 
-The Registration Panel runs ConfUSIus registration from napari: **Between scans**
-registers one recording onto another, and **Within-scan** corrects motion volume by
+The Registration Panel runs ConfUSIus registration from napari: **Align layers**
+registers one layer onto another, and **Correct motion** corrects motion volume by
 volume within one recording. You can adjust the registration parameters, watch a live
 preview, and save, load, and reapply the computed transforms.
 
@@ -293,9 +293,9 @@ preview, and save, load, and reapply the computed transforms.
     [Multi-pose recordings](overview.md#multi-pose-recordings) open as one layer per
     pose; register the pose layers individually.
 
-### Between scans
+### Align Layers
 
-Use **Between scans** to register one layer onto another, for example two
+Use **Align layers** to register one layer onto another, for example two
 recordings from different animals or a functional recording onto an angiography.
 
 1. Select the **Moving layer** and **Fixed layer**. Both must use the same world
@@ -343,7 +343,7 @@ large-scale and local deformation at once.
 | **Smoothing sigmas** | Gaussian smoothing at each resolution level. | Helps emphasize global structure before fine alignment. |
 | **Resample interp.** | Interpolation used for the registered output and previews. | `linear` is the usual default; `bspline` can give smoother resampled images. |
 | **Fill value** | Value written outside the moving field of view after resampling. | Useful for controlling the appearance of padded background. |
-| **ITK Threads** | Number of SimpleITK threads used for between-scan registration. | Reduce it when you are running several heavy jobs at once; `-1` uses all CPUs. |
+| **ITK Threads** | Number of SimpleITK threads used when aligning layers. | Reduce it when you are running several heavy jobs at once; `-1` uses all CPUs. |
 | **Optimizer weights** | Applies per-parameter optimizer weights. | Use it to freeze or down-weight specific affine parameters; not available for B-spline transforms. |
 
 The animation below uses between-session angiography volumes from the same animal across
@@ -352,11 +352,11 @@ progress, and the registered result is added as a new layer when the run complet
 
 ![ConfUSIus Registration panel — rigid between-session angiography run](../images/gui/plugin-registration.gif)
 
-### Within-scan
+### Correct Motion
 
-Use **Within-scan** for motion correction inside a single time series.
+Use **Correct motion** for motion correction inside a single time series.
 
-1. Switch **Mode** to **Within-scan**.
+1. Switch **Mode** to **Correct motion**.
 2. Select the time-series **Moving layer**.
 3. Pick the registration target: either **Reference time**, a time index of the moving
    layer, or **Fixed layer**, another layer on the same grid without a time dimension
@@ -374,7 +374,7 @@ Use **Within-scan** for motion correction inside a single time series.
 | **Metric** | Chooses the volume-to-reference similarity criterion. | `correlation` is usually a good default for within-recording motion correction. |
 | **Fixed / Moving intensity scaling** | Applies optional intensity scaling (`decibel`, `square root`, or `none`) to the fixed layer and to every frame, only for the optimizer. The fixed scaling is only active with **Fixed layer** selected; the reference frame uses the moving scaling. | Useful when an intensity transform makes anatomy more stable across time for the optimizer, or when the fixed layer is on a different intensity scale than the recording. |
 | **Initialization** | Sets the initial volume-wise centering transform. | Most runs can use no initialization. |
-| **Learning rate** | Sets the optimizer step size for each frame. | Within-scan uses a fixed value here; the default is `0.01`. Reduce it if updates look unstable; increase it if frames are already close and convergence is too slow. |
+| **Learning rate** | Sets the optimizer step size for each frame. | Motion correction uses a fixed value here; the default is `0.01`. Reduce it if updates look unstable; increase it if frames are already close and convergence is too slow. |
 | **Iterations** | Maximum optimizer steps per frame. | Increase it for harder motion or more flexible transforms. |
 
 #### Advanced parameters
@@ -396,7 +396,7 @@ This workflow returns a `Motion corrected` layer and updates the progress bar as
 finish. The animation below uses a short open-field recording chunk and shows the result
 filling in progressively.
 
-![ConfUSIus Registration panel — within-scan motion correction](../images/gui/plugin-registration-volumewise.gif)
+![ConfUSIus Registration panel — motion correction](../images/gui/plugin-registration-volumewise.gif)
 
 ### Transforms
 

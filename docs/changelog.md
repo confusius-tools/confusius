@@ -201,6 +201,9 @@ Current development version for the next ConfUSIus release.
 
 ### :frame_photo: Napari plugin
 
+- The registration panel's modes are renamed **Align layers** (formerly "Between
+  scans") and **Correct motion** (formerly "Within-scan")
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Zarr stores holding several variables, such as atlases, open as one layer per
   variable from the Data I/O panel, drag and drop, and the `confusius` command,
   with label maps on top. Only the first variable was opened

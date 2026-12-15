@@ -353,7 +353,7 @@ class TestOperationMode:
         """The Mode row never wraps, whatever the active mode's labels are.
 
         Regression test: the mode radios used to sit in the form's shared label
-        column, so a wider within-scan label pushed them onto their own line.
+        column, so a wider motion-correction label pushed them onto their own line.
         """
 
         def _shares_a_line(first, second):
@@ -1098,7 +1098,7 @@ class TestValidation:
 
         assert not registration_panel._validate_registration_selection()
         assert (
-            "Within-scan registration requires"
+            "Motion correction requires"
             in registration_panel._layer_validation.text()
         )
 

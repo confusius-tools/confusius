@@ -476,15 +476,15 @@ class RegistrationPanel(QWidget):
         self._mode_group = QButtonGroup(self)
         mode_row = QHBoxLayout()
         mode_row.setContentsMargins(0, 0, 0, 0)
-        self._single_volume_radio = QRadioButton("Between scans")
-        self._time_series_radio = QRadioButton("Within-scan")
+        self._single_volume_radio = QRadioButton("Align layers")
+        self._time_series_radio = QRadioButton("Correct motion")
         self._single_volume_radio.setChecked(True)
         self._mode_group.addButton(self._single_volume_radio)
         self._mode_group.addButton(self._time_series_radio)
         mode_row.addWidget(
             self._make_form_label(
                 "Mode",
-                tooltip="Registration workflow. Use 'Between scans' for moving/fixed registration and 'Within-scan' for frame-to-reference motion correction.",
+                tooltip="Registration workflow. Use 'Align layers' to register a moving layer onto a fixed layer (register_volume) and 'Correct motion' to register every frame of a time series to a reference (register_volumewise).",
             )
         )
         mode_row.addWidget(self._single_volume_radio)
@@ -518,7 +518,7 @@ class RegistrationPanel(QWidget):
         self._reference_time_spin.setMinimum(0)
         self._reference_time_spin.setMaximumWidth(64)
         self._reference_time_radio.setToolTip(
-            "Time index of the moving layer used as the registration target for within-scan motion correction."
+            "Time index of the moving layer used as the registration target for motion correction."
         )
         operation_layout.addRow(self._reference_time_radio, self._reference_time_spin)
 
@@ -663,7 +663,7 @@ class RegistrationPanel(QWidget):
         params_layout.addRow(
             self._make_form_label(
                 "Transform",
-                tooltip="Transform model optimized during registration: translation, rigid, affine, or bspline for between-scan registration.",
+                tooltip="Transform model optimized during registration: translation, rigid, affine, or bspline when aligning layers.",
             ),
             self._transform_combo,
         )
@@ -728,7 +728,7 @@ class RegistrationPanel(QWidget):
         params_layout.addRow(self._fixed_scale_label, self._fixed_scale_combo)
 
         self._scale_combo = self._make_scale_combo(
-            "Intensity scaling applied to the moving layer (within-scan: to every frame, and to the reference unless a separate fixed scaling applies), only by the registration optimizer; result layers keep original intensities."
+            "Intensity scaling applied to the moving layer (when correcting motion: to every frame, and to the reference unless a separate fixed scaling applies), only by the registration optimizer; result layers keep original intensities."
         )
         self._scale_label = self._make_form_label(
             "Moving intensity scaling", tooltip=self._scale_combo.toolTip()
@@ -964,20 +964,20 @@ class RegistrationPanel(QWidget):
 
         self._keep_diagnostics_check = QCheckBox("Keep full traces")
         self._keep_diagnostics_check.setToolTip(
-            "Whether to keep the full per-frame optimizer traces for within-scan registration."
+            "Whether to keep the full per-frame optimizer traces for motion correction."
         )
         self._keep_diagnostics_row = self._make_advanced_row(
             advanced_layout,
             "Diagnostics",
             self._keep_diagnostics_check,
-            tooltip="Whether to store the full per-frame optimizer traces for within-scan registration.",
+            tooltip="Whether to store the full per-frame optimizer traces for motion correction.",
         )
 
         self._n_jobs_row = self._make_advanced_row(
             advanced_layout,
             "Parallel jobs",
             self._n_jobs_spin,
-            tooltip="Number of parallel workers used for within-scan registration. -1 uses all CPUs.",
+            tooltip="Number of parallel workers used for motion correction. -1 uses all CPUs.",
         )
 
         self._sitk_threads_spin = QSpinBox()
@@ -985,13 +985,13 @@ class RegistrationPanel(QWidget):
         self._sitk_threads_spin.setMaximumWidth(56)
         self._sitk_threads_spin.setSpecialValueText("auto")
         self._sitk_threads_spin.setToolTip(
-            "Number of SimpleITK threads used for between-scan registration. -1 uses all CPUs."
+            "Number of SimpleITK threads used when aligning layers. -1 uses all CPUs."
         )
         self._sitk_threads_row = self._make_advanced_row(
             advanced_layout,
             "ITK Threads",
             self._left_aligned_widget(self._sitk_threads_spin),
-            tooltip="Number of SimpleITK threads used for between-scan registration. -1 uses all CPUs.",
+            tooltip="Number of SimpleITK threads used when aligning layers. -1 uses all CPUs.",
         )
 
         self._optimizer_weights_check = QCheckBox("Custom")

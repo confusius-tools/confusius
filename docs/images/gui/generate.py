@@ -26,7 +26,7 @@ Outputs (all saved to docs/images/gui/):
 - `plugin-qc.png` — QC panel with DVARS, carpet, and CV computed.
 - `plugin-video.gif` — Video loading in Data I/O, synced to the fUSI acquisition.
 - `plugin-registration.gif` — Registration panel during a rigid between-session angiography run.
-- `plugin-registration-volumewise.gif` — Registration panel during within-scan motion correction.
+- `plugin-registration-volumewise.gif` — Registration panel during motion correction.
 
 Notes
 -----
@@ -886,7 +886,7 @@ except Exception as exc:
     _warn(f"plugin-registration.gif failed: {exc}")
 
 # ---------------------------------------------------------------------------
-# 7. Registration panel — within-scan motion-correction GIF via the plugin
+# 7. Registration panel — motion-correction GIF via the plugin
 # ---------------------------------------------------------------------------
 
 try:
