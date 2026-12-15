@@ -41,7 +41,7 @@ There are two ways to start the plugin:
     Or run it with `uvx`, without installing it:
 
     ```bash
-    uvx -p 3.13 confusius
+    uvx -p 3.14 confusius
     ```
 
 The sidebar has five panels, [Data I/O](plugin.md#data-io-panel),
