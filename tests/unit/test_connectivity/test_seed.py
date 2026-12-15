@@ -91,6 +91,33 @@ def test_seed_maps_apply_mask(
     assert np.all(mapper.maps_.values[:, ~mask.values] == 0.0)
 
 
+def test_masked_stacked_seed_masks_match_masked_labels(
+    sample_voxeldata_3dt: xr.DataArray,
+    sample_roi_labels: xr.DataArray,
+) -> None:
+    """Stacked seed masks and integer labels give the same maps under a fUSI mask."""
+    mask = sample_roi_labels > 0
+    stacked = xr.concat(
+        [
+            (sample_roi_labels == 3).astype(np.int32),
+            (sample_roi_labels == 7).astype(np.int32),
+        ],
+        dim=xr.IndexVariable("mask", ["motor", "somatosensory"]),
+    )
+
+    stacked_maps = (
+        SeedBasedMaps(seed_masks=stacked, mask=mask).fit(sample_voxeldata_3dt).maps_
+    )
+    label_maps = (
+        SeedBasedMaps(seed_masks=sample_roi_labels, mask=mask)
+        .fit(sample_voxeldata_3dt)
+        .maps_.sel(region=[3, 7])
+    )
+
+    np.testing.assert_array_equal(stacked_maps.region, ["motor", "somatosensory"])
+    np.testing.assert_allclose(stacked_maps.values, label_maps.values)
+
+
 def test_seed_maps_keep_dask_results_lazy(
     sample_voxeldata_3dt: xr.DataArray,
     sample_roi_labels: xr.DataArray,
