@@ -22,7 +22,11 @@ def validate_mask(
     mask_name: str = "mask",
     require_exact_dims: bool = False,
 ) -> None:
-    """Validate a mask's voxel grid and ConfUSIus acquisition metadata.
+    """Validate a mask against `data` and ConfUSIus's rules.
+
+    Runs [`voxeldata.masks.validate_mask`][voxeldata.masks.validate_mask], then
+    [`validate_voxeldata`][confusius.validation.validate_voxeldata] on `mask` and
+    `data`.
 
     Parameters
     ----------
@@ -54,10 +58,11 @@ def canonicalize_mask(
     require_exact_dims: bool = False,
     coerce_bool: bool = True,
 ) -> xr.DataArray:
-    """Canonicalize and validate a mask, including acquisition defaults.
+    """Canonicalize a mask and validate it against `data` and ConfUSIus's rules.
 
-    Geometry, binary-mask validation, alignment, and coercion belong to VoxelData.
-    ConfUSIus adds its acquisition validation and defaults before delegation.
+    Runs [`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata] on
+    `mask` and `data`, then
+    [`voxeldata.masks.canonicalize_mask`][voxeldata.masks.canonicalize_mask].
 
     Parameters
     ----------
@@ -100,7 +105,11 @@ def validate_labels(
     data: xr.DataArray,
     labels_name: str = "labels",
 ) -> None:
-    """Validate label geometry and ConfUSIus acquisition metadata.
+    """Validate a label map against `data` and ConfUSIus's rules.
+
+    Runs [`voxeldata.masks.validate_labels`][voxeldata.masks.validate_labels], then
+    [`validate_voxeldata`][confusius.validation.validate_voxeldata] on `labels` and
+    `data`.
 
     Parameters
     ----------
@@ -129,7 +138,11 @@ def canonicalize_labels(
     data: xr.DataArray,
     labels_name: str = "labels",
 ) -> xr.DataArray:
-    """Canonicalize and validate labels, including acquisition defaults.
+    """Canonicalize a label map and validate it against `data` and ConfUSIus's rules.
+
+    Runs [`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata] on
+    `labels` and `data`, then
+    [`voxeldata.masks.canonicalize_labels`][voxeldata.masks.canonicalize_labels].
 
     Parameters
     ----------
