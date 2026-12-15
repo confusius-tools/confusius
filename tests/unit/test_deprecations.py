@@ -110,6 +110,28 @@ def test_fusi_affine_accepts_former_world_to_names(sample_voxeldata_3d):
         )
 
 
+def test_fusi_affine_keeps_names_starting_with_world_to(sample_voxeldata_3d):
+    """A transform really named `world_to_<space>` is not renamed."""
+    data = sample_voxeldata_3d.vd.assign_transforms(world_to_lab=np.eye(4))
+    with DEPRECATED:
+        np.testing.assert_array_equal(
+            data.fusi.affine.to(data, via="world_to_lab"), np.eye(4)
+        )
+
+
+def test_fusi_affine_set_voxel_to_world_accepts_pose_stacks():
+    stack = np.stack([np.eye(4), np.eye(4)])
+    stack[1, 0, 3] = 2.0
+    data = create_voxeldata(
+        np.zeros((2, 2, 3, 4)), dims=("pose", "k", "j", "i"), voxel_to_world=stack
+    )
+    shifted = stack.copy()
+    shifted[:, 1, 3] += 5.0
+    with DEPRECATED:
+        result = data.fusi.affine.set_voxel_to_world(shifted)
+    np.testing.assert_array_equal(result.vd.voxel_to_world, shifted)
+
+
 def test_fusi_affine_set_voxel_to_world_keeps_named_frames(sample_voxeldata_3d):
     """Unlike `.vd.set_voxel_to_world()`, the former API kept space transforms."""
     data = sample_voxeldata_3d.vd.assign_transforms(lab=np.diag([2, 2, 2, 1]))

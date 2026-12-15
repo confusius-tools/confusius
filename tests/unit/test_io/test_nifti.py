@@ -1545,6 +1545,25 @@ class TestLoadNifti:
         # still be present alongside the sidecar entry.
         assert "qform" in da.vd.transforms
 
+    def test_load_nifti_renames_former_sidecar_transforms(
+        self, tmp_path: Path
+    ) -> None:
+        """Sidecars saved before 0.11.0 name transforms `world_to_<space>`."""
+        nifti_path = tmp_path / "old.nii.gz"
+        nib.Nifti1Image(np.zeros((2, 3, 4), np.float32), np.eye(4)).to_filename(
+            nifti_path
+        )
+        brain = np.diag([2.0, 2.0, 2.0, 1.0]).tolist()
+        (tmp_path / "old.json").write_text(
+            json.dumps({"ConfUSIusAffines": {"world_to_brain": brain}})
+        )
+
+        with pytest.warns(FutureWarning, match="'world_to_brain' was renamed 'brain'"):
+            da = load_nifti(nifti_path)
+
+        assert "world_to_brain" not in da.vd.transforms
+        np.testing.assert_array_equal(da.vd.transforms["brain"], brain)
+
     def test_load_nifti_invalid_sidecar_warns(self, tmp_path: Path) -> None:
         """Loading warns when the sidecar violates fUSI-BIDS validation rules."""
         data = np.arange(2 * 3 * 4 * 5, dtype=np.float32).reshape(2, 3, 4, 5)

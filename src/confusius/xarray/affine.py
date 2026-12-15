@@ -1,22 +1,45 @@
-"""Deprecated geometry API, forwarding to VoxelData.
-
-Space transforms lost their `world_to_` prefix in 0.11.0, so the deprecated functions
-and methods that take a space name strip it to keep accepting the former names.
-"""
+"""Deprecated geometry API, forwarding to VoxelData."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 from voxeldata.geometry import apply_affine as voxeldata_apply_affine
 from voxeldata.geometry import get_relative_transform, set_world_space
 
-from confusius._utils.deprecation import warn_deprecated
+from confusius._utils.deprecation import (
+    strip_legacy_transform_prefix,
+    warn_deprecated,
+)
 
 if TYPE_CHECKING:
-    import numpy as np
     import numpy.typing as npt
     import xarray as xr
+
+
+def _resolve_transform_name(da: xr.DataArray, name: str) -> str:
+    """Return the current name of a space transform given by its former name.
+
+    Space transforms lost their `world_to_` prefix in 0.11.0, and the deprecated API
+    keeps accepting the former names.
+
+    Parameters
+    ----------
+    da : xarray.DataArray
+        VoxelData array holding the space transform.
+    name : str
+        Space transform name, possibly in the former `world_to_<space>` form.
+
+    Returns
+    -------
+    str
+        `name` if `da` has a transform by that name, otherwise `name` without its
+        `world_to_` prefix.
+    """
+    if name in da.vd.transforms:
+        return name
+    return strip_legacy_transform_prefix(name)
 
 
 def apply_affine(
@@ -45,7 +68,7 @@ def apply_affine(
             "voxeldata.geometry.set_world_space()",
             removed_in="0.12.0",
         )
-        return set_world_space(da, affine.removeprefix("world_to_"), inplace=inplace)
+        return set_world_space(da, _resolve_transform_name(da, affine), inplace=inplace)
     warn_deprecated(
         "confusius.xarray.apply_affine()",
         "voxeldata.geometry.apply_affine()",
@@ -77,7 +100,7 @@ def get_relative_affine(da: xr.DataArray, other: xr.DataArray, via: str) -> np.n
         "voxeldata.geometry.get_relative_transform()",
         removed_in="0.12.0",
     )
-    return get_relative_transform(da, other, via.removeprefix("world_to_"))
+    return get_relative_transform(da, other, _resolve_transform_name(da, via))
 
 
 class FUSIAffineAccessor:
@@ -134,9 +157,15 @@ class FUSIAffineAccessor:
             ".vd.set_voxel_to_world()",
             removed_in="0.12.0",
         )
+        # Unlike `.vd.set_voxel_to_world()`, the former API worked out which
+        # dimensions index a stacked affine.
+        geometry_dims = None
+        if np.ndim(voxel_to_world) > 2:
+            geometry_dims = self._obj.vd.geometry_dims or ("pose",)
         return self._obj.vd.set_voxel_to_world(
             voxel_to_world,
             units=units,
+            geometry_dims=geometry_dims,
             transforms=dict(self._obj.vd.transforms),
             inplace=inplace,
         )
@@ -221,7 +250,7 @@ class FUSIAffineAccessor:
             ".fusi.affine.to()", ".vd.get_relative_transform()", removed_in="0.12.0"
         )
         return self._obj.vd.get_relative_transform(
-            other, via=via.removeprefix("world_to_")
+            other, via=_resolve_transform_name(self._obj, via)
         )
 
     def apply(self, affine: Any, inplace: bool = False) -> xr.DataArray:
@@ -245,7 +274,7 @@ class FUSIAffineAccessor:
                 ".fusi.affine.apply()", ".vd.set_world_space()", removed_in="0.12.0"
             )
             return self._obj.vd.set_world_space(
-                affine.removeprefix("world_to_"), inplace=inplace
+                _resolve_transform_name(self._obj, affine), inplace=inplace
             )
         warn_deprecated(
             ".fusi.affine.apply()", ".vd.apply_affine()", removed_in="0.12.0"

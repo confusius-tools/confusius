@@ -27,6 +27,7 @@ from voxeldata.coordinates import (
 )
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
+from confusius._utils.deprecation import rename_legacy_transforms
 from confusius._utils.stack import find_stack_level
 from confusius._utils.timing import get_positive_duration
 from confusius.bids import (
@@ -1393,6 +1394,12 @@ def convert_from_nifti(
         dims=nifti_dims,
         coordinate_affine=coordinate_affine,
     )
+    # Sidecars saved before 0.11.0 name transforms `world_to_<space>`; remove in
+    # 0.12.0.
+    if "affines" in attrs:
+        attrs["affines"] = rename_legacy_transforms(
+            attrs["affines"], hint="Save the file again to store the new names."
+        )
     # Merge NIfTI-header-derived affines with any pre-existing affines (e.g. loaded
     # from the sidecar) so sidecar entries like `bspline_initialization` are not
     # clobbered by the qform/sform keys coming from the file header.
