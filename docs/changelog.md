@@ -38,9 +38,9 @@ Current development version for the next ConfUSIus release.
     | `ensure_voxeldata()` | [`canonicalize_voxeldata()`][confusius.validation.canonicalize_voxeldata] |
     | `attrs["affines"][name]` | `.vd.transforms[name]`, `.vd.assign_transforms()`, `.vd.drop_transforms()` |
 
-    `FUSIAffineAccessor`, `FUSIExtractAccessor`, `check_mask_dtype`, and
-    `check_spatial_alignment` are removed without deprecation; the last two are in
-    `voxeldata`.
+    The `FUSIAffineAccessor` and `FUSIExtractAccessor` classes are no longer
+    importable; `check_mask_dtype` and `check_spatial_alignment` are removed without
+    deprecation and now live in `voxeldata`.
 
 - `ensure_mask` and `ensure_labels` are renamed
   [`canonicalize_mask`][confusius.validation.canonicalize_mask] and
@@ -59,8 +59,7 @@ Current development version for the next ConfUSIus release.
   `canonicalize_voxeldata`, and saving no longer move them to
   `(..., time, pose, k, j, i)`, and validation accepts any order. Multi-pose SCAN v2
   files and `stack_poses`, including chunked NIfTI loading, now return
-  `(pose, time, k, j, i)`, the order of the data in memory.
-  `canonicalize_voxeldata` and Zarr saving place extra dimensions first
+  `(pose, time, k, j, i)`, the order of the data in memory
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - `.vd` extraction neither fills in missing acquisition metadata nor validates fUSI
   timing; call `canonicalize_voxeldata` first when that is needed
@@ -121,9 +120,9 @@ Current development version for the next ConfUSIus release.
   voxels excluded by `skipzero` or `skipna` out of the multiple-comparison correction,
   and zeroes sub-threshold voxels of Dask-backed maps
   ([#601](https://github.com/confusius-tools/confusius/pull/601)).
-- World-coordinate selection with `method="nearest"` honours `tolerance`. On oblique
-  grids, scalar labels are accepted and points outside the grid raise instead of
-  matching the nearest edge voxel
+- On oblique grids, world-coordinate selection with `method="nearest"` honours
+  `tolerance`, accepts scalar labels, and raises for points outside the grid instead
+  of matching the nearest edge voxel
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Arrays whose affine is axis-aligned up to single-precision noise, such as those
   loaded from a NIfTI qform, are treated as axis-aligned: they support single-axis
@@ -189,9 +188,8 @@ Current development version for the next ConfUSIus release.
 - The Input/Output guide is shorter and follows The VoxelData Model and Working with
   Xarray in the user guide. Saving multi-pose data to NIfTI is explained under Saving
   to NIfTI ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- The Visualization guide is easier to read, ends with a table of the plotting
-  functions, and no longer ends with "Next Steps" sections, nor do the Beamformed IQ and
-  Quality Control guides
+- The Visualization guide is easier to read and ends with a table of the plotting
+  functions
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - The Multi-Pose Imaging guide is shorter, describes the pose rules of the VoxelData
   model, and lists which operations need a single pose first
@@ -208,12 +206,10 @@ Current development version for the next ConfUSIus release.
   variable from the Data I/O panel, drag and drop, and the `confusius` command,
   with label maps on top. Only the first variable was opened
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Saving a layer of oblique data from the Data I/O panel keeps the data on its own
-  grid, as **File > Save Selected Layer** does. The panel saved the resampled copy
-  shown in the viewer
-  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Edits painted on a Labels layer opened from a boolean mask, or from a label map
-  with an oblique affine, are saved. They were silently dropped
+- Saving keeps edits painted on a Labels layer opened from a boolean mask or from a
+  label map with an oblique affine, which were silently dropped. The Data I/O panel
+  also keeps oblique data on its own grid, as **File > Save Selected Layer** does,
+  instead of saving the resampled copy shown in the viewer
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - B-spline transform files saved by earlier versions still load with their affine
   initialization, with a `FutureWarning`: ConfUSIus 0.12.0 will ignore it. Run the
