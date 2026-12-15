@@ -435,17 +435,22 @@ class TestLoadZarr:
             assert isinstance(result.data, dask_array.Array)
             npt.assert_array_equal(result.compute(), np.zeros((4, 3, 2)))
 
-    def test_zarr_warns_about_legacy_affines_attr(self, tmp_path, saveable_volume):
-        """Frames left in the legacy `attrs["affines"]` format are flagged, not read."""
+    def test_zarr_reads_legacy_affines_attr(self, tmp_path, saveable_volume):
+        """Transforms in the legacy `attrs["affines"]` format load onto the index."""
         path = tmp_path / "legacy.zarr"
-        legacy = saveable_volume.assign_attrs(affines={"brain": np.eye(4).tolist()})
-        # Bypass ConfUSIus, which would migrate the frames onto the index.
+        brain = np.diag([2.0, 2.0, 2.0, 1.0])
+        legacy = saveable_volume.assign_attrs(
+            affines={"world_to_brain": brain.tolist()}
+        )
+        # Bypass ConfUSIus, which would migrate the transforms before saving.
         vd.save(legacy, path)
 
-        with pytest.warns(UserWarning, match="legacy attrs\\['affines'\\]"):
+        with pytest.warns(FutureWarning, match="migration script"):
             loaded = load(path)
 
-        assert loaded.vd.transforms == {}
+        assert "affines" not in loaded.attrs
+        assert list(loaded.vd.transforms) == ["brain"]
+        np.testing.assert_array_equal(loaded.vd.transforms["brain"], brain)
 
     def test_zarr_backend_indexing_can_be_requested(self, single_var_zarr):
         """Explicit chunks=None opts into backend indexing instead of Dask."""

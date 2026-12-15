@@ -12,6 +12,7 @@ import confusius.io.iconeus_raw as _iconeus_raw
 import confusius.io.nifti as _nifti
 import confusius.io.scan as _scan
 from confusius._utils.atlas import restore_atlas_cmap_and_norm
+from confusius._utils.deprecation import rename_legacy_transforms
 from confusius.io.utils import check_path
 from confusius.validation import canonicalize_voxeldata
 
@@ -73,10 +74,10 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
 
     Warns
     -----
-    UserWarning
-        If a Zarr store keeps space transforms in the legacy `attrs["affines"]` format,
-        which is not read: the array is loaded without space transforms. Upgrade the
-        store with the migration script linked from the changelog.
+    FutureWarning
+        If a Zarr store keeps space transforms in the legacy `attrs["affines"]` format.
+        They are loaded onto the index, without their former `world_to_` prefix.
+        Upgrade the store with the migration script linked from the changelog.
 
     Notes
     -----
@@ -130,14 +131,29 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
                 )
                 variable = names[0]
         data_array = vd.load_array(path, variable=variable, **kwargs)
-        # Migration hint for stores written before 0.11.0; remove in 0.12.0.
-        if "affines" in data_array.attrs and not data_array.vd.transforms:
+        # Stores written before 0.11.0 keep space transforms in attrs; remove in
+        # 0.12.0.
+        if "affines" in data_array.attrs:
+            hint = (
+                "Upgrade the store with the migration script linked from the "
+                "ConfUSIus 0.11.0 changelog."
+            )
             warnings.warn(
                 f"{name} stores space transforms in the legacy attrs['affines'] "
-                "format, which is no longer read: the loaded array has no named "
-                "space transforms. Upgrade the store with the migration script "
-                "linked from the ConfUSIus 0.11.0 changelog.",
+                f"format. {hint} Reading this format will be removed in ConfUSIus "
+                "0.12.0.",
+                FutureWarning,
                 stacklevel=2,
+            )
+            legacy = rename_legacy_transforms(
+                data_array.attrs.pop("affines"), hint=hint
+            )
+            data_array = data_array.vd.assign_transforms(
+                {
+                    name: affine
+                    for name, affine in legacy.items()
+                    if name not in data_array.vd.transforms
+                }
             )
     else:
         raise ValueError(

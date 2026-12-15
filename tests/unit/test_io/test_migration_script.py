@@ -65,12 +65,12 @@ def migrate(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_recording_frames_are_restored(
     tmp_path, monkeypatch, capsys, sample_voxeldata_3d
 ):
-    """A legacy recording loads without frames until migrated; migrating twice is safe."""
+    """A legacy recording loads with a warning until migrated; migrating twice is safe."""
     path = tmp_path / "recording.zarr"
     save(sample_voxeldata_3d.rename("pwd"), path)
     downgrade(path, "pwd")
-    with pytest.warns(UserWarning, match="legacy attrs\\['affines'\\]"):
-        assert load(path).vd.transforms == {}
+    with pytest.warns(FutureWarning, match="migration script"):
+        np.testing.assert_array_equal(load(path).vd.transforms["lab"], FRAME)
 
     migrate(path, monkeypatch)
     assert capsys.readouterr().out == f"Migrated pwd in {path}.\n"

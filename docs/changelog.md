@@ -84,7 +84,7 @@ Current development version for the next ConfUSIus release.
   [metadata migration script](downloads/migrate_voxeldata_zarr.py)
   (`python migrate_voxeldata_zarr.py store.zarr`, store closed). Only metadata
   changes. Without it, atlases and per-pose recordings fail to load, and other
-  recordings load without their space transforms, with a warning
+  recordings load their space transforms with a warning until ConfUSIus 0.12.0
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Loading a Zarr store with several data variables without `variable=` returns the
   first one with a warning; ConfUSIus 0.12.0 will require `variable=`
