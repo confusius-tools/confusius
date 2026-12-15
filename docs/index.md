@@ -33,6 +33,49 @@ hide:
     or open an [issue on GitHub](https://github.com/confusius-tools/confusius/issues)
     for questions and feature requests.
 
+## :lucide-zap: Quick Start
+
+<div class="quickstart-grid">
+<div markdown>
+
+```python
+import confusius as cf
+from confusius.datasets import fetch_nunez_elizalde_2022
+
+# Download one recording (~30 MB, cached after the first run).
+bids_root = fetch_nunez_elizalde_2022(
+    subjects="CR022",
+    sessions="20201011",
+    tasks="spontaneous",
+    acqs="slice03",
+)
+
+# Load its power Doppler time series, a single slice.
+pwd = cf.load(
+    bids_root
+    / "sub-CR022/ses-20201011/fusi"
+    / "sub-CR022_ses-20201011_task-spontaneous"
+    "_acq-slice03_pwd.nii.gz"
+)
+
+# Average over time and convert to dB scale.
+mean_db = pwd.mean("time").fusi.scale.db()
+
+# Plot the mean image over a 20 dB range.
+mean_db.fusi.plot.volume(
+    cmap="gray", vmin=-20, vmax=0, cbar_label="Power Doppler (dB)"
+)
+```
+
+</div>
+<div>
+
+<img src="images/home/quickstart-dark.png#only-dark" alt="Mean power Doppler in dB">
+<img src="images/home/quickstart-light.png#only-light" alt="Mean power Doppler in dB">
+
+</div>
+</div>
+
 ## :lucide-rocket: Features
 
 ConfUSIus provides the fundamental building blocks for fUSI data analysis: not a fixed
@@ -104,51 +147,3 @@ describes or you invent.
     Interactive data loading, live signal inspection, and QC — no scripting required.
 
 </div>
-
-## :lucide-zap: Quick Start
-
-<div class="quickstart-grid">
-<div markdown>
-
-```python
-import confusius as cf
-from confusius.datasets import fetch_nunez_elizalde_2022
-
-# Download dataset (cached after the first run, ~30 MB).
-bids_root = fetch_nunez_elizalde_2022(
-    subjects="CR022",
-    sessions="20201011",
-    tasks="spontaneous",
-    acqs="slice03",
-)
-
-# Load power Doppler time series.
-data = cf.load(
-    bids_root
-    / "sub-CR022/ses-20201011/fusi"
-    / "sub-CR022_ses-20201011_task-spontaneous"
-    "_acq-slice03_pwd.nii.gz"
-)
-
-# Average over time and convert to dB scale.
-mean_db = data.mean("time").fusi.scale.db()
-
-# Plot all z-slices.
-mean_db.fusi.plot.volume(cmap="gray", cbar_label="Power Doppler (dB)")
-```
-
-</div>
-<div>
-
-<img src="images/home/quickstart-dark.png#only-dark" alt="Mean power Doppler in dB">
-<img src="images/home/quickstart-light.png#only-light" alt="Mean power Doppler in dB">
-
-</div>
-</div>
-
-## :lucide-bot: Using ConfUSIus with AI Assistants
-
-This documentation is also published as plain Markdown for LLM-based tools. Point your
-assistant at [`llms.txt`](llms.txt) for an index of every page, or at
-[`llms-full.txt`](llms-full.txt) for the whole documentation in a single file. Each page
-also has a "Copy as Markdown" button next to its title.

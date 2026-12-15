@@ -194,7 +194,9 @@ Current development version for the next ConfUSIus release.
 - The Multi-Pose Imaging guide is shorter, describes the pose rules of the VoxelData
   model, and lists which operations need a single pose first
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- The home page shows the DOI badge of the ConfUSIus preprint
+- The home page shows the DOI badge of the ConfUSIus preprint and the quick start
+  before the features, and its quick start code reproduces the figure next to it.
+  Documentation for AI assistants is now only in the Agents guide
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
 ### :frame_photo: Napari plugin
