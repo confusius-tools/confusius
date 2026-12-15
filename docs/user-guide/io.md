@@ -539,14 +539,16 @@ required dimensions, metadata fields, and processing assumptions.
 
 ## Saving Data
 
-Save VoxelData arrays with [`confusius.save`][confusius.save] or the
-[`.fusi.save`][confusius.xarray.FUSIAccessor.save] accessor method. The file extension
+Save VoxelData arrays with [`confusius.save`][confusius.save]. The file extension
 picks the format:
 
 ```python
 cf.save(pwd, "sub-01_task-awake_pwd.nii.gz")
-pwd.fusi.save("sub-01_task-awake_pwd.zarr")
+cf.save(pwd, "sub-01_task-awake_pwd.zarr")
 ```
+
+The [`.fusi.save`][confusius.xarray.FUSIAccessor.save] accessor method does the same,
+as in `pwd.fusi.save(path)`.
 
 Both formats keep the voxel-to-world geometry, the world units, and the space transforms
 of `.vd.transforms`. Arrays without VoxelData geometry are rejected: build them with
@@ -555,9 +557,10 @@ of `.vd.transforms`. Arrays without VoxelData geometry are rejected: build them 
 !!! warning "Save and load with ConfUSIus, not Xarray"
     Xarray's own writers and readers don't handle VoxelData geometry.
     [`DataArray.to_zarr`][xarray.DataArray.to_zarr] and
-    [`DataArray.to_netcdf`][xarray.DataArray.to_netcdf] lose it, and `cf.load` rejects
-    the result. [`xarray.open_zarr`][xarray.open_zarr] opens a store written by
-    `cf.save` without world coordinates.
+    [`DataArray.to_netcdf`][xarray.DataArray.to_netcdf] lose it, and
+    [`cf.load`][confusius.load] rejects the result.
+    [`xarray.open_zarr`][xarray.open_zarr] opens a store written by
+    [`cf.save`][confusius.save] without world coordinates.
 
 ### Saving to NIfTI
 

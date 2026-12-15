@@ -305,8 +305,8 @@ keeps the `pose` dimension and its per-pose geometry, while NIfTI needs one file
 pose, written with the `{chunk}` filename pattern:
 
 ```python
-pwd.fusi.save("sub-01_task-awake_pwd.zarr")
-pwd.fusi.save("sub-01_task-awake_chunk-{chunk}_pwd.nii.gz")
+cf.save(pwd, "sub-01_task-awake_pwd.zarr")
+cf.save(pwd, "sub-01_task-awake_chunk-{chunk}_pwd.nii.gz")
 ```
 
 Files are numbered by pose label, so the labels must be unique non-negative integers;
