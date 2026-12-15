@@ -62,7 +62,9 @@ def migrate(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runpy.run_path(str(SCRIPT), run_name="__main__")
 
 
-def test_recording_frames_are_restored(tmp_path, monkeypatch, sample_voxeldata_3d):
+def test_recording_frames_are_restored(
+    tmp_path, monkeypatch, capsys, sample_voxeldata_3d
+):
     """A legacy recording loads without frames until migrated; migrating twice is safe."""
     path = tmp_path / "recording.zarr"
     save(sample_voxeldata_3d.rename("pwd"), path)
@@ -71,7 +73,11 @@ def test_recording_frames_are_restored(tmp_path, monkeypatch, sample_voxeldata_3
         assert load(path).vd.transforms == {}
 
     migrate(path, monkeypatch)
-    migrate(path, monkeypatch)
+    assert capsys.readouterr().out == f"Migrated pwd in {path}.\n"
+    with pytest.raises(SystemExit) as exit_info:
+        migrate(path, monkeypatch)
+    assert not exit_info.value.code
+    assert capsys.readouterr().out == f"Nothing to migrate in {path}.\n"
 
     loaded = load(path)
     assert loaded.vd.geometry_dims == ()
@@ -111,7 +117,8 @@ def test_atlas_frames_are_restored(tmp_path, monkeypatch, atlas_ds):
         load_atlas(path)
 
     migrate(path, monkeypatch)
-    migrate(path, monkeypatch)
+    with pytest.raises(SystemExit):
+        migrate(path, monkeypatch)
 
     loaded = load_atlas(path)
     assert "affines" not in loaded["annotation"].attrs
@@ -120,3 +127,10 @@ def test_atlas_frames_are_restored(tmp_path, monkeypatch, atlas_ds):
     np.testing.assert_array_equal(
         loaded["annotation"].values, atlas_ds["annotation"].values
     )
+
+
+def test_missing_store_argument_prints_usage(monkeypatch):
+    """Running the script without a store exits with its usage line."""
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT)])
+    with pytest.raises(SystemExit, match="Usage: python migrate_voxeldata_zarr.py"):
+        runpy.run_path(str(SCRIPT), run_name="__main__")

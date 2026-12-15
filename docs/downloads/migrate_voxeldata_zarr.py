@@ -16,10 +16,13 @@ from zarr.errors import ZarrUserWarning
 # Atlas mesh folders and Zarr v3 consolidated metadata only trigger notices.
 warnings.simplefilter("ignore", ZarrUserWarning)
 
+if len(sys.argv) != 2:
+    sys.exit("Usage: python migrate_voxeldata_zarr.py store.zarr")
 path = sys.argv[1]
 consolidated = zarr.open_group(path, mode="r").metadata.consolidated_metadata
 root = zarr.open_group(path, mode="r+", use_consolidated=False)
 arrays = [array for _, array in root.arrays()]
+migrated = set()
 
 # Atlases kept one affine on the store and space transforms on each variable. Move both
 # onto every spatial variable, where recordings keep them.
@@ -33,6 +36,7 @@ if "voxel_to_world" in store:
     for array in arrays:
         if array.ndim >= 3:
             array.attrs.update(geometry)
+            migrated.add(array.basename)
     root.attrs.put(store)
 
 for array in arrays:
@@ -47,6 +51,11 @@ for array in arrays:
         for name, transform in attrs.pop("affines", {}).items()
     }
     array.attrs.put(attrs)
+    migrated.add(array.basename)
 
+if not migrated:
+    print(f"Nothing to migrate in {path}.")
+    sys.exit()
 if consolidated is not None:
     zarr.consolidate_metadata(path)
+print(f"Migrated {', '.join(sorted(migrated))} in {path}.")
