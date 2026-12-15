@@ -124,8 +124,7 @@ def create_voxeldata(
         analysis. For sequential probe acquisitions, a 2D `(n_time, npose)` array
         supplies timestamps per pose, including when every pose has the same affine.
         Its pose axis must match the length of `pose` in `dims`. Select a pose
-        and use `.set_xindex("time")` on the resulting 1D coordinate before
-        selecting by time label.
+        before selecting by time label.
     pose : numpy.typing.ArrayLike or xarray.DataArray, optional
         Unique labels for the `pose` dimension, of any type and in any order. If
         not provided, `0, 1, ..., npose - 1` are used. Saving poses as NIfTI chunks

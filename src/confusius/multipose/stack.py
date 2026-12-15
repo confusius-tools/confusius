@@ -51,11 +51,8 @@ def stack_poses(
         coordinate holding each pose's own real timestamp directly -- there is no
         single answer for "the" time of a `(pose, k, j, i)` voxel any more than
         there is a single answer for its `z`/`y`/`x` position, so `time` requires a
-        scalar `pose` selection first, exactly like world coordinates already do.
-        A 2D `time` is not itself an index (xarray dimension coordinates must be
-        1D), so `.sel(time=...)` is unavailable until a pose is selected; after
-        that, `.set_xindex("time")` promotes the resulting 1D `time` back into a
-        real, selectable index.
+        scalar `pose` selection first, exactly like world coordinates already do:
+        `.sel(pose=...).sel(time=...)`.
 
     Raises
     ------

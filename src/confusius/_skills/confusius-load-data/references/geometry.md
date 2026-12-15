@@ -142,8 +142,7 @@ selection.
 With per-pose timestamps, select one pose before time-label selection:
 
 ```python
-one = data.isel(pose=0).set_xindex("time")
-one.sel(time=...)
+data.isel(pose=0).sel(time=...)
 ```
 
 Do not combine separate probe positions into a spatial dimension without representing
