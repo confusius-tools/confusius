@@ -1048,6 +1048,22 @@ try:
 except Exception as exc:
     _warn(f"plugin-registration-volumewise.gif failed: {exc}")
 
+def _split_canvas_evenly(video_panel) -> None:
+    """Give the main canvas and the video viewer half of the window width each.
+
+    Parameters
+    ----------
+    video_panel : confusius._napari._video._video_panel.VideoPanel
+        Panel owning the video viewer to resize.
+    """
+    video_viewer = video_panel._video_viewer
+    splitter = video_viewer._splitter
+    total = sum(splitter.sizes())
+    splitter.setSizes([total // 2, total - total // 2])
+    get_qapp().processEvents()
+    video_viewer.model.reset_view()
+
+
 # ---------------------------------------------------------------------------
 # 8. Video loading in Data I/O — time-scrubbing GIF via the plugin
 # ---------------------------------------------------------------------------
@@ -1099,6 +1115,7 @@ try:
     win6.show()
     win6.resize(1400, 900)
     get_qapp().processEvents()
+    _split_canvas_evenly(video_panel)
     viewer6.reset_view()
     _qt_sleep(100)
 
@@ -1225,6 +1242,7 @@ try:
     win9.show()
     win9.resize(1400, 1050)
     get_qapp().processEvents()
+    _split_canvas_evenly(video_panel)
     viewer9.reset_view()
     get_qapp().processEvents()
 

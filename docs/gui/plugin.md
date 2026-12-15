@@ -32,10 +32,10 @@ holding several variables, such as atlases, open as one layer per variable, and
 [multi-pose recordings](overview.md#multi-pose-recordings) open as one layer per pose.
 
 !!! info "Time overlay"
-    When a scan has a time dimension, the bottom-left corner of the canvas shows the
-    current time, with its units, and updates as you scrub the time slider. With several
-    scans open, it follows the selected layer, or the last selected one when none or
-    several are selected.
+    When a recording has a time dimension, the bottom-left corner of the canvas shows
+    the current time, with its units, and updates as you scrub the time slider. With
+    several recordings open, it follows the selected layer, or the last selected one
+    when none or several are selected.
 
 ### Loading a video
 
@@ -49,7 +49,7 @@ while one viewer plays, pressing the play button in the other stops it.
 !!! tip "Launch with a video from the CLI"
     Pass `--video` to open a video at launch, with or without data files:
     ```bash
-    confusius path/to/scan.nii.gz --video path/to/camera.mp4
+    confusius path/to/recording.nii.gz --video path/to/camera.mp4
     confusius --video path/to/camera.mp4
     ```
 
@@ -229,7 +229,7 @@ out as a BIDS events `.tsv`.
     from confusius.glm import FirstLevelModel
 
     events = load_events("sub-01_task-rest_events.tsv")
-    model = FirstLevelModel(hrf_model="glover").fit(fusi_scan, events=events)
+    model = FirstLevelModel(hrf_model="glover").fit(pwd, events=events)
     ```
 
 ### Display options
