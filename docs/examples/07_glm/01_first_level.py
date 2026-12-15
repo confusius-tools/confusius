@@ -113,18 +113,20 @@ def _load_and_prepare_fusi(pwd_path: Path) -> xr.DataArray:
       documented. Because its `sform_code` is non-zero, this affine is used to define
       the world coordinates.
 
-    In this function, we prepare the data as follows:
+    In this function, we prepare the data as follows, working in world space only so
+    the array itself is never rebuilt:
 
-    1. Relabel "k" and "j" so native voxel dim `k` carries elevation and `j` carries
-       depth.
-    2. Apply the `qform` frame to have metric world coordinates.
-    3. Cyclically permute "z", "y", "x" in world space so elevation lands on `z`,
-       depth on `y`, and lateral on `x` (`qform` leaves them on `x`,
-       `z`, and `y` respectively).
-    4. Flip "x" to restore a proper (non-reflective) direction matrix.
-    5. Flip "y" to have a depth direction "away" from the transducer, and flip "z"
-       to match the atlas orientation.
-    6. Convert the world units to millimeters.
+    1. Apply the `qform` frame to have metric world coordinates.
+    2. Cyclically permute "z", "y", "x" in world space so elevation lands on `z`,
+       depth on `y`, and lateral on `x` (`qform` leaves them on `x`, `z`, and `y`
+       respectively).
+    3. Flip "x", "y", and "z": "y" so depth points away from the transducer, and "x"
+       and "z" to match the atlas orientation.
+    4. Convert the world units to millimeters.
+
+    The voxel axes keep the dataset's order, so `k` still runs along depth: the
+    recordings are not axis-aligned in world space. That is fine here, since they are
+    only averaged, registered, and resampled onto the atlas grid.
 
     """
     with warnings.catch_warnings():
@@ -135,39 +137,14 @@ def _load_and_prepare_fusi(pwd_path: Path) -> xr.DataArray:
         )
         da = cf.load(pwd_path)
 
-    # 1. Relabel the k/j axes. Native voxel dimension names are fixed, so they cannot
-    #    be renamed on a VoxelData array; we rebuild the array instead.
-    #    `create_voxeldata` accepts `dims` in any order and transposes to canonical
-    #    order itself, so swapping the k/j *labels* is enough: the values never move.
-    relabeled_dims = tuple({"k": "j", "j": "k"}.get(dim, dim) for dim in da.dims)
-
-    # The voxel-to-world columns need the matching k/j swap, so that each relabeled
-    # axis keeps its original coefficients.
-    permute_kj = np.eye(4)
-    permute_kj[[0, 1]] = permute_kj[[1, 0]]
-    swapped_voxel_to_world = da.vd.voxel_to_world @ permute_kj
-
-    da = cf.create_voxeldata(
-        da.values,
-        dims=relabeled_dims,
-        time=da.time,
-        voxel_to_world=swapped_voxel_to_world,
-        # Relabeling voxel axes preserves the world space and its named transforms.
-        transforms=da.vd.transforms,
-        units=da.vd.world_units,
-        attrs=da.attrs,
-        name=str(da.name) if da.name is not None else None,
-    )
-
-    # 2. Apply the `qform` frame to have metric world coordinates. It is
-    #    applied in full (rotation included), since it settles which world axis
-    #    (z/y/x) each voxel axis ends up mapping to.
+    # 1. Apply the `qform` frame to have metric world coordinates. It is applied in
+    #    full (rotation included), since it settles which world axis (z/y/x) each
+    #    voxel axis ends up mapping to.
     da = da.vd.set_world_space("qform")
 
-    # 3. `qform` (checked empirically) lands elevation on world "x",
-    #    depth on world "z", and lateral on world "y" -- a 3-cycle, not a pairwise
-    #    swap. Permute rows so elevation->z, depth->y, lateral->x, matching
-    #    ConfUSIus's convention.
+    # 2. `qform` (checked empirically) lands elevation on world "x", depth on world
+    #    "z", and lateral on world "y" -- a 3-cycle, not a pairwise swap. Permute rows
+    #    so elevation->z, depth->y, lateral->x, matching ConfUSIus's convention.
     permute_zyx_cycle = np.zeros((4, 4))
     permute_zyx_cycle[0, 2] = 1  # z <- old x (elevation)
     permute_zyx_cycle[1, 0] = 1  # y <- old z (depth)
@@ -175,18 +152,11 @@ def _load_and_prepare_fusi(pwd_path: Path) -> xr.DataArray:
     permute_zyx_cycle[3, 3] = 1
     da = da.vd.apply_affine(permute_zyx_cycle)
 
-    # 4. Flip "x" (lateral). Swapping the k/j labels in step 1 left the direction
-    #    matrix improper (det -1, a reflection); the cyclic permutation of step 3
-    #    does not change that. Mirroring one axis about the geometry center restores
-    #    a proper rotation (det +1).
-    da = da.vd.flip("x")
+    # 3. Flip "y" so depth points away from the transducer, and "x" and "z" to match
+    #    the atlas orientation. Each flip mirrors the data about its geometry center.
+    da = da.vd.flip("x").vd.flip("y").vd.flip("z")
 
-    # 5. Flip "y" to have a depth direction "away" from the transducer, and flip "z"
-    #    to match the atlas orientation. These two mirrors together keep the
-    #    direction matrix proper.
-    da = da.vd.flip("y").vd.flip("z")
-
-    # 6. Convert the world units from meters to millimeters. Unlike
+    # 4. Convert the world units from meters to millimeters. Unlike
     #    `.vd.set_world_units`, which only relabels the unit, this rescales the
     #    affine and the space transforms.
     return da.vd.convert_world_units("mm")
