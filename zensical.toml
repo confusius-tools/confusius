@@ -22,9 +22,9 @@ nav = [
         { "Getting Started" = "user-guide/getting-started.md" },
         { "Installation" = "user-guide/installation.md" },
         { "Agents" = "user-guide/agents.md" },
-        { "Input/Output" = "user-guide/io.md" },
         { "The VoxelData Model" = "user-guide/voxeldata.md" },
         { "Working with Xarray" = "user-guide/xarray.md" },
+        { "Input/Output" = "user-guide/io.md" },
         { "Multi-Pose Imaging" = "user-guide/multipose.md" },
         { "Beamformed IQ" = "user-guide/beamformed-iq.md" },
         { "Visualization" = "user-guide/visualization.md" },
@@ -59,7 +59,6 @@ nav = [
         { "Datasets" = "api/datasets.md" },
         { "Temporal Resampling" = "api/timing.md" },
         { "Spatial Processing" = "api/spatial.md" },
-        { "Signal Extraction" = "api/extract.md" },
         { "Signal Processing" = "api/signal.md" },
         { "Decomposition" = "api/decomposition.md" },
         { "Decoding" = "api/decoding.md" },
@@ -194,6 +193,7 @@ inventories = [
     "https://nilearn.github.io/stable/objects.inv",
     "https://pandas.pydata.org/docs/objects.inv",
     "https://nipype.readthedocs.io/en/latest/objects.inv",
+    "https://confusius.tools/voxeldata/latest/objects.inv",
     "https://scikit-image.org/objects.inv",
     "https://brainglobe.info/objects.inv",
     "https://treelib.readthedocs.io/en/latest/objects.inv",
@@ -297,7 +297,7 @@ custom_checkbox = true
 [project.plugins.llmstxt]
 full_output = "llms-full.txt"
 markdown_description = """
-This file describes ConfUSIus version 0.11.0.dev0. ConfUSIus is a Python library built on xarray for loading, registering, extracting signals from, and visualizing functional ultrasound imaging (fUSI) data. Every spatial array is a VoxelData `xarray.DataArray` with dims `(..., time, pose, k, j, i)` and a voxel-to-world affine index. Install with `pip install confusius`. The package is in beta and the API may change between releases.
+This file describes ConfUSIus version 0.11.0.dev0. ConfUSIus is a Python library built on xarray for loading, registering, extracting signals from, and visualizing functional ultrasound imaging (fUSI) data. Every spatial array follows the external VoxelData package's `xarray.DataArray` model: trailing `(k, j, i)` dimensions, optional leading `time`/`pose` dimensions in any order, and a voxel-to-world affine index. Use `.vd` for geometry and `.fusi` for fUSI analysis. Install with `pip install confusius`. The package is in beta and the API may change between releases.
 """
 
 [project.plugins.llmstxt.sections]

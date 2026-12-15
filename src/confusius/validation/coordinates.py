@@ -74,7 +74,9 @@ def validate_matching_coordinates(
         Second array to compare.
     coord_names : Hashable or Iterable[Hashable], optional
         Coordinate names to compare. If not provided, all shared dimension coordinates
-        are checked.
+        are checked. For VoxelData arrays these are the native `k`/`j`/`i` labels and
+        nonspatial labels, not world positions: name `z`, `y`, and `x` to compare
+        world coordinates.
     left_name : str, default: "left array"
         Label used for `left` in error messages. Override with a context-specific name
         (e.g. `"run 0"`, `"map 0"`) for more actionable errors.

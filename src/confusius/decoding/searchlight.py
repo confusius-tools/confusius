@@ -19,13 +19,14 @@ from sklearn.model_selection import (
     StratifiedKFold,
     cross_val_score,
 )
+from voxeldata.extract import extract_with_mask, unmask
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
 from confusius._utils.io import is_h5py_backed
 from confusius._utils.progress import progress_bar
 from confusius._utils.stack import find_stack_level
-from confusius.extract import extract_with_mask, unmask
-from confusius.validation import ensure_mask, ensure_voxeldata
+from confusius._utils.transforms import use_transforms_like
+from confusius.validation import canonicalize_mask, canonicalize_voxeldata
 
 
 def _get_masked_coordinates(mask: xr.DataArray) -> npt.NDArray[np.float64]:
@@ -48,7 +49,7 @@ def _get_masked_coordinates(mask: xr.DataArray) -> npt.NDArray[np.float64]:
     SearchLight measures `radius` in world coordinate units, so this relies on
     `mask` carrying a real `VoxelToWorldIndex` (numeric `z`/`y`/`x` by
     construction) -- callers must validate that themselves (e.g. via
-    `ensure_mask`) before reaching this function; a mask without a real index
+    `canonicalize_mask`) before reaching this function; a mask without a real index
     would otherwise silently make `radius` mean voxel indices instead, which is
     anisotropic.
     """
@@ -354,9 +355,9 @@ class SearchLight(BaseEstimator):
         VoxelData array on `X`'s grid, because `radius` is measured in world
         coordinates.
     radius : float, default: 1.0
-        Neighborhood radius, in the units of the data's spatial coordinates. Check
-        `X.coords[dim].attrs.get("units")` if unsure. Radii are measured in world
-        coordinates rather than voxel indices, so anisotropic voxels behave correctly.
+        Neighborhood radius, in the data's world units (`X.vd.world_units`). Radii
+        are measured in world coordinates rather than voxel indices, so anisotropic
+        voxels behave correctly.
     process_mask : xarray.DataArray, optional
         Boolean mask selecting the voxels that act as neighborhood *centers*. Must be
         a subset of `mask`, and a VoxelData array on `X`'s grid. If not provided, a
@@ -386,8 +387,8 @@ class SearchLight(BaseEstimator):
     scores_ : (k, j, i) xarray.DataArray
         Mean cross-validation score at each `process_mask` center, in the spatial
         geometry of `process_mask`. Voxels outside `process_mask` are `numpy.nan`. The
-        input's attributes are carried over, including any `affines`, so the map stays in
-        the same world space. `long_name` is set to `"Searchlight CV score"` and
+        input's attributes and space transforms are carried over, so the map stays in the
+        same world space. `long_name` is set to `"Searchlight CV score"` and
         `units` to the metric implied by `scoring`: the scorer string when one is given,
         otherwise `"accuracy"` for a classifier or `"R²"` for a regressor. A callable
         scorer leaves `units` unset.
@@ -510,7 +511,7 @@ class SearchLight(BaseEstimator):
                 "data first."
             )
 
-        X_ordered = ensure_voxeldata(
+        X_ordered = canonicalize_voxeldata(
             X,
             require_time=True,
             require_unchunked_time=True,
@@ -526,12 +527,14 @@ class SearchLight(BaseEstimator):
         if self.mask is None:
             mask = xr.ones_like(X_ordered.isel(time=0, drop=True), dtype=bool)
         else:
-            mask = ensure_mask(self.mask, X_ordered, "mask", require_exact_dims=True)
+            mask = canonicalize_mask(
+                self.mask, X_ordered, "mask", require_exact_dims=True
+            )
 
         if self.process_mask is None:
             process_mask = mask
         else:
-            process_mask = ensure_mask(
+            process_mask = canonicalize_mask(
                 self.process_mask, X_ordered, "process_mask", require_exact_dims=True
             )
             outside = int(
@@ -564,6 +567,9 @@ class SearchLight(BaseEstimator):
                 "z-scoring background or zero-variance voxels. Restrict `mask` to the "
                 "finite voxels, for example `mask=X.notnull().all('time')`."
             )
+        # unmask takes space transforms from the mask; a mask built without them must
+        # not strip the data's from the scores. Merged here to fail before scoring.
+        reconstruction_mask = use_transforms_like(process_mask, X_ordered)
         neighborhoods = _find_neighborhood_indices(mask, process_mask, self.radius)
 
         sizes = np.array([len(indices) for indices in neighborhoods])
@@ -601,9 +607,7 @@ class SearchLight(BaseEstimator):
             self.show_progress,
         )
 
-        # Carry the input's attributes over, notably any `affines`, so the score map
-        # stays in the same world space. Override the semantic attributes to describe
-        # the score itself rather than the input signal.
+        # Describe the score rather than the input signal, retaining its world space.
         attrs = {**dict(X_ordered.attrs), "long_name": "Searchlight CV score"}
         units = _get_score_units(self.scoring, classifier=classifier)
         if units is not None:
@@ -613,7 +617,7 @@ class SearchLight(BaseEstimator):
 
         self.scores_: xr.DataArray = unmask(
             scores,
-            process_mask,
+            reconstruction_mask,
             attrs=attrs,
             fill_value=np.nan,
         )

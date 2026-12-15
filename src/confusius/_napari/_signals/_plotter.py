@@ -1732,8 +1732,26 @@ class SignalPlotter(QWidget):
         self._show_message(text)
 
     def _write_current_plot_delimited(self, path: Path, delimiter: str) -> None:
-        """Write the currently plotted signals to a delimited text file."""
-        write_delimited_signals(path, self._export_signals, delimiter=delimiter)
+        """Write the currently plotted signals to a delimited text file.
+
+        The first column is named after the plot's x-axis dimension.
+
+        Parameters
+        ----------
+        path : pathlib.Path
+            Output file path.
+        delimiter : str
+            Column delimiter.
+        """
+        # The first column was always named "time", even when the x-axis was
+        # another dimension such as `component`.
+        xaxis_dim = self._xaxis_dim or TIME_DIM
+        layer = self._current_layer
+        if layer is not None and layer.metadata.get("xarray") is not None:
+            xaxis_dim = str(layer.metadata["xarray"].dims[self._xaxis_dim_index(layer)])
+        write_delimited_signals(
+            path, self._export_signals, delimiter=delimiter, time_header=xaxis_dim
+        )
 
     def _save_current_plot(self) -> None:
         """Open a save dialog and export the current plot as CSV or TSV."""

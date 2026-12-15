@@ -70,7 +70,7 @@ def load_echoframe_metadata(meta_path: str | Path) -> EchoFrameMetadata:
 
     Returns
     -------
-    EchoFrameMATMetadata
+    EchoFrameMetadata
         Dictionary containing the extracted metadata fields.
 
     Raises

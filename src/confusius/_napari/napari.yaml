@@ -30,7 +30,7 @@ contributions:
 
     - id: confusius.write_nifti_labels
       title: Write labels to NIfTI file
-      python_name: confusius._napari._io._writers:write_nifti
+      python_name: confusius._napari._io._writers:write_nifti_labels
 
     - id: confusius.write_zarr
       title: Write Zarr store
@@ -38,7 +38,7 @@ contributions:
 
     - id: confusius.write_zarr_labels
       title: Write labels to Zarr store
-      python_name: confusius._napari._io._writers:write_zarr
+      python_name: confusius._napari._io._writers:write_zarr_labels
 
     - id: confusius.open_sample_awake_mouse_recording
       title: Open awake mouse recording sample

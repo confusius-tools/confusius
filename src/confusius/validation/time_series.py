@@ -6,9 +6,9 @@ from typing import Literal, overload
 import numpy as np
 import pandas as pd
 import xarray as xr
+from voxeldata.coordinates import get_coordinate_spacing_info
 
 from confusius._dims import POSE_DIM, TIME_DIM
-from confusius._utils.coordinates import get_coordinate_spacing_info
 from confusius._utils.stack import find_stack_level
 from confusius.validation.coordinates import validate_matching_coordinates
 

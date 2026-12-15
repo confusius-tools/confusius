@@ -26,7 +26,7 @@ Outputs (all saved to docs/images/gui/):
 - `plugin-qc.png` — QC panel with DVARS, carpet, and CV computed.
 - `plugin-video.gif` — Video loading in Data I/O, synced to the fUSI acquisition.
 - `plugin-registration.gif` — Registration panel during a rigid between-session angiography run.
-- `plugin-registration-volumewise.gif` — Registration panel during within-scan motion correction.
+- `plugin-registration-volumewise.gif` — Registration panel during motion correction.
 
 Notes
 -----
@@ -341,7 +341,7 @@ GUI_POINT_LEFT = np.array([0.0, left_y, left_x])
 GUI_POINT_RIGHT = np.array([0.0, right_y, right_x])
 console.print(
     "  Using atlas z="
-    f"{atlas_slice.fusi.origin['z']:.3f} "
+    f"{atlas_slice.vd.origin['z']:.3f} "
     f"for acq-slice{_SLICE_INDEX:02d} {_ROI_STRUCTURE_NAME} ROIs "
     f"({len(GUI_LABEL_IDS)} labels)"
 )
@@ -790,8 +790,8 @@ try:
     win7.resize(1500, 950)
     get_qapp().processEvents()
     viewer7.reset_view()
-    if fixed_da.sizes.get("z", 1) > 1:
-        viewer7.dims.set_point(0, fixed_da.sizes["z"] // 2)
+    if fixed_da.sizes["k"] > 1:
+        viewer7.dims.set_current_step(0, fixed_da.sizes["k"] // 2)
     _qt_sleep(100)
 
     frames_pil: list = []
@@ -811,10 +811,10 @@ try:
         )
 
     def _capture_z_sweep(n_frames: int = 20) -> None:
-        if fixed_da.sizes.get("z", 1) <= 1:
+        if fixed_da.sizes["k"] <= 1:
             return
-        z_mid = fixed_da.sizes["z"] // 2
-        z_max = fixed_da.sizes["z"] - 1
+        z_mid = fixed_da.sizes["k"] // 2
+        z_max = fixed_da.sizes["k"] - 1
         segments = [
             np.linspace(z_mid, z_max, n_frames),
             np.linspace(z_max, z_mid, n_frames)[1:],
@@ -828,8 +828,8 @@ try:
             _capture_registration_frame()
 
     _capture_z_sweep()
-    if fixed_da.sizes.get("z", 1) > 1:
-        viewer7.dims.set_current_step(0, fixed_da.sizes["z"] // 2)
+    if fixed_da.sizes["k"] > 1:
+        viewer7.dims.set_current_step(0, fixed_da.sizes["k"] // 2)
     for _ in range(6):
         get_qapp().processEvents()
         _qt_sleep(120)
@@ -840,8 +840,8 @@ try:
         raise RuntimeError("Registration worker did not start")
 
     while registration_panel._worker is not None and len(frames_pil) < 96:
-        if fixed_da.sizes.get("z", 1) > 1:
-            viewer7.dims.set_current_step(0, fixed_da.sizes["z"] // 2)
+        if fixed_da.sizes["k"] > 1:
+            viewer7.dims.set_current_step(0, fixed_da.sizes["k"] // 2)
         get_qapp().processEvents()
         _qt_sleep(90)
         _capture_registration_frame()
@@ -854,16 +854,16 @@ try:
     moving_layer7.visible = False
     get_qapp().processEvents()
 
-    if fixed_da.sizes.get("z", 1) > 1:
-        viewer7.dims.set_current_step(0, fixed_da.sizes["z"] // 2)
+    if fixed_da.sizes["k"] > 1:
+        viewer7.dims.set_current_step(0, fixed_da.sizes["k"] // 2)
     for _ in range(8):
         get_qapp().processEvents()
         _qt_sleep(120)
         _capture_registration_frame()
 
     _capture_z_sweep()
-    if fixed_da.sizes.get("z", 1) > 1:
-        viewer7.dims.set_current_step(0, fixed_da.sizes["z"] // 2)
+    if fixed_da.sizes["k"] > 1:
+        viewer7.dims.set_current_step(0, fixed_da.sizes["k"] // 2)
     for _ in range(6):
         get_qapp().processEvents()
         _qt_sleep(120)
@@ -886,7 +886,7 @@ except Exception as exc:
     _warn(f"plugin-registration.gif failed: {exc}")
 
 # ---------------------------------------------------------------------------
-# 7. Registration panel — within-scan motion-correction GIF via the plugin
+# 7. Registration panel — motion-correction GIF via the plugin
 # ---------------------------------------------------------------------------
 
 try:
@@ -1048,6 +1048,22 @@ try:
 except Exception as exc:
     _warn(f"plugin-registration-volumewise.gif failed: {exc}")
 
+def _split_canvas_evenly(video_panel) -> None:
+    """Give the main canvas and the video viewer half of the window width each.
+
+    Parameters
+    ----------
+    video_panel : confusius._napari._video._video_panel.VideoPanel
+        Panel owning the video viewer to resize.
+    """
+    video_viewer = video_panel._video_viewer
+    splitter = video_viewer._splitter
+    total = sum(splitter.sizes())
+    splitter.setSizes([total // 2, total - total // 2])
+    get_qapp().processEvents()
+    video_viewer.model.reset_view()
+
+
 # ---------------------------------------------------------------------------
 # 8. Video loading in Data I/O — time-scrubbing GIF via the plugin
 # ---------------------------------------------------------------------------
@@ -1099,6 +1115,7 @@ try:
     win6.show()
     win6.resize(1400, 900)
     get_qapp().processEvents()
+    _split_canvas_evenly(video_panel)
     viewer6.reset_view()
     _qt_sleep(100)
 
@@ -1225,6 +1242,7 @@ try:
     win9.show()
     win9.resize(1400, 1050)
     get_qapp().processEvents()
+    _split_canvas_evenly(video_panel)
     viewer9.reset_view()
     get_qapp().processEvents()
 
