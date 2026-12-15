@@ -199,6 +199,12 @@ Current development version for the next ConfUSIus release.
   Documentation for AI assistants is now only in the Agents guide
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
+### :wrench: Maintenance
+
+- Adding the `docs-preview` label deploys a PR preview again, and a nightly job
+  deletes previews of closed PRs and of PRs without the label
+  ([#638](https://github.com/confusius-tools/confusius/pull/638)).
+
 ### :frame_photo: Napari plugin
 
 - The registration panel's modes are renamed **Align layers** (formerly "Between
@@ -230,12 +236,6 @@ Current development version for the next ConfUSIus release.
 - Signals exported from the signal plot name their first column after the plot's
   x-axis dimension, such as `component`, instead of always `time`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-
-### :wrench: Maintenance
-
-- Adding the `docs-preview` label deploys a PR preview again, and a nightly job
-  deletes previews of closed PRs and of PRs without the label
-  ([#638](https://github.com/confusius-tools/confusius/pull/638)).
 
 ## 0.10.0
 
