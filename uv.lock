@@ -673,7 +673,7 @@ dependencies = [
     { name = "scikit-learn" },
     { name = "scipy" },
     { name = "simpleitk" },
-    { name = "voxeldata", extra = ["io"] },
+    { name = "voxeldata", extra = ["all"] },
     { name = "xarray" },
     { name = "xarray", extra = ["accel"], marker = "python_full_version < '3.14' or platform_machine != 'x86_64' or sys_platform != 'darwin'" },
     { name = "yarl" },
@@ -727,7 +727,7 @@ requires-dist = [
     { name = "scikit-learn", specifier = ">=1.5.0" },
     { name = "scipy", specifier = ">=1.16.3" },
     { name = "simpleitk", specifier = ">=2.5.3" },
-    { name = "voxeldata", extras = ["io"], specifier = ">=0.0.16" },
+    { name = "voxeldata", extras = ["all"], specifier = ">=0.0.17" },
     { name = "xarray", marker = "python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'", specifier = ">=2026.9.0" },
     { name = "xarray", extras = ["accel"], marker = "python_full_version < '3.14' or platform_machine != 'x86_64' or sys_platform != 'darwin'", specifier = ">=2026.9.0" },
     { name = "yarl", specifier = ">=1.18.0" },
@@ -4781,7 +4781,7 @@ wheels = [
 
 [[package]]
 name = "voxeldata"
-version = "0.0.16"
+version = "0.0.17"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
@@ -4789,13 +4789,15 @@ dependencies = [
     { name = "pandas" },
     { name = "xarray" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/49/ff/db5e75574e644512bf6767839721fe5cc130f099baa540a841a133d86f04/voxeldata-0.0.16.tar.gz", hash = "sha256:c4b33e07e29aef94af8a70cf9570f97871b0a6d665075bff6f1a7ccbf1b422c4", size = 65573, upload-time = "2026-12-14T18:48:28.739Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/55/61/6c296f7ef7a90b1472f8763b5cdcba06ccb6c398487ee2453885bd74efee/voxeldata-0.0.17.tar.gz", hash = "sha256:824eb59cf27e8d2089ccbf8b1e0e95627d5c69acb62457445bc2358480298a24", size = 70345, upload-time = "2026-12-15T10:51:42.783Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7e/97/0be8f577b92db7d78b7425a4b7fc612c3b098cd2950cefe34cc55c570aea/voxeldata-0.0.16-py3-none-any.whl", hash = "sha256:f887440d0accf4d7de030453854423199d044b44061925e3fa4aa31333cc6e12", size = 74153, upload-time = "2026-12-14T18:48:27.869Z" },
+    { url = "https://files.pythonhosted.org/packages/b9/93/76d14aa8a1cde0e36d15ec1bfb7d62cea84e397e9ac6b4a2162aec7516f2/voxeldata-0.0.17-py3-none-any.whl", hash = "sha256:92bf6678d43cae121ff150830bb59fe62628c91ee45789a0823fd810f8aafccd", size = 78891, upload-time = "2026-12-15T10:51:42.005Z" },
 ]
 
 [package.optional-dependencies]
-io = [
+all = [
+    { name = "dask", extra = ["array"] },
+    { name = "flox" },
     { name = "h5netcdf", extra = ["h5py"] },
     { name = "zarr" },
 ]
