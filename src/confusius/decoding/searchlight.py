@@ -567,6 +567,9 @@ class SearchLight(BaseEstimator):
                 "z-scoring background or zero-variance voxels. Restrict `mask` to the "
                 "finite voxels, for example `mask=X.notnull().all('time')`."
             )
+        # unmask takes space transforms from the mask; a mask built without them must
+        # not strip the data's from the scores. Merged here to fail before scoring.
+        reconstruction_mask = use_transforms_like(process_mask, X_ordered)
         neighborhoods = _find_neighborhood_indices(mask, process_mask, self.radius)
 
         sizes = np.array([len(indices) for indices in neighborhoods])
@@ -614,7 +617,7 @@ class SearchLight(BaseEstimator):
 
         self.scores_: xr.DataArray = unmask(
             scores,
-            use_transforms_like(process_mask, X_ordered),
+            reconstruction_mask,
             attrs=attrs,
             fill_value=np.nan,
         )

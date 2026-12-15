@@ -216,3 +216,46 @@ def test_seed_maps_validate_precomputed_signal_shape(
         SeedBasedMaps(seed_signals=signals(sample_voxeldata_3dt)).fit(
             sample_voxeldata_3dt
         )
+
+
+@pytest.mark.parametrize("seeds_have_data_transforms", [False, True])
+def test_seed_maps_merge_mask_and_data_transforms(
+    sample_voxeldata_3dt: xr.DataArray,
+    sample_roi_labels: xr.DataArray,
+    seeds_have_data_transforms: bool,
+) -> None:
+    """Masks and data with different space transforms fit and keep both."""
+    brain = np.eye(4)
+    brain[:3, 3] = [1.0, 2.0, 3.0]
+    atlas = np.diag([2.0, 2.0, 2.0, 1.0])
+    data = sample_voxeldata_3dt.vd.assign_transforms(brain=brain)
+    seeds = (
+        sample_roi_labels.vd.assign_transforms(brain=brain)
+        if seeds_have_data_transforms
+        else sample_roi_labels
+    )
+    mask = (sample_roi_labels > 0).vd.assign_transforms(atlas=atlas)
+
+    mapper = SeedBasedMaps(seed_masks=seeds, mask=mask).fit(data)
+    reference = SeedBasedMaps(
+        seed_masks=sample_roi_labels, mask=sample_roi_labels > 0
+    ).fit(sample_voxeldata_3dt)
+
+    np.testing.assert_allclose(mapper.maps_.values, reference.maps_.values)
+    assert sorted(mapper.maps_.vd.transforms) == ["atlas", "brain"]
+    np.testing.assert_allclose(mapper.maps_.vd.transforms["brain"], brain)
+    np.testing.assert_allclose(mapper.maps_.vd.transforms["atlas"], atlas)
+
+
+def test_seed_maps_reject_clashing_mask_and_data_transforms(
+    sample_voxeldata_3dt: xr.DataArray,
+    sample_roi_labels: xr.DataArray,
+) -> None:
+    """A mask and data with different transforms to one space raise."""
+    shifted = np.eye(4)
+    shifted[:3, 3] = [1.0, 2.0, 3.0]
+    data = sample_voxeldata_3dt.vd.assign_transforms(brain=np.eye(4))
+    mask = (sample_roi_labels > 0).vd.assign_transforms(brain=shifted)
+
+    with pytest.raises(ValueError, match=r"different space transforms to \['brain'\]"):
+        SeedBasedMaps(seed_masks=sample_roi_labels, mask=mask).fit(data)
