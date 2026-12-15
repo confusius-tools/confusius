@@ -1906,6 +1906,10 @@ class TestFinishedCallbacks:
             layer.metadata["xarray"].attrs["registration_operation"]
             == "register_volumewise"
         )
+        # Saving the layer writes `source_xarray`, so it must not be the preview.
+        np.testing.assert_array_equal(
+            layer.metadata["source_xarray"].values, registered.values
+        )
 
     def test_unique_transform_and_result_names(self, viewer, registration_panel):
         fixed = create_voxeldata(
