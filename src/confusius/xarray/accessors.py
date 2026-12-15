@@ -355,8 +355,7 @@ class FUSIAccessor:
 
         - **NIfTI** (`.nii`, `.nii.gz`): saved via
           [`save_nifti`][confusius.io.save_nifti].
-        - **Zarr** (`.zarr`): saved via [`save`][confusius.io.save], which stores
-          the voxel-to-world geometry and space transforms in the array attributes.
+        - **Zarr** (`.zarr`): saved via [`voxeldata.io.save`][voxeldata.io.save].
 
         This is a convenience wrapper around [`save`][confusius.io.save].
 

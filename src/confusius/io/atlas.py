@@ -224,7 +224,8 @@ def save_atlas(ds: xr.Dataset, path: str | Path, **kwargs: Any) -> None:
         supported.
     **kwargs
         Additional keyword arguments forwarded to
-        [`xarray.Dataset.to_zarr`][xarray.Dataset.to_zarr] by VoxelData's `save`.
+        [`xarray.Dataset.to_zarr`][xarray.Dataset.to_zarr] by
+        [`voxeldata.io.save`][voxeldata.io.save].
 
     Returns
     -------
@@ -313,7 +314,8 @@ def load_atlas(path: str | Path, **kwargs: Any) -> xr.Dataset:
         Path to the Zarr store; must end with the `.zarr` suffix.
     **kwargs
         Additional keyword arguments forwarded to
-        [`xarray.open_zarr`][xarray.open_zarr] by VoxelData's `load_dataset`.
+        [`xarray.open_zarr`][xarray.open_zarr] by
+        [`voxeldata.io.load_dataset`][voxeldata.io.load_dataset].
 
     Returns
     -------
