@@ -243,6 +243,14 @@ def register_volumewise(
         allow_pose=False,
         allow_extra_dims=False,
     )
+    # Frames are registered as plain arrays on one grid, so per-frame affines would
+    # be ignored and frames that differ in world space would stay misaligned.
+    if "time" in data_moved.vd.geometry_dims:
+        raise ValueError(
+            "register_volumewise requires one voxel-to-world affine for all time "
+            "points, but data has one per time point. Resample the volumes onto a "
+            "single grid first."
+        )
 
     n_frames = data_moved.sizes["time"]
     if fixed is None:

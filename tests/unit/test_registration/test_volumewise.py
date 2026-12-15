@@ -69,6 +69,19 @@ class TestRegisterVolumewise:
         with pytest.raises(ValueError, match="Time dimension 'time' not found"):
             register_volumewise(data)
 
+    def test_per_time_geometry_raises(self):
+        affines = np.tile(np.eye(4), (3, 1, 1))
+        affines[:, 2, 3] = [0.0, 0.3, 0.6]
+        data = create_voxeldata(
+            np.zeros((3, 1, 4, 4)),
+            dims=("time", "k", "j", "i"),
+            dt=1.0,
+            voxel_to_world=affines,
+            geometry_dims=("time",),
+        )
+        with pytest.raises(ValueError, match="one per time point"):
+            register_volumewise(data)
+
     @pytest.mark.parametrize("intensity_scaling", ["gamma", 0.0, -1.0])
     def test_invalid_intensity_scaling_raises(
         self, sample_voxeldata_2dt_registration, intensity_scaling
