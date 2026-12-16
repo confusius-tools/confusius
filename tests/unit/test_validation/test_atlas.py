@@ -91,8 +91,8 @@ def test_require_mesh_use_without_meshes_raises(
         validate_atlas(ds, require_mesh_use=True)
 
 
-def test_named_frames_shared_by_atlas_variables(atlas_ds: xr.Dataset) -> None:
-    """Atlas variables share geometry and named frames through one xarray index."""
+def test_space_transforms_shared_by_atlas_variables(atlas_ds: xr.Dataset) -> None:
+    """Atlas variables share geometry and space transforms through one xarray index."""
     affine = np.eye(4)
     affine[0, 3] = 5.0
     ds = xr.Dataset(

@@ -765,14 +765,13 @@ class TestLoadScanV2WithBPS:
         _write_scan_v2(path, _raw_payload(), acquisition=True)
         return path
 
-    def test_world_to_brain_composed(
+    def test_brain_transform_maps_lab_world_to_brain(
         self, scan_v2_acq_path: Path, bps_path: Path
     ) -> None:
-        """bps_path adds a `brain` transform mapping world (already lab) to brain.
+        """`bps_path` adds a `brain` transform, the inverse of the BPS matrix.
 
-        ConfUSIus world coordinates are already lab space (probe_to_lab is folded
-        into the primary voxel-to-world affine at construction), so the `brain` transform
-        no longer composes with a separately stored probe_to_lab.
+        World coordinates are lab space, since `probeToLab` is folded into the
+        voxel-to-world affine, so the transform applies to them directly.
         """
         da = load_scan(scan_v2_acq_path, bps_path=bps_path)
         expected = np.linalg.inv(load_bps(bps_path))

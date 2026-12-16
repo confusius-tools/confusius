@@ -150,12 +150,12 @@ class TestStackPoses:
             stack_poses([already_stacked])
 
     @pytest.mark.parametrize(
-        "frame_names", [("lab", None), (None, "lab"), ("lab", "atlas")]
+        "transform_names", [("lab", None), (None, "lab"), ("lab", "atlas")]
     )
-    def test_mismatched_named_frames_raise(self, frame_names):
+    def test_mismatched_transform_names_raise(self, transform_names):
         """Stacking rejects missing or differently named reference spaces."""
         poses = [_make_pose(np.eye(4)), _make_pose(np.eye(4))]
-        for position, name in enumerate(frame_names):
+        for position, name in enumerate(transform_names):
             if name is not None:
                 poses[position] = poses[position].vd.assign_transforms(
                     {name: np.eye(4)}
@@ -163,6 +163,21 @@ class TestStackPoses:
 
         with pytest.raises(ValueError, match="same space transforms"):
             stack_poses(poses)
+
+    def test_distinct_transforms_become_one_per_pose(self):
+        """Poses with different transforms of one space keep each its own."""
+        shifted = np.eye(4)
+        shifted[0, 3] = 5.0
+        poses = [
+            _make_pose(np.eye(4)).vd.assign_transforms({"lab": np.eye(4)}),
+            _make_pose(np.eye(4)).vd.assign_transforms({"lab": shifted}),
+        ]
+
+        stacked = stack_poses(poses)
+
+        np.testing.assert_array_equal(
+            stacked.vd.transforms["lab"], np.stack([np.eye(4), shifted])
+        )
 
     def test_transforms_equal_up_to_single_precision_are_shared(self):
         """Transforms reloaded from single-precision NIfTI files stay one per stack."""

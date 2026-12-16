@@ -140,7 +140,7 @@ class TestConsolidatePoses:
         """Rotated per-pose geometry survives consolidation in the output affine.
 
         The output voxel-to-world affine must carry the input's rotation, not just
-        per-axis spacings: with a rotated frame, every voxel would otherwise land at
+        per-axis spacings: with a rotated grid, every voxel would otherwise land at
         a wrong world position.
         """
         da, linear = _make_rotated_sweep()
@@ -150,17 +150,17 @@ class TestConsolidatePoses:
         np.testing.assert_allclose(result.vd.voxel_to_world[:3, :3], linear, atol=1e-12)
         _assert_world_positions_preserved(da, result)
 
-    def test_constant_per_grid_frame_collapses_to_shared_frame(self) -> None:
+    def test_constant_per_pose_transform_collapses_to_one(self) -> None:
         """An identical world space on every grid remains valid after merging."""
         da, _ = _make_rotated_sweep()
-        frame = np.eye(4)
-        frame[:3, 3] = [5.0, -2.0, 1.0]
-        frames = np.broadcast_to(frame, (da.sizes["pose"], 4, 4)).copy()
-        da = da.vd.assign_transforms(shared=frames)
+        shared = np.eye(4)
+        shared[:3, 3] = [5.0, -2.0, 1.0]
+        per_pose = np.broadcast_to(shared, (da.sizes["pose"], 4, 4)).copy()
+        da = da.vd.assign_transforms(shared=per_pose)
 
         result = consolidate_poses(da)
 
-        np.testing.assert_array_equal(result.vd.transforms["shared"], frame)
+        np.testing.assert_array_equal(result.vd.transforms["shared"], shared)
 
     def test_scan_affines_pass_through(self, scan_3d: xr.DataArray) -> None:
         """Consolidation keeps the single (4, 4) SCAN affines unchanged.
@@ -283,11 +283,11 @@ class TestConsolidatePoses:
         result = consolidate_poses(scan_3d)
         assert "slice_time" not in result.coords
 
-    def test_pose_dependent_named_frame_raises(self, scan_3d: xr.DataArray) -> None:
-        """A named frame that differs across poses cannot describe the merged volume."""
-        frames = np.broadcast_to(np.eye(4), (scan_3d.sizes["pose"], 4, 4)).copy()
-        frames[1, :3, 3] = [0.5, 0.0, 0.0]
-        scan_3d.vd.assign_transforms(varying=frames, inplace=True)
+    def test_pose_dependent_space_transform_raises(self, scan_3d: xr.DataArray) -> None:
+        """A space transform that differs across poses can't describe the merged volume."""
+        varying = np.broadcast_to(np.eye(4), (scan_3d.sizes["pose"], 4, 4)).copy()
+        varying[1, :3, 3] = [0.5, 0.0, 0.0]
+        scan_3d.vd.assign_transforms(varying=varying, inplace=True)
 
         with pytest.raises(
             ValueError, match="Cannot consolidate pose-dependent space transform"
@@ -385,11 +385,11 @@ class TestConsolidatePoses:
             consolidate_poses(da)
 
     def test_secondary_affine_rebase_before_consolidate(self) -> None:
-        """Consolidating around a named frame requires applying it first.
+        """Consolidating in another space requires making it the world space first.
 
         consolidate_poses always reads positions from the primary voxel-to-world
-        geometry. When the pose positions live in a named frame instead,
-        `.vd.apply_affine(<name>)` moves them into the primary geometry first, giving the
+        geometry. When the pose positions live in a space transform instead,
+        `.vd.set_world_space(<name>)` moves them into the primary geometry first, giving the
         same consolidated result as data whose primary geometry held them from the
         start.
         """
@@ -410,7 +410,7 @@ class TestConsolidatePoses:
             voxel_to_world=translations @ spacing_diag,
         )
         # Every pose has the same primary affine: the per-pose translation lives
-        # only in the "my_affine" named frame.
+        # only in the "my_affine" space transform.
         da_secondary = create_voxeldata(
             data,
             dims=["pose", "k", "j", "i"],

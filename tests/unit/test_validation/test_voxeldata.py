@@ -12,6 +12,7 @@ import voxeldata
 import xarray as xr
 
 from confusius.validation import canonicalize_voxeldata, validate_voxeldata
+from confusius.xarray import create_voxeldata
 
 _SLICE_TIME_ATTRS = {
     "units": "s",
@@ -202,6 +203,22 @@ def test_validate_voxeldata_regular_spacing_core_includes_time(
         )
 
 
+def test_validate_voxeldata_regular_spacing_core_includes_pose() -> None:
+    """`core` regular-spacing checks include pose labels, which VoxelData ignores."""
+    data = create_voxeldata(
+        np.arange(3),
+        dims=("pose",),
+        pose=[0, 1, 4],
+        voxel_to_world=np.stack([np.eye(4)] * 3),
+    )
+
+    validate_voxeldata(data)
+    with pytest.raises(ValueError, match="pose.*regular spacing"):
+        validate_voxeldata(
+            data, require_regular_spacing=True, regular_spacing_dims="core"
+        )
+
+
 def test_validate_voxeldata_can_require_uniform_time(sample_voxeldata_3dt) -> None:
     """`require_uniform_time=True` rejects irregularly sampled time."""
     time = sample_voxeldata_3dt.time.values.copy()
@@ -282,3 +299,59 @@ def test_canonicalize_voxeldata_reorders_slice_time(sample_voxeldata_3dt) -> Non
 
     assert result["slice_time"].dims == ("time", "k")
     assert result.dims == data.dims
+
+
+@pytest.mark.parametrize(
+    "dims",
+    [
+        ("time", "component", "pose", "k", "j", "i"),
+        ("pose", "time", "component", "k", "j", "i"),
+    ],
+)
+def test_canonicalize_voxeldata_keeps_leading_dimension_order(dims) -> None:
+    """Leading dims and pose-dependent `time` keep their order through validation."""
+    sizes = {"time": 3, "component": 2, "pose": 2, "k": 1, "j": 2, "i": 3}
+    values = np.arange(np.prod([sizes[dim] for dim in dims])).reshape(
+        tuple(sizes[dim] for dim in dims)
+    )
+    data = create_voxeldata(
+        values,
+        dims=dims,
+        voxel_to_world=np.stack([np.eye(4)] * 2),
+        dt=1.0,
+        t0=[0.0, 0.2],
+    )
+    validate_voxeldata(data.assign_coords(time=data.time.transpose("pose", "time")))
+
+    canonical = canonicalize_voxeldata(data)
+
+    assert canonical.dims == dims
+    np.testing.assert_array_equal(canonical.values, values)
+    np.testing.assert_allclose(
+        canonical.time.transpose("time", "pose"), [[0, 0.2], [1, 1.2], [2, 2.2]]
+    )
+
+
+def test_canonicalize_voxeldata_defaults_time_metadata() -> None:
+    """Missing `time` metadata defaults to onsets and the sampling step, with a warning."""
+    data = voxeldata.create_voxeldata(
+        np.zeros((3, 1, 2, 3)),
+        dims=("time", "k", "j", "i"),
+        spacing=(1.0, 1.0, 1.0),
+        dt=0.5,
+    )
+
+    with pytest.warns(UserWarning, match="defaulting"):
+        result = canonicalize_voxeldata(data)
+
+    assert result.time.attrs["volume_acquisition_reference"] == "start"
+    assert result.time.attrs["volume_acquisition_duration"] == 0.5
+    assert "volume_acquisition_duration" not in data.time.attrs
+
+
+def test_canonicalize_voxeldata_forwards_requirements(sample_voxeldata_3dt) -> None:
+    """Canonicalization checks the same `require_*` options as validation."""
+    with pytest.raises(ValueError, match="transmit_frequency"):
+        canonicalize_voxeldata(sample_voxeldata_3dt, require_velocity_attrs=True)
+    with pytest.raises(ValueError, match="time"):
+        canonicalize_voxeldata(sample_voxeldata_3dt.isel(time=0), require_time=True)

@@ -213,7 +213,7 @@ class TestLoadScanData:
 
 
 class TestLoadScanGeometry:
-    """Lab-space voxel-to-world affines and named frames of v1 files."""
+    """Lab-space voxel-to-world affines and space transforms of v1 files."""
 
     @pytest.mark.parametrize(
         ("fixture", "voxel_to_world", "probe_transform"),
@@ -344,7 +344,7 @@ class TestLoadScanWithBPS:
     @pytest.mark.parametrize(
         "path_fixture", ["scan_2d_path", "scan_3d_path", "scan_4d_path"]
     )
-    def test_world_to_brain_is_one_affine_for_every_mode(
+    def test_brain_transform_is_one_affine_for_every_mode(
         self, request: pytest.FixtureRequest, path_fixture: str, bps_path: Path
     ) -> None:
         """World is lab space for every pose, so one `(4, 4)` affine reaches brain."""

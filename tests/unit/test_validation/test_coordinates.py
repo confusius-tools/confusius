@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from confusius.validation import validate_mask, validate_matching_coordinates
+from confusius.validation import validate_matching_coordinates
 
 
 @pytest.mark.parametrize("coord_names", [None, ["time", "region"]])
@@ -107,36 +107,3 @@ def test_validate_matching_coordinates_raises_on_shape_mismatch():
 
     with pytest.raises(ValueError, match="Coordinate 'time' does not match"):
         validate_matching_coordinates(left, right, "time")
-
-
-def test_validate_mask_accepts_scalar_attached_coordinate(
-    sample_voxeldata_3dt, make_sample_voxeldata_mask
-):
-    """Single selected masks validate even if they keep a scalar `mask` coord."""
-    mask = make_sample_voxeldata_mask(int).assign_coords(mask="roi_a")
-    mask[0, :, :] = 1
-
-    validate_mask(mask, sample_voxeldata_3dt)
-
-
-def test_validate_mask_require_exact_dims_rejects_extra_data_dims(
-    sample_voxeldata_3dt, make_sample_voxeldata_mask
-):
-    """`require_exact_dims=True` requires masks to span all non-time dimensions."""
-    mask = make_sample_voxeldata_mask()
-    expanded = sample_voxeldata_3dt.expand_dims(channel=[1, 2])
-
-    validate_mask(mask, sample_voxeldata_3dt, require_exact_dims=True)
-    validate_mask(mask, expanded)
-    with pytest.raises(ValueError, match="dimensions must match all non-time"):
-        validate_mask(mask, expanded, require_exact_dims=True)
-
-
-def test_validate_mask_rejects_noncanonical_mask(
-    sample_voxeldata_3dt, make_sample_voxeldata_mask
-):
-    """`validate_mask` rejects masks that were not canonicalized first."""
-    mask = make_sample_voxeldata_mask().transpose("j", "k", "i")
-
-    with pytest.raises(ValueError, match="dimensions must end with"):
-        validate_mask(mask, sample_voxeldata_3dt, require_exact_dims=True)

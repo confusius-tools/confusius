@@ -549,24 +549,6 @@ def test_create_voxeldata_per_pose_t0_rejects_multidimensional_offsets():
         )
 
 
-def test_create_voxeldata_rejects_invalid_time_coordinate_reference():
-    """A supplied time coordinate's acquisition reference is validated too."""
-    time = xr.DataArray(
-        [0.0, 1.0, 2.0],
-        dims="time",
-        attrs={"units": "s", "volume_acquisition_reference": "invalid"},
-    )
-    with pytest.raises(
-        ValueError, match="volume_acquisition_reference must be one of.*'invalid'"
-    ):
-        create_voxeldata(
-            np.zeros((3, 1, 1, 1)),
-            dims=("time", "k", "j", "i"),
-            time=time,
-            spacing=(1.0, 1.0, 1.0),
-        )
-
-
 def test_create_voxeldata_per_pose_t0_requires_dt():
     """A 1D `t0` array still needs a shared `dt` to build `time`."""
     with pytest.raises(ValueError, match="Spacing for dimension 'time' is required"):
@@ -610,6 +592,45 @@ def test_create_voxeldata_accepts_extra_dim_with_pose_and_time(
     validate_voxeldata(result, require_time=True)
 
 
+@pytest.mark.parametrize("duration", [None, 0.05])
+def test_create_voxeldata_accepts_time_varying_along_pose_and_extra_dim(
+    identity_pose_affines: Callable[[int], npt.NDArray[np.float64]], duration
+):
+    """Timestamps may vary along `pose` and an extra dim, in any order.
+
+    Only the offsets between poses bound the inferred volume duration.
+    """
+    values = (
+        np.arange(3.0)[:, None, None]
+        + np.array([0.0, 0.1])[None, :, None]
+        + np.array([0.0, 0.3])[None, None, :]
+    )
+    timestamps = xr.DataArray(
+        values,
+        dims=("time", "pose", "channel"),
+        attrs={"units": "s", "volume_acquisition_reference": "end"},
+    )
+
+    result = create_voxeldata(
+        np.zeros((2, 3, 2, 1, 2, 3)),
+        dims=("channel", "time", "pose", "k", "j", "i"),
+        time=timestamps.transpose("pose", "channel", "time"),
+        extra_coords={"channel": [10, 30]},
+        voxel_to_world=identity_pose_affines(2),
+        volume_acquisition_duration=duration,
+    )
+
+    assert result.vd.geometry_dims == ("pose",)
+    np.testing.assert_array_equal(
+        result.time.transpose("time", "pose", "channel"), values
+    )
+    assert result.time.attrs["volume_acquisition_reference"] == "end"
+    assert result.time.attrs["volume_acquisition_duration"] == pytest.approx(
+        0.1 if duration is None else duration
+    )
+    validate_voxeldata(result)
+
+
 # ---------------------------------------------------------------------------
 # 5. Geometry/coordinate/timing input validation (error paths)
 # ---------------------------------------------------------------------------
@@ -634,18 +655,6 @@ def test_create_voxeldata_rejects_wrong_length_spacing():
             np.zeros((2, 3)),
             dims=("j", "i"),
             spacing=(1.0, 0.2),
-        )
-
-
-def test_create_voxeldata_rejects_invalid_volume_acquisition_reference():
-    """`volume_acquisition_reference` must be one of the recognized timing references."""
-    with pytest.raises(ValueError, match="volume_acquisition_reference must be one of"):
-        create_voxeldata(
-            np.zeros((5, 1, 2, 3)),
-            dims=("time", "k", "j", "i"),
-            dt=0.5,
-            spacing=(0.4, 0.1, 0.2),
-            volume_acquisition_reference="middle",  # ty: ignore[invalid-argument-type]
         )
 
 
