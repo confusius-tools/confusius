@@ -157,7 +157,6 @@ class SignalPlotter(QWidget):
         self._labels_debounce.timeout.connect(self._update_plot_from_labels)
 
         # Time cursor blitting state.
-        self._show_cursor: bool = False
         self._vline = None
         self._bg = None  # Saved pixel buffer (without vline).
         self._cursor_world: float = 0.0
@@ -431,21 +430,6 @@ class SignalPlotter(QWidget):
         if self._zscore == enabled:
             return
         self._zscore = enabled
-        self._refresh_plot()
-
-    def set_show_cursor(self, enabled: bool) -> None:
-        """Enable or disable the x-axis cursor.
-
-        Parameters
-        ----------
-        enabled : bool
-            Whether to show the x-axis cursor.
-        """
-        if self._show_cursor == enabled:
-            return
-        self._show_cursor = enabled
-        self._vline = None
-        self._bg = None
         self._refresh_plot()
 
     def set_xaxis_dim(self, dim: str | None) -> None:
@@ -1848,7 +1832,7 @@ class SignalPlotter(QWidget):
                 facecolor=colors["bg"],
                 edgecolor=colors["fg"],
             )
-        if self._show_cursor and show_cursor:
+        if show_cursor:
             self._vline = self._axes.axvline(
                 cast(float, self._world_to_xaxis(self._cursor_world)),
                 color=colors["accent"],

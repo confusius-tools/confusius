@@ -266,8 +266,8 @@ Current development version for the next ConfUSIus release.
 - Signals exported from the signal plot name their first column after the plot's
   x-axis dimension, such as `component`, instead of always `time`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- The signal plot shows the x-axis cursor by default, so traces show the current
-  slider position without enabling **Show x-axis cursor** first
+- The signal plot always shows the x-axis cursor, so traces show the current slider
+  position; the **Show x-axis cursor** option is gone
   ([#650](https://github.com/confusius-tools/confusius/pull/650)).
 
 ## 0.10.0
