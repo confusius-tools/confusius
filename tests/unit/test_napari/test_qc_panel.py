@@ -7,6 +7,8 @@ refresh to verify that inserted/removed event connections are wired correctly.
 
 from __future__ import annotations
 
+from typing import cast
+
 import numpy as np
 import pytest
 import xarray as xr
@@ -228,3 +230,46 @@ class TestEnsureQcPlots:
         qtbot.wait(250)
 
         assert qc_plots.parent() is None
+
+
+class TestComputeOnSourceGrid:
+    """QC metrics of oblique data are computed on its own grid, not its display."""
+
+    def test_spatial_maps_match_metrics_of_source(
+        self, qtbot, sample_voxeldata_3d_oblique
+    ):
+        from napari import Viewer
+        from napari.components import ViewerModel
+
+        from confusius._napari._qc._panel import QCPanel
+        from confusius.qc import compute_cv, compute_tsnr
+
+        volume = sample_voxeldata_3d_oblique
+        offsets = np.random.default_rng(0).random(5)
+        recording = create_voxeldata(
+            volume.values[None] + offsets[:, None, None, None],
+            dims=("time", "k", "j", "i"),
+            time=xr.DataArray(np.arange(5.0), dims=("time",), attrs={"units": "s"}),
+            voxel_to_world=volume.vd.voxel_to_world,
+        )
+        # A headless ViewerModel stands in for a Viewer, which needs OpenGL.
+        model = cast("Viewer", ViewerModel())
+        _, [layer] = plot_napari(recording, viewer=model, name="rec")
+        assert layer.data.shape[1:] != volume.shape
+        panel = QCPanel(model)
+        qtbot.addWidget(panel)
+        panel._layer_combo.setCurrentText(layer.name)
+        panel._dvars_check.setChecked(False)
+        panel._carpet_check.setChecked(False)
+        panel._tsnr_check.setChecked(True)
+        panel._cv_check.setChecked(True)
+
+        panel._compute()
+        qtbot.waitUntil(lambda: len(model.layers) == 3, timeout=10000)
+
+        for name, metric in (("tSNR", compute_tsnr), ("CV", compute_cv)):
+            source = model.layers[f"rec — {name}"].metadata["source_xarray"]
+            np.testing.assert_allclose(
+                source.vd.voxel_to_world, volume.vd.voxel_to_world
+            )
+            np.testing.assert_allclose(source.values, metric(recording).values)
