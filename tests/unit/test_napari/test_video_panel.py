@@ -623,7 +623,6 @@ def test_signal_cursor_follows_video_time(viewer, panel, add_video):
     signals = SignalPanel(viewer)
     # A stub plotter: the real one docks a Matplotlib canvas this test does not need.
     signals._plotter = plotter = MagicMock()
-    signals._cursor_check.setChecked(True)
     panel._video_viewer.model.dims.set_point(0, 11.2)
     assert plotter.set_xaxis_cursor.call_args.args[0] == pytest.approx(11.2)
 

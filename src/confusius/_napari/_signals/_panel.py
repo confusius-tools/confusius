@@ -153,6 +153,7 @@ class SignalPanel(QWidget):
         self._viewer.layers.events.inserted.connect(self._on_layer_inserted)
         self._viewer.layers.events.removed.connect(self._refresh_source_combos)
         self._viewer.layers.events.renamed.connect(self._refresh_source_combos)
+        self._viewer.dims.events.point.connect(self._on_xaxis_step_changed)
         self._viewer.layers.selection.events.active.connect(
             self._on_active_layer_changed
         )
@@ -237,14 +238,6 @@ class SignalPanel(QWidget):
         self._grid_check.setChecked(True)
         self._grid_check.toggled.connect(self._apply_settings)
         display_layout.addWidget(self._grid_check)
-
-        self._cursor_check = QCheckBox("Show x-axis cursor")
-        self._cursor_check.setChecked(False)
-        self._cursor_check.setToolTip(
-            "Draw a vertical cursor on the plot tracking the napari x-axis slider."
-        )
-        self._cursor_check.toggled.connect(self._on_cursor_toggled)
-        display_layout.addWidget(self._cursor_check)
 
         self._zscore_check = QCheckBox("Z-score signal")
         self._zscore_check.setChecked(False)
@@ -350,12 +343,11 @@ class SignalPanel(QWidget):
             settle_timer.timeout.connect(_settle_layout)
             settle_timer.start(200)
 
-        # Always sync panel settings to the plotter (covers the case where settings like
-        # the x-axis cursor were configured before the plotter was first created).
+        # Always sync panel settings to the plotter (covers the case where settings
+        # were configured before the plotter was first created).
         self._apply_settings()
         self._sync_source_to_plotter()
-        if self._cursor_check.isChecked():
-            self._plotter.set_xaxis_cursor(self._current_xaxis_world())
+        self._plotter.set_xaxis_cursor(self._current_xaxis_world())
 
         return self._plotter
 
@@ -394,7 +386,6 @@ class SignalPanel(QWidget):
 
         plotter.set_show_grid(self._grid_check.isChecked())
         plotter.set_zscore(self._zscore_check.isChecked())
-        plotter.set_show_cursor(self._cursor_check.isChecked())
 
         # Set the x-axis dimension.
         xaxis_dim = self._xaxis_combo.currentText()
@@ -435,20 +426,6 @@ class SignalPanel(QWidget):
         xaxis_index = self._xaxis_dim_index()
         dims_point = self._viewer.dims.point
         return float(dims_point[xaxis_index]) if xaxis_index < len(dims_point) else 0.0
-
-    def _on_cursor_toggled(self, checked: bool) -> None:
-        """Connect or disconnect the x-axis step event and update the plotter."""
-        if checked:
-            self._viewer.dims.events.point.connect(self._on_xaxis_step_changed)
-        else:
-            try:
-                self._viewer.dims.events.point.disconnect(self._on_xaxis_step_changed)
-            except RuntimeError:
-                pass
-        if self._plotter is not None:
-            self._plotter.set_show_cursor(checked)
-            if checked:
-                self._plotter.set_xaxis_cursor(self._current_xaxis_world())
 
     def _on_xaxis_step_changed(self, event) -> None:
         """Forward the current napari x-axis world coordinate to the cursor."""

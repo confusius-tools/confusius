@@ -214,6 +214,13 @@ Current development version for the next ConfUSIus release.
   so `intensity_scaling="db"` no longer pulls the initial alignment towards dim
   voxels. They now warn when inputs contain negative values, such as data already in
   dB ([#651](https://github.com/confusius-tools/confusius/pull/651)).
+- [`plot_carpet`][confusius.plotting.plot_carpet] keeps one-frame events such as
+  motion spikes visible when it downsamples long recordings: each block of frames
+  shows its value of largest magnitude instead of only its first frame
+  ([#647](https://github.com/confusius-tools/confusius/pull/647)).
+- Hovering a plot drawn from a label map or mask that holds NaN or infinite values,
+  such as a mask resampled with NaN fill, no longer raises; those voxels show no
+  label ([#648](https://github.com/confusius-tools/confusius/pull/648)).
 
 ### :books: Documentation
 
@@ -272,6 +279,9 @@ Current development version for the next ConfUSIus release.
 - Signals exported from the signal plot name their first column after the plot's
   x-axis dimension, such as `component`, instead of always `time`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- The signal plot always shows the x-axis cursor, so traces show the current slider
+  position; the **Show x-axis cursor** option is gone
+  ([#650](https://github.com/confusius-tools/confusius/pull/650)).
 
 ## 0.10.0
 
