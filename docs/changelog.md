@@ -233,6 +233,11 @@ Current development version for the next ConfUSIus release.
 - Adding the `docs-preview` label deploys a PR preview again, and a nightly job
   deletes previews of closed PRs and of PRs without the label
   ([#638](https://github.com/confusius-tools/confusius/pull/638)).
+- The test suite checks results against reference implementations (nilearn, SciPy,
+  scikit-learn, SimpleITK) instead of shapes, drops duplicated tests and tests of
+  behavior VoxelData owns, and runs in about half the time; pre-commit now also lints
+  and type-checks the tests
+  ([#627](https://github.com/confusius-tools/confusius/pull/627)).
 
 ### :frame_photo: Napari plugin
 
