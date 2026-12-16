@@ -643,3 +643,21 @@ class TestWriteDrawnLabels:
                 signals.sel(region=label).values,
                 recording.where(loaded == label).mean(("k", "j", "i")).values,
             )
+
+
+class TestBuildLabelsLayerMetadata:
+    """Labels drawn over layers without a matching grid get no templates."""
+
+    def test_reference_without_dataarray(self) -> None:
+        """A reference layer without a DataArray yields empty metadata."""
+        from confusius._utils.napari import build_labels_layer_metadata
+
+        assert build_labels_layer_metadata({}, "labels", (2, 3, 4)) == {}
+
+    def test_shape_mismatch(self, sample_voxeldata_3d: xr.DataArray) -> None:
+        """Labels that don't cover the reference grid yield empty metadata."""
+        from confusius._utils.napari import build_labels_layer_metadata
+
+        metadata = {"displayed_xarray": sample_voxeldata_3d}
+        shape = tuple(n + 1 for n in sample_voxeldata_3d.shape)
+        assert build_labels_layer_metadata(metadata, "labels", shape) == {}
