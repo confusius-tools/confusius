@@ -143,7 +143,7 @@ Current development version for the next ConfUSIus release.
   are still built on every volume, so HRF timing is preserved, and censored volumes are
   dropped from both the data and the design before fitting, so AR noise models are
   estimated on retained volumes only
-  ([#644](https://github.com/confusius-tools/confusius/issues/644)).
+  ([#654](https://github.com/confusius-tools/confusius/pull/654)).
 
 ### :bug: Fixes
 
