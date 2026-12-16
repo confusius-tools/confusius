@@ -900,14 +900,11 @@ class TestStoredSignalIntegration:
             ["1", "3"],
         ]
 
-    def test_imported_only_plot_shows_cursor_when_enabled(
-        self, plotter_with_store, store, tmp_path
-    ):
+    def test_imported_only_plot_shows_cursor(self, plotter_with_store, store, tmp_path):
         path = tmp_path / "imported.tsv"
         path.write_text("time\tbaseline\n0\t1.0\n1\t2.0\n2\t3.0\n")
         store.import_file(path)
 
-        plotter_with_store.set_show_cursor(True)
         plotter_with_store._cursor_world = 1.5
         plotter_with_store._refresh_plot()
 
@@ -1065,8 +1062,14 @@ class TestStoredSignalIntegration:
         result = plotter_with_store._render_stored_only()
 
         assert result is True
-        assert len(plotter_with_store._axes.lines) == 1
-        y_data = plotter_with_store._axes.lines[0].get_ydata()
+        # The x-axis cursor is always drawn, so exclude it from the signal lines.
+        lines = [
+            line
+            for line in plotter_with_store._axes.lines
+            if line is not plotter_with_store._vline
+        ]
+        assert len(lines) == 1
+        y_data = lines[0].get_ydata()
         npt.assert_array_equal(y_data, np.zeros(3))
 
     def test_zscore_with_partial_nan_signal(self, plotter_with_store, store, tmp_path):
@@ -1081,8 +1084,14 @@ class TestStoredSignalIntegration:
         result = plotter_with_store._render_stored_only()
 
         assert result is True
-        assert len(plotter_with_store._axes.lines) == 1
-        y_data = plotter_with_store._axes.lines[0].get_ydata()
+        # The x-axis cursor is always drawn, so exclude it from the signal lines.
+        lines = [
+            line
+            for line in plotter_with_store._axes.lines
+            if line is not plotter_with_store._vline
+        ]
+        assert len(lines) == 1
+        y_data = lines[0].get_ydata()
         # NaN positions must remain NaN.
         assert np.isnan(y_data[1])
         assert np.isnan(y_data[3])
