@@ -107,10 +107,12 @@ the `nav` in `zensical.toml`. A new section also lists its own page first,
 navigation.
 
 The gallery is built by [zallery](https://github.com/confusius-tools/zallery)
-(`just gallery`). Its
-[user guide](https://github.com/confusius-tools/zallery/tree/main/docs/user-guide)
-covers the example format, the cell tags, and how a single run yields both the light
-and the dark figures. What is specific to ConfUSIus:
+(`just gallery`). Its user guide covers the
+[example format and the cell tags](https://confusius.tools/zallery/user-guide/writing-examples/),
+the [light and dark figures](https://confusius.tools/zallery/user-guide/light-and-dark-figures/),
+the [links between examples and the API reference](https://confusius.tools/zallery/user-guide/api-references/)
+and the [gallery styles](https://confusius.tools/zallery/user-guide/zensical-integration/#styles).
+What is specific to ConfUSIus:
 
 - Pass the background to the plotting functions rather than relying on their
   `"black"` default: `bg_color = mpl.colors.to_hex(mpl.rcParams["figure.facecolor"])`.
@@ -122,19 +124,8 @@ and the dark figures. What is specific to ConfUSIus:
 - For brand-colored lines, draw with the light-page variants `#d93a54` (red) and
   `#27906d` (turquoise); the dark rendering switches them to `#e94b5f` and `#3ad9a4`,
   and `inferno_r` becomes `inferno`. Default-cycle colors are the same on both pages.
-  These pairs are the data of the `Figures` class in
-  `tools/gallery.py`, a zallery
-  [integration class](https://github.com/confusius-tools/zallery/blob/main/docs/user-guide/integrations.md);
-  editing it invalidates the gallery cache.
-- Nothing to write for the API links: each example page ends with the ConfUSIus
-  functions and classes its cells use, linked to the API reference, and each of those
-  API entries shows the example back as a card under "Examples using:". Only objects held
-  by a name in a cell are found, so a method called on the result of another call
-  (`cf.load(path).mean()`) is not listed.
-- The gallery styles (cards, cell outputs, pandas tables, light and dark images) come
-  from `zallery.css`, which zallery writes next to the built pages and `zensical.toml`
-  lists before `docs/stylesheets/extra.css`. To change one, write a rule for the same
-  class in `extra.css`, which wins; do not copy zallery's rules there.
+  These pairs are in the `Figures` class of `tools/gallery.py`, a zallery
+  [integration class](https://confusius.tools/zallery/user-guide/integrations/).
 
 ### Reporting Issues
 
