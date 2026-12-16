@@ -444,6 +444,99 @@ def map_labels_to_source(
     return source.copy(data=mapped.values)
 
 
+def build_labels_layer_metadata(
+    metadata: dict[str, Any], name: str, shape: tuple[int, ...]
+) -> dict[str, xr.DataArray]:
+    """Return the metadata of a labels layer drawn over a layer built from a DataArray.
+
+    The napari writers save a labels layer's `"source_xarray"` holding the painted
+    labels, mapped back from the displayed grid with nearest-neighbor interpolation,
+    so oblique data keeps its own grid. This builds all-zero integer label templates
+    on the displayed and source grids of the reference layer: without them, labels
+    drawn over oblique data are saved on the resampled display grid, and the reference
+    image would be saved in place of the labels.
+
+    Parameters
+    ----------
+    metadata : dict
+        Metadata of the reference layer, holding the displayed (`"xarray"`) and,
+        optionally, the source (`"source_xarray"`) VoxelData arrays.
+    name : str
+        Name of the label maps.
+    shape : tuple[int, ...]
+        Shape of the labels layer data.
+
+    Returns
+    -------
+    dict[str, xarray.DataArray]
+        Label templates keyed `"xarray"` and `"source_xarray"`, without the time
+        dimension or attributes of the reference arrays. Empty when the reference
+        layer has no DataArray or when the labels layer does not cover its grid.
+    """
+    display = metadata.get("xarray")
+    if display is None:
+        return {}
+    templates = {
+        key: _make_label_template(data, name)
+        for key, data in (
+            ("xarray", display),
+            ("source_xarray", metadata.get("source_xarray", display)),
+        )
+    }
+    if templates["xarray"].shape != tuple(shape):
+        return {}
+    return templates
+
+
+def get_label_grid(data: xr.DataArray) -> xr.DataArray:
+    """Remove acquisition timing and storage encoding from a reference grid.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        VoxelData array used as the painting background.
+
+    Returns
+    -------
+    xarray.DataArray
+        VoxelData array without time, timing coordinates, or storage encoding.
+    """
+    # Selecting a single frame leaves a scalar time and a slice_time coordinate
+    # indexed only by the sweep dimension. Neither belongs on a label map.
+    data = data.drop_vars(
+        [
+            coord_name
+            for coord_name, coord in data.coords.items()
+            if coord_name in (TIME_DIM, "slice_time") or TIME_DIM in coord.dims
+        ]
+    )
+    if TIME_DIM in data.dims:
+        data = data.isel({TIME_DIM: 0})
+    # Labels must not be stored with the dtype, scale, or fill value of the background.
+    return data.drop_encoding()
+
+
+def _make_label_template(data: xr.DataArray, name: str) -> xr.DataArray:
+    """Return an all-zero int32 label map on the spatial grid of a VoxelData array.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        VoxelData array whose spatial grid the label map uses.
+    name : str
+        Name of the label map.
+
+    Returns
+    -------
+    xarray.DataArray
+        All-zero label map, without the time dimension or attributes of `data`.
+    """
+    data = get_label_grid(data)
+    template = data.copy(data=np.zeros(data.shape, dtype=np.int32))
+    template.attrs = {}
+    return template.rename(name)
+
+
 def share_image_contrast_limits(
     layers: list[tuple[Any, dict[str, Any], Literal["image", "labels"]]],
 ) -> None:

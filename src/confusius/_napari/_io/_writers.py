@@ -15,7 +15,7 @@ layer properties (`scale`, `translate`, `axis_labels`, `units`).
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
@@ -130,6 +130,46 @@ def _convert_layer_to_voxeldata(data: Any, meta: dict[str, Any]) -> xr.DataArray
         voxel_to_world=affine,
         units=world_units,
     )
+
+
+def resample_layer_values(
+    data: Any,
+    display: xr.DataArray,
+    source: xr.DataArray,
+    interpolation: Literal["linear", "nearest"],
+) -> np.ndarray:
+    """Map napari layer data from its displayed grid onto its source grid.
+
+    Parameters
+    ----------
+    data : array-like
+        Layer data, on the grid of `display`.
+    display : xarray.DataArray
+        DataArray on the grid the layer displays: `source` itself, or `source`
+        resampled onto an axis-aligned grid when its geometry is oblique.
+    source : xarray.DataArray
+        DataArray on the grid to map `data` onto.
+    interpolation : {"linear", "nearest"}
+        Interpolation used when the grids differ: `"nearest"` keeps label values
+        intact, `"linear"` suits intensities.
+
+    Returns
+    -------
+    numpy.ndarray
+        `data` on the grid of `source`, unchanged when both grids are the same.
+    """
+    from confusius.registration.resampling import resample_like
+
+    values = np.asarray(data)
+    if display.xindexes["z"].equals(source.xindexes["z"]):
+        return values
+    return resample_like(
+        display.copy(data=values),
+        source,
+        np.eye(4),
+        interpolation=interpolation,
+        fill_value=0,
+    ).values
 
 
 def _restore_edited_labels(

@@ -671,7 +671,9 @@ class SignalPanel(QWidget):
         if self._plotter is not None and dim:
             self._plotter.set_xaxis_dim(dim)
 
-    def _spatial_info(self) -> tuple[tuple[int, ...], dict[str, Any]] | None:
+    def _spatial_info(
+        self,
+    ) -> tuple[tuple[int, ...], dict[str, Any], dict[str, Any]] | None:
         """Return the spatial shape and layer geometry of the first signal layer.
 
         Spatial axes are those named `z`, `y`, or `x` in the xarray metadata.
@@ -688,6 +690,8 @@ class SignalPanel(QWidget):
             from the *same* layer so they are guaranteed to be consistent, and
             copying `units`/`axis_labels` keeps napari's world units consistent
             across layers (otherwise it warns and stops rendering units).
+        metadata : dict[str, Any]
+            Metadata of the reference layer.
 
         Returns `None` when no suitable layer is found.
         """
@@ -716,7 +720,7 @@ class SignalPanel(QWidget):
                 "axis_labels": tuple(layer.axis_labels[i] for i in spatial_indices),
                 "units": tuple(layer.units[i] for i in spatial_indices),
             }
-            return shape, geometry
+            return shape, geometry, layer.metadata
         return None
 
     def _create_points_layer(self) -> None:
@@ -732,7 +736,7 @@ class SignalPanel(QWidget):
         ndim = 3
         kwargs: dict[str, Any] = {}
         if info is not None:
-            shape, kwargs = info
+            shape, kwargs, _ = info
             ndim = len(shape)
             # napari's default point size is 10 world-units, which is enormous for
             # mm-scale data.
@@ -756,10 +760,14 @@ class SignalPanel(QWidget):
         """
         import numpy as np
 
+        from confusius._utils.napari import build_labels_layer_metadata
+
+        name = "Labels (3D)"
         info = self._spatial_info()
-        shape, kwargs = info if info is not None else ((64, 64, 64), {})
+        shape, kwargs, metadata = info if info is not None else ((64, 64, 64), {}, {})
         self._viewer.add_labels(
             np.zeros(shape, dtype=np.int32),  # ty: ignore[invalid-argument-type]
-            name="Labels (3D)",
+            name=name,
+            metadata=build_labels_layer_metadata(metadata, name, shape),
             **kwargs,
         )

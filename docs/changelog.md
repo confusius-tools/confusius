@@ -34,6 +34,13 @@ Current development version for the next ConfUSIus release.
   `mask` dimension is gone. Replace `labels.sel(mask=2)` with
   `labels.where(labels == 2, 0)` to isolate label 2
   ([#652](https://github.com/confusius-tools/confusius/pull/652)).
+- Labels drawn over an oblique image are saved on the image's own grid instead of the
+  axis-aligned grid it is displayed on. This applies to Labels layers added from the
+  Signals panel and to layers saved from the Data I/O Save panel with a "Coordinates
+  from" template, which are mapped back onto the template's grid (nearest-neighbor
+  for labels, linear for images). Labels saved with a template no longer inherit the
+  template image's attributes
+  ([#655](https://github.com/confusius-tools/confusius/pull/655)).
 - Closing the guided tour no longer risks crashing napari with PyQt6 6.12
   ([#696](https://github.com/confusius-tools/confusius/pull/696)).
 - The test checking the layout of the video canvas is skipped on macOS, where it
