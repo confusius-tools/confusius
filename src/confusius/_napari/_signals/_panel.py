@@ -239,11 +239,12 @@ class SignalPanel(QWidget):
         display_layout.addWidget(self._grid_check)
 
         self._cursor_check = QCheckBox("Show x-axis cursor")
-        self._cursor_check.setChecked(False)
         self._cursor_check.setToolTip(
             "Draw a vertical cursor on the plot tracking the napari x-axis slider."
         )
         self._cursor_check.toggled.connect(self._on_cursor_toggled)
+        # Checked after connecting so the toggle handler subscribes to slider events.
+        self._cursor_check.setChecked(True)
         display_layout.addWidget(self._cursor_check)
 
         self._zscore_check = QCheckBox("Z-score signal")
