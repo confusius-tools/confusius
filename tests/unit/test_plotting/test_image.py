@@ -1942,6 +1942,34 @@ class TestRoiHover:
             "; roi_labels=3 (motor)"
         )
 
+    @pytest.mark.parametrize("fill", [np.nan, np.inf])
+    def test_hover_skips_nonfinite_labels(
+        self, sample_roi_labels, matplotlib_pyplot, fill
+    ):
+        """Non-finite label samples drop the labels segment instead of raising.
+
+        Regression test for #485: hovering a background voxel of a mask filled with
+        NaN/inf made `int(sample)` raise.
+        """
+        labels = sample_roi_labels.where(sample_roi_labels != 0, fill)
+        roi_labels = {3: "motor", 7: "somatosensory", 42: "visual"}
+        z = float(_world_coord_1d(labels, "z")[0])
+        plotter = plot_contours(
+            labels, slice_mode="z", slice_coords=[z], roi_labels=roi_labels
+        )
+        ax = _axes(plotter).flat[0]
+
+        bg_x = float(_world_coord_1d(labels, "x")[-1])
+        bg_y = float(_world_coord_1d(labels, "y")[-1])
+        self._fire_motion(ax, bg_x, bg_y)
+        assert ax.format_coord(bg_x, bg_y) == f"x={bg_x:.3g}, y={bg_y:.3g}"
+
+        # Labelled voxels still report their ROI.
+        x = float(_world_coord_1d(labels, "x")[1])
+        y = float(_world_coord_1d(labels, "y")[1])
+        self._fire_motion(ax, x, y)
+        assert ax.format_coord(x, y) == f"x={x:.3g}, y={y:.3g}; roi_labels=3 (motor)"
+
     def test_hover_survives_plotter_gc(self, sample_roi_labels, matplotlib_pyplot):
         """Hover stays wired up after the returned plotter is dropped and GC'd.
 
