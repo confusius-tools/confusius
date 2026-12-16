@@ -880,13 +880,9 @@ def register_volume(
                 )
             # Moments use the unscaled images: dB scaling makes intensities
             # non-positive, which would weight dim voxels the most (see #535).
-            fixed_moments = expand_thin_dims(fixed_sitk)
-            moving_moments = sitk.Cast(
-                expand_thin_dims(moving_sitk), fixed_moments.GetPixelID()
-            )
             sitk_centering_transform = sitk.CenteredTransformInitializer(
-                fixed_moments,
-                moving_moments,
+                fixed_sitk,
+                sitk.Cast(moving_sitk, fixed_sitk.GetPixelID()),
                 sitk_centering_transform,
                 sitk.CenteredTransformInitializerFilter.MOMENTS,
             )
