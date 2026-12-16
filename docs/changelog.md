@@ -209,6 +209,10 @@ Current development version for the next ConfUSIus release.
   lacks `volume_acquisition_duration`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
+- Hovering a plot drawn from a label map or mask that holds NaN or infinite values,
+  such as a mask resampled with NaN fill, no longer raises; those voxels show no
+  label.
+
 ### :books: Documentation
 
 - The Working with Xarray page is now a short introduction to Xarray for new users,
