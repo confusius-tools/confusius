@@ -680,7 +680,6 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "codespell" },
-    { name = "ipykernel" },
     { name = "mike" },
     { name = "mkdocstrings", extra = ["python"] },
     { name = "numpydoc" },
@@ -728,7 +727,6 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "codespell", specifier = ">=2.3.0" },
-    { name = "ipykernel", specifier = ">=6.29.0" },
     { name = "mike", git = "https://github.com/squidfunk/mike.git" },
     { name = "mkdocstrings", extras = ["python"], specifier = ">=1.0.4" },
     { name = "numpydoc", specifier = ">=1.11.0rc0" },
