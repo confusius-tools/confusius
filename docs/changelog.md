@@ -211,7 +211,7 @@ Current development version for the next ConfUSIus release.
 - [`plot_carpet`][confusius.plotting.plot_carpet] keeps one-frame events such as
   motion spikes visible when it downsamples long recordings: each block of frames
   shows its value of largest magnitude instead of only its first frame
-  ([#631](https://github.com/confusius-tools/confusius/issues/631)).
+  ([#647](https://github.com/confusius-tools/confusius/pull/647)).
 
 ### :books: Documentation
 
