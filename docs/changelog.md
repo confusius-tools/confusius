@@ -243,8 +243,8 @@ Current development version for the next ConfUSIus release.
   ([#638](https://github.com/confusius-tools/confusius/pull/638)).
 - The test suite checks results against reference implementations (nilearn, SciPy,
   scikit-learn, SimpleITK) instead of shapes, drops duplicated tests and tests of
-  behavior VoxelData owns, and runs in about half the time; pre-commit now also lints
-  and type-checks the tests
+  behavior VoxelData owns, and runs in about a third less time; pre-commit now also
+  lints and type-checks the tests
   ([#627](https://github.com/confusius-tools/confusius/pull/627)).
 
 ### :frame_photo: Napari plugin
