@@ -21,6 +21,8 @@ jobs:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   docs:
+    # Release docs deploy as `latest`, so never deploy them from a red tag.
+    needs: [lint, tests]
     uses: ./.github/workflows/docs.yml
     secrets:
       DOCS_DEPLOY_TOKEN: ${{ secrets.DOCS_DEPLOY_TOKEN }}
