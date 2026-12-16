@@ -280,6 +280,33 @@ def plot_napari(
     return viewer, layers
 
 
+def _make_label_template(data: xr.DataArray, name: str) -> xr.DataArray:
+    """Return an all-zero int32 label map on the spatial grid of a VoxelData array.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        VoxelData array whose spatial grid the label map uses.
+    name : str
+        Name of the label map.
+
+    Returns
+    -------
+    xarray.DataArray
+        All-zero label map, without the time dimension or attributes of `data`.
+    """
+    # Timing coordinates, such as a scalar `time` or `slice_time`, are meaningless on
+    # a label map.
+    data = data.drop_vars(
+        [name for name, coord in data.coords.items() if TIME_DIM in (name, *coord.dims)]
+    )
+    if TIME_DIM in data.dims:
+        data = data.isel({TIME_DIM: 0})
+    template = data.copy(data=np.zeros(data.shape, dtype=np.int32))
+    template.attrs = {}
+    return template.rename(name)
+
+
 def draw_napari_labels(
     data: xr.DataArray,
     labels_layer_name: str = "labels",
@@ -366,6 +393,9 @@ def draw_napari_labels(
         display_data
     )
 
+    # The napari writers save the layer's `source_xarray` with the painted edits, so
+    # the metadata holds label templates rather than the background image, which would
+    # otherwise be saved in place of the labels.
     labels_array = np.zeros(
         tuple(display_data.sizes[dim] for dim in spatial_dims), dtype=np.int32
     )
@@ -373,7 +403,10 @@ def draw_napari_labels(
         "scale": [scale[i] for i in spatial_indices],
         "translate": [translate[i] for i in spatial_indices],
         "axis_labels": [axis_labels[i] for i in spatial_indices],
-        "metadata": {"xarray": display_data, "source_xarray": data},
+        "metadata": {
+            "xarray": _make_label_template(display_data, labels_layer_name),
+            "source_xarray": _make_label_template(data, labels_layer_name),
+        },
     }
     units = [all_units[i] for i in spatial_indices]
     if any(unit is not None for unit in units):

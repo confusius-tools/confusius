@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Hashable
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import numpy.testing as npt
@@ -20,6 +21,7 @@ import xarray as xr
 
 from confusius._napari._io._writers import (
     write_nifti,
+    write_nifti_labels,
     write_zarr,
     write_zarr_labels,
 )
@@ -588,3 +590,56 @@ class TestWriteEditedLabels:
         write_zarr_labels(str(path), np.asarray(data), dict(meta))
 
         npt.assert_array_equal(load(path).values, labels.values)
+
+
+class TestWriteDrawnLabels:
+    """Labels painted on a `draw_napari_labels` layer are saved as a label map."""
+
+    @pytest.mark.parametrize("writer", [write_nifti_labels, write_zarr_labels])
+    @pytest.mark.parametrize(
+        "background_name", ["sample_voxeldata_3d", "sample_voxeldata_3dt"]
+    )
+    def test_painted_labels_are_saved_on_background_grid(
+        self,
+        tmp_path: Path,
+        request: pytest.FixtureRequest,
+        background_name: str,
+        writer,
+    ) -> None:
+        """The saved file is an integer label map usable for signal extraction."""
+        from napari import Viewer
+        from napari.components import ViewerModel
+
+        from confusius.io import load
+        from confusius.plotting import draw_napari_labels
+
+        background = request.getfixturevalue(background_name)
+        # A headless ViewerModel stands in for a Viewer, which needs OpenGL.
+        viewer = cast("Viewer", ViewerModel())
+        _, labels_layer = draw_napari_labels(background, viewer=viewer)
+        # napari's paint tool writes into the layer data in place.
+        painted = np.asarray(labels_layer.data)
+        painted[0, :3] = 2
+        painted[2:, 4:] = 5
+
+        suffix = ".nii.gz" if writer is write_nifti_labels else ".zarr"
+        path = tmp_path / f"labels{suffix}"
+        writer(str(path), labels_layer.data, {"metadata": labels_layer.metadata})
+
+        loaded = load(path).compute()
+        assert loaded.dims == ("k", "j", "i")
+        assert np.issubdtype(loaded.dtype, np.integer)
+        npt.assert_array_equal(loaded.values, painted)
+        npt.assert_allclose(loaded.vd.voxel_to_world, background.vd.voxel_to_world)
+
+        recording = (
+            background
+            if "time" in background.dims
+            else background.expand_dims(time=[0.0])
+        )
+        signals = recording.vd.extract_with_labels(loaded)
+        for label in (2, 5):
+            npt.assert_allclose(
+                signals.sel(region=label).values,
+                recording.where(loaded == label).mean(("k", "j", "i")).values,
+            )
