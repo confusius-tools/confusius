@@ -1669,6 +1669,77 @@ class TestInitialization:
 
         assert calls == [sitk.CenteredTransformInitializerFilter.MOMENTS]
 
+    @staticmethod
+    def _capture_moments_translation(monkeypatch, moving, fixed, **kwargs):
+        """Run `register_volume` and return the moments initializer's translation."""
+        import SimpleITK as sitk
+
+        original_initializer = sitk.CenteredTransformInitializer
+        captured = []
+
+        def wrapped_initializer(fixed_img, moving_img, transform, operation_mode):
+            result = original_initializer(
+                fixed_img, moving_img, transform, operation_mode
+            )
+            captured.append(np.array(sitk.AffineTransform(result).GetTranslation()))
+            return result
+
+        monkeypatch.setattr(sitk, "CenteredTransformInitializer", wrapped_initializer)
+        register_volume(
+            moving,
+            fixed,
+            transform_type="affine",
+            initialization="center_moments",
+            number_of_iterations=1,
+            **kwargs,
+        )
+        return captured[0]
+
+    def test_center_moments_ignores_db_intensity_scaling(self, monkeypatch):
+        """Moments are computed on unscaled intensities, not on dB-scaled ones."""
+        yy, xx = np.mgrid[0:32, 0:32]
+
+        def make_blob(center):
+            values = 1e-3 + np.exp(
+                -((xx - center[1]) ** 2 + (yy - center[0]) ** 2) / 8.0
+            )
+            return create_voxeldata(
+                values[np.newaxis].astype(np.float32),
+                dims=("k", "j", "i"),
+                voxel_to_world=np.eye(4),
+            )
+
+        fixed = make_blob((10, 10))
+        moving = make_blob((16, 20))
+
+        unscaled = self._capture_moments_translation(monkeypatch, moving, fixed)
+        db_scaled = self._capture_moments_translation(
+            monkeypatch,
+            moving,
+            fixed,
+            fixed_intensity_scaling="db",
+            moving_intensity_scaling="db",
+        )
+
+        assert_allclose(db_scaled, unscaled)
+        # Fixed-to-moving (z, y, x) translation is the blob offset, slightly shrunk
+        # by the uniform background.
+        assert_allclose(db_scaled, [0.0, 6.0, 10.0], atol=0.5)
+
+    def test_center_moments_warns_on_negative_inputs(
+        self, sample_voxeldata_2d_registration
+    ):
+        """center_moments warns when inputs contain negative values."""
+        negative = sample_voxeldata_2d_registration - 1.0
+        with pytest.warns(UserWarning, match="center_moments.*negative"):
+            register_volume(
+                negative,
+                negative,
+                transform_type="affine",
+                initialization="center_moments",
+                number_of_iterations=1,
+            )
+
 
 class TestResampleVolumeWithBspline:
     """Tests for resample_volume and resample_like with a B-spline DataArray transform."""
