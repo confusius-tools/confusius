@@ -272,3 +272,88 @@ class TestSmoothVolume:
         vol_dask = sample_voxeldata_3d.chunk({"k": 2})  # Spatial dim chunked.
         with pytest.raises(ValueError, match="is chunked"):
             smooth_volume(vol_dask, fwhm=0.3)
+
+
+class TestSmoothVolumeMask:
+    """Tests for smooth_volume with a mask (normalized convolution)."""
+
+    @pytest.fixture
+    def mask(self, sample_voxeldata_3dt):
+        """Spherical-ish `(k, j, i)` mask on `sample_voxeldata_3dt`'s grid."""
+        mask = sample_voxeldata_3dt.isel(time=0, drop=True).astype(bool)
+        k, j, i = np.indices(mask.shape)
+        mask.data = (k - 1.5) ** 2 + (j - 2.5) ** 2 + (i - 3.5) ** 2 < 9
+        return mask
+
+    @pytest.mark.parametrize("fwhm", [0.3, {"j": 0.4, "i": 0.2}])
+    def test_matches_normalized_convolution_reference(
+        self, sample_voxeldata_3dt, mask, fwhm
+    ):
+        """Masked smoothing matches a scipy normalized-convolution reference."""
+        data = sample_voxeldata_3dt
+
+        result = smooth_volume(data, fwhm=fwhm, mask=mask)
+
+        fwhm_to_sigma = 1.0 / (2.0 * np.sqrt(2.0 * np.log(2.0)))
+        fwhms = fwhm if isinstance(fwhm, dict) else dict.fromkeys("kji", fwhm)
+        sigmas = [fwhms.get(d, 0.0) * fwhm_to_sigma / _spacing(data, d) for d in "kji"]
+        m = mask.values
+        weights = scipy.ndimage.gaussian_filter(m.astype(float), sigmas)
+        expected = np.stack(
+            [
+                np.where(
+                    m,
+                    scipy.ndimage.gaussian_filter(np.where(m, vol, 0.0), sigmas)
+                    / weights,
+                    np.nan,
+                )
+                for vol in data.values
+            ]
+        )
+
+        assert result.dims == data.dims
+        np.testing.assert_allclose(result.values, expected, rtol=1e-10)
+
+    def test_no_leakage_from_outside_mask(self, sample_voxeldata_3dt, mask):
+        """Values outside the mask do not affect the smoothed values inside it."""
+        data = sample_voxeldata_3dt
+        spiked = data.where(mask, 1e12)
+
+        result = smooth_volume(data, fwhm=0.4, mask=mask)
+        result_spiked = smooth_volume(spiked, fwhm=0.4, mask=mask)
+
+        np.testing.assert_allclose(result_spiked.values, result.values, rtol=1e-10)
+        assert np.isnan(result.values[:, ~mask.values]).all()
+        assert np.isfinite(result.values[:, mask.values]).all()
+
+    def test_constant_inside_mask_is_preserved(self, sample_voxeldata_3dt, mask):
+        """A constant signal inside the mask stays constant up to its edges."""
+        data = xr.full_like(sample_voxeldata_3dt, 7.0).where(mask, 0.0)
+
+        result = smooth_volume(data, fwhm=0.5, mask=mask)
+
+        np.testing.assert_allclose(result.values[:, mask.values], 7.0)
+
+    def test_dask_matches_eager(self, sample_voxeldata_3dt, mask):
+        """Masked smoothing works on Dask arrays chunked along time."""
+        pytest.importorskip("dask.array")
+        data = sample_voxeldata_3dt
+
+        result = smooth_volume(data.chunk({"time": 5}), fwhm=0.3, mask=mask)
+
+        np.testing.assert_allclose(
+            result.compute().values,
+            smooth_volume(data, fwhm=0.3, mask=mask).values,
+            rtol=1e-10,
+        )
+
+    def test_raises_for_mismatched_mask_grid(self, sample_voxeldata_3dt, mask):
+        """A mask on a different voxel grid is rejected."""
+        shifted = mask.vd.translate((1.0, 0.0, 0.0))
+        with pytest.raises(ValueError, match="voxel grid"):
+            smooth_volume(sample_voxeldata_3dt, fwhm=0.3, mask=shifted)
+
+    def test_raises_for_mismatched_mask_shape(self, sample_voxeldata_3dt, mask):
+        """A mask with a different shape is rejected."""
+        with pytest.raises(ValueError, match="voxel grid"):
+            smooth_volume(sample_voxeldata_3dt, fwhm=0.3, mask=mask.isel(i=slice(4)))
