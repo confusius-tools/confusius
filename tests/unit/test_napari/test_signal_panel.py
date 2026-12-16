@@ -31,7 +31,7 @@ class TestAvailableXaxisDims:
     def test_lists_slider_axis_for_3d_volume(self, viewer, panel, sample_voxeldata_3d):
         # (z, y, x): napari displays (y, x); only z is a slider axis.
         viewer.add_image(
-            sample_voxeldata_3d.values, metadata={"xarray": sample_voxeldata_3d}
+            sample_voxeldata_3d.values, metadata={"displayed_xarray": sample_voxeldata_3d}
         )
         assert panel._get_available_xaxis_dims() == ["k"]
 
@@ -40,21 +40,21 @@ class TestAvailableXaxisDims:
     ):
         # (time, z, y, x): napari displays (y, x); both time and z are sliders.
         viewer.add_image(
-            sample_voxeldata_3dt.values, metadata={"xarray": sample_voxeldata_3dt}
+            sample_voxeldata_3dt.values, metadata={"displayed_xarray": sample_voxeldata_3dt}
         )
         assert panel._get_available_xaxis_dims() == ["time", "k"]
 
     def test_excludes_singleton_slider_axis(self, viewer, panel):
         # time is a singleton slider axis and must not be offered.
         da = xr.DataArray(np.zeros((1, 4, 6, 8)), dims=["time", "k", "j", "i"])
-        viewer.add_image(da.values, metadata={"xarray": da})
+        viewer.add_image(da.values, metadata={"displayed_xarray": da})
         assert panel._get_available_xaxis_dims() == ["k"]
 
     def test_combo_defaults_to_time_when_present(
         self, viewer, panel, sample_voxeldata_3dt
     ):
         viewer.add_image(
-            sample_voxeldata_3dt.values, metadata={"xarray": sample_voxeldata_3dt}
+            sample_voxeldata_3dt.values, metadata={"displayed_xarray": sample_voxeldata_3dt}
         )
         panel._refresh_xaxis_combo()
         items = [
@@ -93,9 +93,9 @@ def test_layer_selection_refreshes_mouse_trace_once(
     viewer, panel, sample_voxeldata_3dt, monkeypatch, qapp, axis
 ):
     data = sample_voxeldata_3dt.rename({"time": axis})
-    target = viewer.add_image(data.values, metadata={"xarray": data})
+    target = viewer.add_image(data.values, metadata={"displayed_xarray": data})
     viewer.add_image(
-        sample_voxeldata_3dt.values, metadata={"xarray": sample_voxeldata_3dt}
+        sample_voxeldata_3dt.values, metadata={"displayed_xarray": sample_voxeldata_3dt}
     )
     from confusius._napari._signals._plotter import SignalPlotter
 

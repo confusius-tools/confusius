@@ -75,7 +75,7 @@ class QCPanel(QWidget):
     DVARS and spatial computations run in a background thread via
     `napari.qt.threading.thread_worker` so the UI remains responsive.
 
-    The DataArray is read from `layer.metadata["xarray"]`, populated by
+    The DataArray is read from `layer.metadata["displayed_xarray"]`, populated by
     [`plot_napari`][confusius.plotting.plot_napari] and the npe2 file readers.
 
     Parameters
@@ -347,7 +347,7 @@ class QCPanel(QWidget):
         suitable layer is found (same convention as the signals panel).
         """
         for layer in self.viewer.layers:
-            da = layer.metadata.get("xarray")
+            da = layer.metadata.get("displayed_xarray")
             if da is not None and TIME_DIM in da.dims:
                 return list(da.dims).index(TIME_DIM)
         return 0
@@ -483,7 +483,7 @@ class QCPanel(QWidget):
             return
 
         layer_name = layer.name
-        da = layer.metadata.get("xarray")
+        da = layer.metadata.get("displayed_xarray")
         if da is None:
             show_error(
                 "Selected layer has no DataArray metadata. "

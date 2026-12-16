@@ -72,7 +72,7 @@ def _add_layer(
     """
     plot_data, built_kwargs, resolved_layer_type = built_layer
     layer_kwargs = dict(layer_kwargs)
-    data = built_kwargs["metadata"]["xarray"]
+    data = built_kwargs["metadata"]["displayed_xarray"]
 
     all_dims = [str(dim) for dim in data.dims]
     time_dim = TIME_DIM if TIME_DIM in all_dims else None
@@ -101,14 +101,14 @@ def _add_layer(
         dim_order = tuple(sorted(spatial_dims, key=lambda d: data.sizes[d] != 1))
 
     # Caller-provided layer kwargs take precedence over the built ones, except for
-    # `metadata["xarray"]`, which always holds the displayed DataArray.
+    # `metadata["displayed_xarray"]`, which always holds the displayed DataArray.
     built_metadata = built_kwargs.pop("metadata")
     for key, value in built_kwargs.items():
         layer_kwargs.setdefault(key, value)
     layer_kwargs["metadata"] = {
         **built_metadata,
         **layer_kwargs.get("metadata", {}),
-        "xarray": data,
+        "displayed_xarray": data,
     }
 
     if resolved_layer_type == "image":
@@ -357,7 +357,7 @@ def draw_napari_labels(
     # The painting background is an intensity image, regardless of its dtype.
     kwargs["layer_type"] = "image"
     viewer, [image_layer] = plot_napari(data, viewer=viewer, **kwargs)
-    display_data = cast(xr.DataArray, image_layer.metadata["xarray"])
+    display_data = cast(xr.DataArray, image_layer.metadata["displayed_xarray"])
 
     all_dims = [str(dim) for dim in display_data.dims]
     time_dim = TIME_DIM if TIME_DIM in all_dims else None
@@ -469,7 +469,7 @@ def extract_labels_from_layer(
     all_dims = [str(dim) for dim in data.dims]
     time_dim = TIME_DIM if TIME_DIM in all_dims else None
     spatial_dims = [d for d in all_dims if d != time_dim]
-    metadata_data = labels_layer.metadata.get("xarray")
+    metadata_data = labels_layer.metadata.get("displayed_xarray")
     display_data = (
         canonicalize_voxeldata(metadata_data)
         if isinstance(metadata_data, xr.DataArray)

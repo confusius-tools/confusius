@@ -38,7 +38,7 @@ def qc_panel(viewer):
 
 class TestTimeDimIndex:
     def test_defaults_to_zero_without_xarray_layers(self, viewer, qc_panel):
-        viewer.add_image(np.zeros((4, 6, 8)), metadata={"xarray": None})
+        viewer.add_image(np.zeros((4, 6, 8)), metadata={"displayed_xarray": None})
         assert qc_panel._time_dim_index() == 0
 
     def test_finds_time_dim_from_xarray_layer(

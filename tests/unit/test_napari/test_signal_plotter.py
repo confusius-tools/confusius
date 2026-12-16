@@ -88,18 +88,18 @@ class TestXaxisDimIndex:
     def test_returns_zero_when_no_time_dim_in_metadata(
         self, plotter, sample_voxeldata_3d
     ):
-        layer = _Layer(np.zeros((4, 6, 8)), metadata={"xarray": sample_voxeldata_3d})
+        layer = _Layer(np.zeros((4, 6, 8)), metadata={"displayed_xarray": sample_voxeldata_3d})
         assert plotter._xaxis_dim_index(layer) == 0
 
     def test_returns_zero_when_time_is_first_dim(self, plotter, sample_voxeldata_3dt):
         layer = _Layer(
-            np.zeros((10, 4, 6, 8)), metadata={"xarray": sample_voxeldata_3dt}
+            np.zeros((10, 4, 6, 8)), metadata={"displayed_xarray": sample_voxeldata_3dt}
         )
         assert plotter._xaxis_dim_index(layer) == 0
 
     def test_returns_correct_index_when_time_is_not_first(self, plotter):
         da = xr.DataArray(np.zeros((4, 10, 6, 8)), dims=["plane", "time", "row", "col"])
-        layer = _Layer(np.zeros((4, 10, 6, 8)), metadata={"xarray": da})
+        layer = _Layer(np.zeros((4, 10, 6, 8)), metadata={"displayed_xarray": da})
         assert plotter._xaxis_dim_index(layer) == 1
 
 
@@ -123,7 +123,7 @@ class TestExtractSignals:
         # Time at dim 1: shape (plane=4, time=10, row=6, col=8).
         data = rng.random((4, 10, 6, 8))
         da = xr.DataArray(data, dims=["plane", "time", "row", "col"])
-        layer = _Layer(data, metadata={"xarray": da})
+        layer = _Layer(data, metadata={"displayed_xarray": da})
         ts = plotter._extract_signals(layer, np.array([1, 0, 2, 3]))
         npt.assert_array_equal(ts, data[1, :, 2, 3])
 
@@ -153,7 +153,7 @@ class TestActiveLayer:
         self, viewer, plotter, sample_voxeldata_3dt
     ):
         layer = viewer.add_image(
-            sample_voxeldata_3dt.values, metadata={"xarray": sample_voxeldata_3dt}
+            sample_voxeldata_3dt.values, metadata={"displayed_xarray": sample_voxeldata_3dt}
         )
         assert plotter._active_layer() is layer
 
@@ -168,7 +168,7 @@ class TestOnMouseMove:
         self, viewer, plotter, sample_voxeldata_3dt
     ):
         layer = viewer.add_image(
-            sample_voxeldata_3dt.values, metadata={"xarray": sample_voxeldata_3dt}
+            sample_voxeldata_3dt.values, metadata={"displayed_xarray": sample_voxeldata_3dt}
         )
         viewer.layers.selection.active = layer
         plotter._on_mouse_move(viewer, _FakeEventShift())
@@ -237,12 +237,12 @@ class TestGetXaxisCoords:
     def test_returns_none_when_slider_dim_has_no_coord(self, plotter):
         # No time dim and no coord for the resolved slider dim (plane) -> None.
         da = xr.DataArray(np.zeros((4, 6, 8)), dims=["plane", "row", "col"])
-        layer = _Layer(np.zeros((4, 6, 8)), metadata={"xarray": da})
+        layer = _Layer(np.zeros((4, 6, 8)), metadata={"displayed_xarray": da})
         assert plotter._get_xaxis_coords(layer) is None
 
     def test_returns_correct_coords(self, plotter, sample_voxeldata_3dt):
         layer = _Layer(
-            np.zeros((10, 4, 6, 8)), metadata={"xarray": sample_voxeldata_3dt}
+            np.zeros((10, 4, 6, 8)), metadata={"displayed_xarray": sample_voxeldata_3dt}
         )
         coords = plotter._get_xaxis_coords(layer)
         npt.assert_array_equal(coords, sample_voxeldata_3dt.coords["time"].values)
@@ -258,7 +258,7 @@ class TestGetXaxisCoords:
                 "plane": xr.DataArray(plane, dims=["plane"], attrs={"units": "mm"})
             },
         )
-        layer = _Layer(np.zeros((4, 6, 8)), metadata={"xarray": da})
+        layer = _Layer(np.zeros((4, 6, 8)), metadata={"displayed_xarray": da})
         npt.assert_array_equal(plotter._get_xaxis_coords(layer), plane)
 
 
@@ -275,7 +275,7 @@ class TestGetXaxisLabel:
     def test_returns_capitalized_slider_dim_when_no_coord(self, plotter):
         # No time dim: label falls back to the resolved slider dim (plane).
         da = xr.DataArray(np.zeros((4, 6, 8)), dims=["plane", "row", "col"])
-        layer = _Layer(np.zeros((4, 6, 8)), metadata={"xarray": da})
+        layer = _Layer(np.zeros((4, 6, 8)), metadata={"displayed_xarray": da})
         assert plotter._get_xaxis_label(layer) == "Plane"
 
     def test_uses_slider_dim_units_when_no_time(self, plotter):
@@ -291,13 +291,13 @@ class TestGetXaxisLabel:
                 )
             },
         )
-        layer = _Layer(np.zeros((4, 6, 8)), metadata={"xarray": da})
+        layer = _Layer(np.zeros((4, 6, 8)), metadata={"displayed_xarray": da})
         assert plotter._get_xaxis_label(layer) == "Plane (mm)"
 
     def test_uses_units_from_time_coord(self, plotter, sample_voxeldata_3dt):
         # sample_voxeldata_3dt has time attrs={"units": "s"}, no long_name.
         layer = _Layer(
-            np.zeros((10, 4, 6, 8)), metadata={"xarray": sample_voxeldata_3dt}
+            np.zeros((10, 4, 6, 8)), metadata={"displayed_xarray": sample_voxeldata_3dt}
         )
         assert plotter._get_xaxis_label(layer) == "Time (s)"
 
@@ -313,7 +313,7 @@ class TestGetXaxisLabel:
                 )
             },
         )
-        layer = _Layer(np.zeros((5, 4)), metadata={"xarray": da})
+        layer = _Layer(np.zeros((5, 4)), metadata={"displayed_xarray": da})
         assert plotter._get_xaxis_label(layer) == "Elapsed time (s)"
 
     def test_omits_parentheses_when_no_units(self, plotter):
@@ -328,7 +328,7 @@ class TestGetXaxisLabel:
                 )
             },
         )
-        layer = _Layer(np.zeros((5, 4)), metadata={"xarray": da})
+        layer = _Layer(np.zeros((5, 4)), metadata={"displayed_xarray": da})
         assert plotter._get_xaxis_label(layer) == "Frame index"
 
 
@@ -347,7 +347,7 @@ class TestWorldToXaxis:
             dims=[xaxis_dim, "x"],
             coords={xaxis_dim: xaxis_coords},
         )
-        layer = _Layer(da.values, metadata={"xarray": da})
+        layer = _Layer(da.values, metadata={"displayed_xarray": da})
         plotter._current_layer = layer
         plotter._xaxis_coords = np.asarray(xaxis_coords)
         plotter._xaxis_dim = xaxis_dim
@@ -436,7 +436,7 @@ class TestFlushCursor:
         so it stays in exact sync with the time overlay (no snapping)."""
         coords = np.array([10.0, 10.5, 11.0, 11.5, 12.0])
         da = xr.DataArray(np.zeros((5, 4)), dims=["time", "x"], coords={"time": coords})
-        layer = _Layer(da.values, metadata={"xarray": da})
+        layer = _Layer(da.values, metadata={"displayed_xarray": da})
         plotter._current_layer = layer
         plotter._xaxis_coords = coords
         plotter._xaxis_dim = "time"
@@ -756,7 +756,7 @@ class TestTsvExport:
         self, plotter, tmp_path, sample_voxeldata_3dt
     ):
         data = np.asarray(sample_voxeldata_3dt)
-        layer = _Layer(data, metadata={"xarray": sample_voxeldata_3dt})
+        layer = _Layer(data, metadata={"displayed_xarray": sample_voxeldata_3dt})
         layer.name = "signal"
 
         plotter._current_layer = layer
@@ -788,7 +788,7 @@ class TestTsvExport:
             dims=("component", "k", "j", "i"),
             coords={"component": ["a", "b", "c"]},
         )
-        layer = _Layer(data, metadata={"xarray": da})
+        layer = _Layer(data, metadata={"displayed_xarray": da})
         layer.name = "signal"
 
         plotter.set_xaxis_dim("component")

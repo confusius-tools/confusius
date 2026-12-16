@@ -324,12 +324,12 @@ class TestReaderLayerData:
 
         assert layer_type == "image"
         assert kwargs["axis_labels"] == ["z", "y", "x"]
-        assert kwargs["metadata"]["xarray"].dims == ("k", "j", "i")
-        assert has_voxel_to_world_index(kwargs["metadata"]["xarray"])
+        assert kwargs["metadata"]["displayed_xarray"].dims == ("k", "j", "i")
+        assert has_voxel_to_world_index(kwargs["metadata"]["displayed_xarray"])
         # The displayed layer is actually resampled onto an axis-aligned grid, unlike
         # the sheared source data.
         assert not sample_voxeldata_3d_oblique.vd.is_axis_aligned
-        assert kwargs["metadata"]["xarray"].vd.is_axis_aligned
+        assert kwargs["metadata"]["displayed_xarray"].vd.is_axis_aligned
         assert kwargs["metadata"]["source_xarray"].dims == ("k", "j", "i")
         npt.assert_allclose(kwargs["translate"], [10.0, 20.0, 30.0], rtol=1e-5)
 
@@ -357,8 +357,8 @@ class TestReaderLayerData:
         assert kwargs["axis_labels"] == ["z", "y", "x"]
         npt.assert_allclose(kwargs["scale"], [0.4, 0.3, 0.25], rtol=1e-5)
         npt.assert_allclose(kwargs["translate"], [0.0, 0.0, 0.0], rtol=1e-5)
-        assert kwargs["metadata"]["xarray"].dims == ("k", "j", "i")
-        assert has_voxel_to_world_index(kwargs["metadata"]["xarray"])
+        assert kwargs["metadata"]["displayed_xarray"].dims == ("k", "j", "i")
+        assert has_voxel_to_world_index(kwargs["metadata"]["displayed_xarray"])
         assert kwargs["metadata"]["source_xarray"].dims == ("k", "j", "i")
 
     def test_default_colormap_is_gray(self, zarr_3d_path: Path) -> None:
@@ -454,7 +454,7 @@ class TestReaderLayerData:
         assert reader is not None
         _, kwargs, _ = reader(str(zarr_3d_path))[0]
 
-        assert isinstance(kwargs["metadata"]["xarray"], xr.DataArray)
+        assert isinstance(kwargs["metadata"]["displayed_xarray"], xr.DataArray)
 
     def test_atlas_colormap_does_not_compute_voxels(
         self, tmp_path: Path, sample_roi_labels: xr.DataArray

@@ -235,8 +235,8 @@ class TestOblique:
         assert_allclose(da.vd.voxel_to_world, source.vd.voxel_to_world)
         # `extract_labels_from_layer` reads the layer's own metadata, so give it the
         # template's displayed grid.
-        labels.metadata["xarray"] = image.metadata["xarray"].isel(
-            dict.fromkeys(image.metadata["xarray"].dims[:-3], 0)
+        labels.metadata["displayed_xarray"] = image.metadata["displayed_xarray"].isel(
+            dict.fromkeys(image.metadata["displayed_xarray"].dims[:-3], 0)
         )
         expected = extract_labels_from_layer(labels, source)
         np.testing.assert_array_equal(da.values, expected.sum("mask").values)

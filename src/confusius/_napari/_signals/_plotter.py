@@ -641,7 +641,7 @@ class SignalPlotter(QWidget):
             and layer._type_string == "image"
             and layer.data.ndim >= 3
             and not getattr(layer, "rgb", False)
-            and layer.metadata.get("xarray") is not None
+            and layer.metadata.get("displayed_xarray") is not None
         ):
             return layer
         return None
@@ -940,7 +940,7 @@ class SignalPlotter(QWidget):
         Uses the configured `_xaxis_dim` when available, otherwise looks for
         the default signal dimension in xarray dims, falling back to 0.
         """
-        da = layer.metadata.get("xarray")
+        da = layer.metadata.get("displayed_xarray")
         if da is not None:
             if self._xaxis_dim is not None and self._xaxis_dim in da.dims:
                 return list(da.dims).index(self._xaxis_dim)
@@ -960,7 +960,7 @@ class SignalPlotter(QWidget):
         Returns None when no xarray metadata is present or the DataArray has no
         coordinate for the resolved x-axis dimension.
         """
-        da = layer.metadata.get("xarray")
+        da = layer.metadata.get("displayed_xarray")
         if da is None:
             return None
         dim = list(da.dims)[self._xaxis_dim_index(layer)]
@@ -978,7 +978,7 @@ class SignalPlotter(QWidget):
         available. Falls back to the dimension name with a capitalized first
         letter.
         """
-        da = layer.metadata.get("xarray")
+        da = layer.metadata.get("displayed_xarray")
         if da is None:
             return "Index"
 
@@ -1181,7 +1181,7 @@ class SignalPlotter(QWidget):
                 # Include layers that have at least one non-displayed dimension
                 # with more than one element (a plottable signal axis). Spatial-only
                 # maps (tSNR, CV, …) have no such dimension and are excluded.
-                da = layer.metadata.get("xarray")
+                da = layer.metadata.get("displayed_xarray")
                 if da is not None:
                     has_signal_dim = any(
                         i not in displayed_dims and da.shape[i] > 1
@@ -1483,7 +1483,7 @@ class SignalPlotter(QWidget):
         if self._current_layer is None or self._cursor_pos is None:
             return ""
 
-        da = self._current_layer.metadata.get("xarray")
+        da = self._current_layer.metadata.get("displayed_xarray")
         if da is None:
             # Fallback: just format cursor positions without dimension names.
             xaxis_index = self._xaxis_dim_index(self._current_layer)
@@ -1747,8 +1747,10 @@ class SignalPlotter(QWidget):
         # another dimension such as `component`.
         xaxis_dim = self._xaxis_dim or TIME_DIM
         layer = self._current_layer
-        if layer is not None and layer.metadata.get("xarray") is not None:
-            xaxis_dim = str(layer.metadata["xarray"].dims[self._xaxis_dim_index(layer)])
+        if layer is not None and layer.metadata.get("displayed_xarray") is not None:
+            xaxis_dim = str(
+                layer.metadata["displayed_xarray"].dims[self._xaxis_dim_index(layer)]
+            )
         write_delimited_signals(
             path, self._export_signals, delimiter=delimiter, time_header=xaxis_dim
         )

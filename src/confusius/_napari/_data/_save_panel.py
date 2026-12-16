@@ -184,7 +184,7 @@ class SavePanel(QWidget):
         # List layers in reverse so the most-recently added appears first.
         for layer in reversed(self.viewer.layers):
             self._layer_combo.addItem(layer.name, layer)
-            if layer.metadata.get("xarray") is not None:
+            if layer.metadata.get("displayed_xarray") is not None:
                 self._template_combo.addItem(layer.name, layer)
 
         text_index = self._layer_combo.findData(current_layer)
@@ -232,7 +232,7 @@ class SavePanel(QWidget):
             # The layer data matches the template's displayed grid, which is
             # resampled when the template is oblique: map it back onto the grid
             # the template was created from.
-            display: xr.DataArray = template_layer.metadata["xarray"]
+            display: xr.DataArray = template_layer.metadata["displayed_xarray"]
             source: xr.DataArray = template_layer.metadata.get("source_xarray", display)
             layer_shape = layer.data.shape
             if layer_shape != display.shape[len(display.shape) - len(layer_shape) :]:
@@ -265,7 +265,7 @@ class SavePanel(QWidget):
 
         # No template: use the DataArray from layer metadata when available,
         # otherwise reconstruct from scale/translate/axis_labels/units.
-        if layer.metadata.get("xarray") is not None:
+        if layer.metadata.get("displayed_xarray") is not None:
             # Same rule as the native writers: save the array the layer was created
             # from, not its display copy, with the edits painted on labels layers.
             return get_layer_voxeldata(
