@@ -141,7 +141,7 @@ Current development version for the next ConfUSIus release.
   [`mask`][confusius.spatial.smooth_volume(mask)] to smooth within a brain mask only,
   like AFNI's `3dBlurInMask`: signal outside the mask no longer bleeds into voxels near
   its edges, and voxels outside the mask are set to `NaN`
-  ([#632](https://github.com/confusius-tools/confusius/issues/632)).
+  ([#649](https://github.com/confusius-tools/confusius/pull/649)).
 
 ### :bug: Fixes
 
