@@ -33,57 +33,53 @@ if TYPE_CHECKING:
 VALID_EVENT_COLUMNS = {"onset", "duration", "trial_type", "modulation"}
 
 
-def _compute_sampling_interval(
+def _validate_volume_times(
     volume_times: npt.NDArray[np.floating],
     *,
+    require_uniform: bool = False,
     uniformity_tolerance: float = 1e-2,
-) -> float:
-    """Compute the sampling interval from uniformly spaced volume times.
+) -> None:
+    """Validate volume acquisition times.
 
     Parameters
     ----------
     volume_times : (n_volumes,) numpy.ndarray
-        Volume acquisition times in seconds. Must be strictly increasing and uniformly
-        spaced.
+        Volume acquisition times in seconds.
+    require_uniform : bool, default: False
+        Whether to require uniformly spaced `volume_times`.
     uniformity_tolerance : float, default: 1e-2
         Maximum allowed per-interval relative deviation from the median consecutive
-        interval (see `voxeldata.coordinates.get_representative_step`). Increase this
-        value to tolerate slight timestamp jitter (e.g. from acquisition clocks).
-
-    Returns
-    -------
-    float
-        Sampling interval in seconds.
+        interval (see `voxeldata.coordinates.get_representative_step`). Only used when
+        `require_uniform` is `True`.
 
     Raises
     ------
     ValueError
         If `volume_times` is not 1D, has fewer than 2 elements, is not strictly
-        increasing, or is not uniformly spaced within `uniformity_tolerance`.
+        increasing, or, when `require_uniform` is `True`, is not uniformly spaced
+        within `uniformity_tolerance`.
     """
     if volume_times.ndim != 1:
         raise ValueError("volume_times must be a 1D array.")
     elif len(volume_times) < 2:
-        raise ValueError("Need at least 2 timepoints to compute sampling interval.")
+        raise ValueError("volume_times must contain at least 2 timepoints.")
     elif not np.all(np.diff(volume_times) > 0):
         raise ValueError("volume_times must be strictly increasing.")
 
+    if not require_uniform:
+        return
     step, approximate = get_representative_step(
         volume_times, uniformity_tolerance=uniformity_tolerance
     )
-    # `step` is only None when len(values) < 2, already excluded above.
-    assert step is not None
     if approximate:
         intervals = np.diff(volume_times)
         raise ValueError(
-            "volume_times must be uniformly spaced to compute sampling interval. "
-            f"Found varying intervals: min={intervals.min():.6f}, "
-            f"max={intervals.max():.6f}, median={step:.6f}. "
-            "Consider interpolating events to a uniform grid first, or relax "
+            "hrf_model='fir' counts delays in volumes and requires uniformly spaced "
+            f"volume_times. Found varying intervals: min={intervals.min():.6f}, "
+            f"max={intervals.max():.6f}, median={step:.6f}. Resample the data to a "
+            "uniform grid first, use a parametric HRF model, or relax "
             "`uniformity_tolerance` if the jitter is acceptable."
         )
-
-    return step
 
 
 def _orthogonalize(X: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
@@ -111,26 +107,23 @@ def _orthogonalize(X: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
 
 
 def _make_drift_regressors(
-    n_volumes: int,
+    volume_times: npt.NDArray[np.floating],
     drift_model: Literal["cosine", "polynomial"] | None,
     low_cutoff: float,
     drift_order: int,
-    dt: float,
 ) -> tuple[npt.NDArray[np.floating], list[str]]:
-    """Create drift regressors for the design matrix.
+    """Create drift regressors evaluated at the volume acquisition times.
 
     Parameters
     ----------
-    n_volumes : int
-        Number of volumes (timepoints).
+    volume_times : (n_volumes,) numpy.ndarray
+        Volume acquisition times in seconds. May be non-uniformly spaced.
     drift_model : {"cosine", "polynomial"} or None
         Type of drift model. If not provided, only a constant regressor is returned.
     low_cutoff : float
         Low cutoff frequency in hertz (used with `drift_model="cosine"`).
     drift_order : int
         Polynomial order (used with `drift_model="polynomial"`).
-    dt : float
-        Sampling interval in seconds.
 
     Returns
     -------
@@ -144,22 +137,24 @@ def _make_drift_regressors(
     ValueError
         If `drift_model` is not recognized.
     """
-    volume_times = np.arange(n_volumes, dtype=np.float64) * dt
-
+    n_volumes = volume_times.size
     if drift_model is None:
         return np.ones((n_volumes, 1)), ["constant"]
     elif drift_model == "cosine":
-        return make_cosine_drift_regressors(n_volumes, low_cutoff, dt)
+        mean_interval = float(volume_times[-1] - volume_times[0]) / (n_volumes - 1)
+        return make_cosine_drift_regressors(
+            n_volumes, low_cutoff, mean_interval, times=volume_times
+        )
     elif drift_model == "polynomial":
         drift_order = int(drift_order)
         if drift_order < 0:
             raise ValueError("drift_order must be >= 0.")
 
-        tmax = float(volume_times.max())
-        if tmax == 0.0:
-            scaled_times = np.zeros_like(volume_times)
-        else:
-            scaled_times = volume_times / tmax
+        # Times are rescaled to [0, 1] from the first volume, so the basis does not
+        # depend on the absolute time origin.
+        scaled_times = (volume_times - volume_times[0]) / (
+            volume_times[-1] - volume_times[0]
+        )
 
         drift_regressors = np.zeros((n_volumes, drift_order + 1))
         for k in range(drift_order + 1):
@@ -448,8 +443,6 @@ def _compute_condition_regressors(
     fir_delays: list[int] | None = None,
     oversampling: int = 50,
     min_onset: float = -24.0,
-    *,
-    uniformity_tolerance: float = 1e-2,
 ) -> npt.NDArray[np.floating]:
     """Compute design matrix regressors for one experimental condition.
 
@@ -474,10 +467,6 @@ def _compute_condition_regressors(
         Temporal oversampling factor for HRF convolution.
     min_onset : float, default: -24.0
         Earliest onset relative to the first volume that will be modeled.
-    uniformity_tolerance : float, default: 1e-2
-        Maximum allowed per-interval relative deviation from the median consecutive
-        interval in `volume_times` (see
-        `voxeldata.coordinates.get_representative_step`).
 
     Returns
     -------
@@ -496,13 +485,12 @@ def _compute_condition_regressors(
         min_onset=min_onset,
     )
 
+    # The kernels are sampled with the step of the high-resolution grid, not with the
+    # volume interval, so the convolution is exact even when `volume_times` is not
+    # uniformly spaced. The FIR kernel ignores it: its delays are counted in volumes.
+    high_res_step = float(volume_times_high_res[1] - volume_times_high_res[0])
     kernels = _hrf_kernel(
-        hrf_model,
-        _compute_sampling_interval(
-            volume_times, uniformity_tolerance=uniformity_tolerance
-        ),
-        oversampling,
-        fir_delays,
+        hrf_model, high_res_step * oversampling, oversampling, fir_delays
     )
     convolved = np.array(
         [
@@ -640,10 +628,14 @@ def make_first_level_design_matrix(
 ) -> pd.DataFrame:
     """Create a first-level design matrix from events and confounds.
 
+    `volume_times` need not be uniformly spaced, except with `hrf_model="fir"`.
+    Condition regressors are built on a high-resolution uniform grid and interpolated
+    at `volume_times`, and drift regressors are evaluated at `volume_times`.
+
     Parameters
     ----------
     volume_times : (n_volumes,) numpy.ndarray
-        Acquisition time of each volume in seconds.
+        Acquisition time of each volume in seconds. Must be strictly increasing.
     events : pandas.DataFrame, optional
         Events table with `onset`, `duration`, and `trial_type` columns.
     hrf_model : {"glover", "spm", "verhoef2025", "claron2021", "fir"} or callable, optional
@@ -677,9 +669,9 @@ def make_first_level_design_matrix(
         Minimum onset time in seconds for event regressors.
     uniformity_tolerance : float, default: 1e-2
         Maximum allowed per-interval relative deviation from the median consecutive
-        interval in `volume_times`.
-        Raise a `ValueError` if any interval exceeds this threshold. Increase this
-        value to tolerate slight timestamp jitter (e.g. from acquisition clocks).
+        interval in `volume_times` when `hrf_model="fir"`, whose delays are counted in
+        volumes. Ignored for other HRF models. Increase this value to tolerate slight
+        timestamp jitter (e.g. from acquisition clocks).
 
     Returns
     -------
@@ -688,11 +680,20 @@ def make_first_level_design_matrix(
         regressor per condition in `events` (or per FIR delay when
         `hrf_model="fir"`), then any confounds, then the drift regressors and
         the constant column.
+
+    Raises
+    ------
+    ValueError
+        If `volume_times` is not 1D, has fewer than 2 elements, or is not strictly
+        increasing, or if `hrf_model="fir"` and `volume_times` is not uniformly spaced
+        within `uniformity_tolerance`.
     """
-    n_volumes = len(volume_times)
-    dt = _compute_sampling_interval(
-        volume_times, uniformity_tolerance=uniformity_tolerance
+    _validate_volume_times(
+        volume_times,
+        require_uniform=hrf_model == "fir",
+        uniformity_tolerance=uniformity_tolerance,
     )
+    n_volumes = len(volume_times)
 
     regressors: list[npt.NDArray[np.floating]] = []
     regressor_names: list[str] = []
@@ -713,7 +714,6 @@ def make_first_level_design_matrix(
                 fir_delays=fir_delays,
                 oversampling=oversampling,
                 min_onset=min_onset,
-                uniformity_tolerance=uniformity_tolerance,
             )
             regressors.extend(
                 condition_regressors[:, i] for i in range(condition_regressors.shape[1])
@@ -743,11 +743,10 @@ def make_first_level_design_matrix(
         regressor_names.extend(prepared_confound_names)
 
     drift_regressors, drift_names = _make_drift_regressors(
-        n_volumes=n_volumes,
+        volume_times,
         drift_model=drift_model,
         low_cutoff=low_cutoff,
         drift_order=drift_order,
-        dt=dt,
     )
     regressors.extend(drift_regressors[:, i] for i in range(drift_regressors.shape[1]))
     regressor_names.extend(drift_names)

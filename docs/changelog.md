@@ -138,6 +138,15 @@ Current development version for the next ConfUSIus release.
   non-negative integers, and its error names the relabelling call
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
+- [`make_first_level_design_matrix`][confusius.glm.make_first_level_design_matrix]
+  and [`FirstLevelModel`][confusius.glm.FirstLevelModel] accept non-uniformly spaced
+  volume times, such as a run with one late frame, instead of raising: condition
+  regressors are interpolated and drift regressors evaluated at the true volume
+  times. Uniform sampling is still required with `hrf_model="fir"`, whose delays are
+  counted in volumes, and with an `"arN"` noise model, whose AR coefficients are
+  estimated at a fixed lag in volumes. HRF regressors on uniform times change by less
+  than 1e-6 ([#643](https://github.com/confusius-tools/confusius/issues/643)).
+
 ### :bug: Fixes
 
 - [`apply_statistical_threshold`][confusius.stats.apply_statistical_threshold] leaves

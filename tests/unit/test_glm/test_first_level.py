@@ -803,3 +803,34 @@ def test_invalid_noise_models_raise_from_fit(noise_model, fusi_data, events):
 
     with pytest.raises(ValueError, match="noise_model|AR order"):
         model.fit(fusi_data, events=events)
+
+
+@pytest.fixture
+def late_frame_data(fusi_data):
+    """`fusi_data` with one late frame (a single 0.6 s interval in 0.5 s sampling)."""
+    times = fusi_data.coords["time"].values.copy()
+    times[100:] += 0.1
+    return fusi_data.assign_coords(time=("time", times, fusi_data.time.attrs))
+
+
+def test_ar_noise_model_with_non_uniform_time_raises(late_frame_data, events):
+    """AR models estimate coefficients at a fixed lag in volumes, so they require
+    uniformly sampled runs."""
+    model = FirstLevelModel(noise_model="ar1")
+
+    with pytest.raises(ValueError, match="Run 0: noise_model='ar1' requires uniform"):
+        model.fit(late_frame_data, events=events)
+
+
+def test_ols_with_non_uniform_time_fits(late_frame_data, events):
+    """OLS fits non-uniformly sampled runs, with regressors evaluated at the true
+    volume times."""
+    model = FirstLevelModel(noise_model="ols", hrf_model="glover")
+
+    model.fit(late_frame_data, events=events)
+
+    expected = make_first_level_design_matrix(
+        late_frame_data.coords["time"].values, events=events, hrf_model="glover"
+    )
+    pd.testing.assert_frame_equal(model.design_matrices_[0], expected)
+    assert np.all(np.isfinite(model.compute_contrast("A - B").values))

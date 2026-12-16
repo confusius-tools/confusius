@@ -111,8 +111,14 @@ def make_cosine_drift_regressors(
     n_timepoints: int,
     low_cutoff: float,
     sampling_interval: float,
+    *,
+    times: np.ndarray | None = None,
 ) -> tuple[np.ndarray, list[str]]:
     """Create cosine drift regressors for high-pass filtering.
+
+    The regressors are the DCT-II basis functions up to `low_cutoff`. With `times`, the
+    basis is evaluated at `times` as a continuous function of time instead of at
+    uniformly spaced samples, which supports non-uniform sampling.
 
     Parameters
     ----------
@@ -121,7 +127,11 @@ def make_cosine_drift_regressors(
     low_cutoff : float
         Low cutoff frequency in hertz.
     sampling_interval : float
-        Sampling interval in seconds.
+        Sampling interval in seconds. With non-uniform `times`, pass the mean interval
+        `(times[-1] - times[0]) / (n_timepoints - 1)`.
+    times : (n_timepoints,) numpy.ndarray, optional
+        Sample times in seconds. If not provided, samples are assumed uniformly spaced
+        by `sampling_interval`.
 
     Returns
     -------
@@ -151,7 +161,11 @@ def make_cosine_drift_regressors(
     )
     regressors = np.ones((n_timepoints, order + 1), dtype=np.float64)
     normalizer = np.sqrt(2.0 / n_timepoints)
-    n_times = np.arange(n_timepoints, dtype=np.float64)
+    if times is None:
+        n_times = np.arange(n_timepoints, dtype=np.float64)
+    else:
+        # Fractional sample positions; equal to `arange` for uniform `times`.
+        n_times = (np.asarray(times, dtype=np.float64) - times[0]) / sampling_interval
 
     for k in range(1, order + 1):
         regressors[:, k - 1] = normalizer * np.cos(
