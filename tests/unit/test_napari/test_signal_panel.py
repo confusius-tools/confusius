@@ -86,7 +86,7 @@ def test_xaxis_combo_offers_multi_element_slider_axes(
     else:
         data = request.getfixturevalue(scan)
 
-    viewer.add_image(data.values, metadata={"xarray": data})
+    viewer.add_image(data.values, metadata={"displayed_xarray": data})
 
     qtbot.waitUntil(lambda: panel._xaxis_combo.count() > 0)
     assert _get_xaxis_choices(panel) == expected_choices
@@ -187,9 +187,9 @@ def test_layer_selection_refreshes_mouse_trace_once(
     time with the previous layer's x-axis.
     """
     data = sample_voxeldata_3dt.rename({"time": axis})
-    target = viewer.add_image(data.values, metadata={"xarray": data})
+    target = viewer.add_image(data.values, metadata={"displayed_xarray": data})
     viewer.add_image(
-        sample_voxeldata_3dt.values, metadata={"xarray": sample_voxeldata_3dt}
+        sample_voxeldata_3dt.values, metadata={"displayed_xarray": sample_voxeldata_3dt}
     )
 
     qapp.processEvents()

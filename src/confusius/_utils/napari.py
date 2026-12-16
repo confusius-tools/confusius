@@ -280,7 +280,7 @@ def build_napari_layer_data(
         world-space `scale`/`translate`, world `axis_labels`, `units` when the
         coordinates carry them, a `colormap` (from `data.attrs` for images, falling
         back to `"gray"`, or a per-label colormap for labels when available), and
-        `metadata` with the displayed (`"xarray"`) and input (`"source_xarray"`)
+        `metadata` with the displayed (`"displayed_xarray"`) and input (`"source_xarray"`)
         DataArrays. Image layers also get `rgb=False`, and labels carrying
         `roi_labels` attrs get matching `features`. `layer_type` is the napari layer
         type that was built, `"image"` or `"labels"`.
@@ -360,7 +360,10 @@ def build_napari_layer_data(
             "scale": scale,
             "translate": translate,
             "axis_labels": axis_labels,
-            "metadata": {"xarray": display_data, "source_xarray": source_data},
+            "metadata": {
+                "displayed_xarray": display_data,
+                "source_xarray": source_data,
+            },
         }
         if any(u is not None for u in all_units):
             kwargs["units"] = all_units
@@ -371,7 +374,7 @@ def build_napari_layer_data(
                 display_data = display_data.astype(np.int32)
             else:
                 # napari paints into the layer data in place. Sharing that buffer
-                # with `metadata["xarray"]` hid edits from the writers, which
+                # with `metadata["displayed_xarray"]` hid edits from the writers, which
                 # compare the two to detect them.
                 display_data = display_data.copy()
             colormap = build_direct_label_colormap(display_data)
@@ -415,7 +418,7 @@ def build_labels_layer_metadata(
     Parameters
     ----------
     metadata : dict
-        Metadata of the reference layer, holding the displayed (`"xarray"`) and,
+        Metadata of the reference layer, holding the displayed (`"displayed_xarray"`) and,
         optionally, the source (`"source_xarray"`) VoxelData arrays.
     name : str
         Name of the label maps.
@@ -425,21 +428,21 @@ def build_labels_layer_metadata(
     Returns
     -------
     dict[str, xarray.DataArray]
-        Label templates keyed `"xarray"` and `"source_xarray"`, without the time
+        Label templates keyed `"displayed_xarray"` and `"source_xarray"`, without the time
         dimension or attributes of the reference arrays. Empty when the reference
         layer has no DataArray or when the labels layer does not cover its grid.
     """
-    display = metadata.get("xarray")
+    display = metadata.get("displayed_xarray")
     if display is None:
         return {}
     templates = {
         key: _make_label_template(data, name)
         for key, data in (
-            ("xarray", display),
+            ("displayed_xarray", display),
             ("source_xarray", metadata.get("source_xarray", display)),
         )
     }
-    if templates["xarray"].shape != tuple(shape):
+    if templates["displayed_xarray"].shape != tuple(shape):
         return {}
     return templates
 
