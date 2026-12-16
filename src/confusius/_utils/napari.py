@@ -465,7 +465,7 @@ def _make_label_template(data: xr.DataArray, name: str) -> xr.DataArray:
     # Timing coordinates, such as a scalar `time` or `slice_time`, are meaningless on
     # a label map.
     data = data.drop_vars(
-        [name for name, coord in data.coords.items() if TIME_DIM in (name, *coord.dims)]
+        [key for key, coord in data.coords.items() if TIME_DIM in (key, *coord.dims)]
     )
     if TIME_DIM in data.dims:
         data = data.isel({TIME_DIM: 0})
