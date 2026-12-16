@@ -856,20 +856,13 @@ def register_volume(
         else:
             sitk_centering_transform = sitk.AffineTransform(ndim)
 
-        if initialization_mode == "center_geometry" and transform_type != "translation":
-            # CenteredTransformInitializer requires a transform with a center
-            # parameter (e.g. Euler, Affine). TranslationTransform has no center, so
-            # centering initialization is always skipped for translation.
-            sitk_centering_transform = sitk.CenteredTransformInitializer(
-                fixed_reg,
-                moving_reg,
-                sitk_centering_transform,
-                sitk.CenteredTransformInitializerFilter.GEOMETRY,
-            )
-        elif (
-            initialization_mode == "center_moments" and transform_type != "translation"
-        ):
-            if bool((fixed < 0).any()) or bool((moving < 0).any()):
+        # CenteredTransformInitializer requires a transform with a center parameter
+        # (e.g. Euler, Affine). TranslationTransform has no center, so centering
+        # initialization is always skipped for translation.
+        if initialization_mode is not None and transform_type != "translation":
+            if initialization_mode == "center_moments" and (
+                bool((fixed < 0).any()) or bool((moving < 0).any())
+            ):
                 warnings.warn(
                     "initialization='center_moments' got inputs with negative "
                     "values (e.g. data already in dB); centers of mass are then "
@@ -878,13 +871,16 @@ def register_volume(
                     UserWarning,
                     stacklevel=find_stack_level(),
                 )
-            # Moments use the unscaled images: dB scaling makes intensities
-            # non-positive, which would weight dim voxels the most (see #535).
+            # Centering uses the unscaled images: dB scaling makes intensities
+            # non-positive, which would weight dim voxels the most for moments (see
+            # #535). Thin-dimension expansion doesn't change either center.
             sitk_centering_transform = sitk.CenteredTransformInitializer(
                 fixed_sitk,
                 sitk.Cast(moving_sitk, fixed_sitk.GetPixelID()),
                 sitk_centering_transform,
-                sitk.CenteredTransformInitializerFilter.MOMENTS,
+                sitk.CenteredTransformInitializerFilter.MOMENTS
+                if initialization_mode == "center_moments"
+                else sitk.CenteredTransformInitializerFilter.GEOMETRY,
             )
 
     if affine_initialization is not None:
