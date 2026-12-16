@@ -11,7 +11,7 @@ import xarray as xr
 from qtpy.QtCore import QRegularExpression
 from qtpy.QtGui import QValidator
 from qtpy.QtWidgets import QDoubleSpinBox, QSizePolicy, QWidget
-from voxeldata.geometry import attach_voxel_to_world_index
+from voxeldata import assign_index
 
 from confusius._dims import TIME_DIM, VOXEL_DIMS, WORLD_DIMS
 
@@ -191,7 +191,7 @@ def _reconstruct_layer_dataarray(layer: Layer) -> xr.DataArray:
     # napari layers can carry per-axis units, but ConfUSIus's world space has a
     # single shared unit; use the first one a voxel axis declares.
     world_units = next((unit for unit in padded_units if unit is not None), "mm")
-    return attach_voxel_to_world_index(da, voxel_to_world, units=world_units)
+    return assign_index(da, voxel_to_world, units=world_units)
 
 
 def _is_registration_source_layer(layer: Layer) -> bool:

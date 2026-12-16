@@ -9,7 +9,6 @@ import SimpleITK as sitk
 import xarray as xr
 from numpy.testing import assert_allclose, assert_array_equal
 from scipy import ndimage
-from voxeldata.geometry import get_affine_direction_matrix, get_voxel_to_world_affine
 
 from confusius.io import load, save
 from confusius.registration import initialize_single_slice_rigid_transform
@@ -114,9 +113,7 @@ def _resample_volume_grid_kwargs(data: xr.DataArray) -> dict:
         "output_sizes": data.sizes,
         "output_spacing": data.vd.spacing,
         "output_origin": data.vd.origin,
-        "output_direction": get_affine_direction_matrix(
-            get_voxel_to_world_affine(data)
-        ),
+        "output_direction": data.vd.direction,
     }
 
 
@@ -527,7 +524,7 @@ class TestRegisterVolumeExecution:
             @ rotation
             @ _translation(*-centre)
         )
-        moving = fixed.vd.apply(displacement)
+        moving = fixed.vd.apply_affine(displacement)
 
         transforms = {}
         for name, weights in [
@@ -631,7 +628,7 @@ class TestRegisterVolumeTranslation:
         displacement = _translation(0.25, -0.13, 0.18)
 
         _, transform, diagnostics = register_volume(
-            fixed.vd.apply(displacement),
+            fixed.vd.apply_affine(displacement),
             fixed,
             transform_type="translation",
             metric="mattes_mi",
@@ -647,7 +644,7 @@ class TestRegisterVolumeTranslation:
         """resample=False still estimates the transform but returns `moving` as is."""
         fixed = make_feature_volume()
         displacement = _translation(0.25, -0.13, 0.18)
-        moving = fixed.vd.apply(displacement)
+        moving = fixed.vd.apply_affine(displacement)
 
         result, transform, _ = register_volume(
             moving,
@@ -677,7 +674,7 @@ class TestRegisterVolumeTranslation:
         """
         fixed = make_feature_volume(shape=(depth, 32, 32), spacing=(0.5, 0.1, 0.1))
         displacement = _translation(0.0, 0.2, -0.15)
-        moving = fixed.vd.apply(displacement).astype(moving_dtype)
+        moving = fixed.vd.apply_affine(displacement).astype(moving_dtype)
 
         registered, transform, _ = register_volume(
             moving,
@@ -718,12 +715,12 @@ class TestRegisterVolumeOutputMetadata:
         fixed = sample_voxeldata_2d_registration.copy()
         moving.vd.set_voxel_to_world(
             moving.vd.voxel_to_world,
-            named_affines={"world_to_lab": np.diag([2.0, 2.0, 1.0, 1.0])},
+            transforms={"lab": np.diag([2.0, 2.0, 1.0, 1.0])},
             inplace=True,
         )
         fixed.vd.set_voxel_to_world(
             fixed.vd.voxel_to_world,
-            named_affines={"world_to_lab": np.diag([3.0, 3.0, 1.0, 1.0])},
+            transforms={"lab": np.diag([3.0, 3.0, 1.0, 1.0])},
             inplace=True,
         )
 
@@ -737,8 +734,8 @@ class TestRegisterVolumeOutputMetadata:
 
         assert "registration" not in result.attrs
         assert_allclose(
-            result.vd.affines["world_to_lab"],
-            fixed.vd.affines["world_to_lab"],
+            result.vd.transforms["lab"],
+            fixed.vd.transforms["lab"],
         )
 
     @pytest.mark.parametrize(("fill_value", "expected"), [(-99.0, -99.0), (None, 2.0)])
@@ -855,7 +852,7 @@ class TestRegisterVolumeMask:
         """
         fixed = make_feature_volume(shape=(1, 32, 32), spacing=(1.0, 0.1, 0.1))
         displacement = _translation(0.0, 0.2, -0.15)
-        moving = fixed.vd.apply(displacement)
+        moving = fixed.vd.apply_affine(displacement)
         masked = fixed if mask_name == "fixed_mask" else moving
         region = np.zeros(masked.shape, dtype=bool)
         region[:, 4:28, 4:28] = True
@@ -888,7 +885,7 @@ class TestRegisterVolumeBSpline:
         assert transform.attrs["type"] == "bspline_transform"
         assert transform.attrs["order"] == 3
         assert_array_equal(transform.coords["component"].values, ["k", "j", "i"])
-        assert "bspline_initialization" not in transform.vd.affines
+        assert "bspline_initialization" not in transform.vd.transforms
 
     def test_control_grid_matches_simpleitk_initializer(self, bspline_registration):
         """Each axis's control-point grid matches SimpleITK's for the fixed geometry.
@@ -933,7 +930,7 @@ class TestRegisterVolumeBSpline:
     def test_affine_initialization_is_stored_and_applied(self, make_feature_volume):
         """An affine initialization is stored on the grid and composed on resampling."""
         fixed = make_feature_volume()
-        moving = fixed.vd.apply(_translation(0.3, -0.2, 0.25))
+        moving = fixed.vd.apply_affine(_translation(0.3, -0.2, 0.25))
         seed = _translation(0.25, -0.15, 0.2)
 
         registered, transform, diagnostics = register_volume(
@@ -946,7 +943,7 @@ class TestRegisterVolumeBSpline:
         )
 
         assert diagnostics.status == "completed"
-        assert_array_equal(transform.vd.affines["bspline_initialization"], seed)
+        assert_array_equal(transform.vd.transforms["bspline_initialization"], seed)
         result = resample_like(moving, fixed, transform)
         assert_allclose(result.values, registered.values, atol=1e-5)
 
@@ -972,7 +969,7 @@ class TestInitialization:
         if content_shift:
             moving = make_feature_volume(displacement=displacement)
         else:
-            moving = fixed.vd.apply(displacement)
+            moving = fixed.vd.apply_affine(displacement)
 
         _, transform, _ = register_volume(
             moving,
@@ -1143,10 +1140,10 @@ class TestSingleSliceInitializer:
             [np.sin(angle), np.cos(angle)],
         ]
         expected_transform = _translation(-25.0, 4.0, 7.5) @ rotation
-        moving = fixed.vd.apply(expected_transform)
+        moving = fixed.vd.apply_affine(expected_transform)
 
         initial_transform = initialize_single_slice_rigid_transform(fixed, moving)
-        seeded = moving.vd.apply(np.linalg.inv(initial_transform))
+        seeded = moving.vd.apply_affine(np.linalg.inv(initial_transform))
 
         assert_allclose(initial_transform, expected_transform, atol=1e-10)
         assert_allclose(seeded.vd.direction, fixed.vd.direction, atol=1e-10)
@@ -1171,7 +1168,7 @@ class TestSingleSliceInitializer:
 
         assert_allclose(rotation @ rotation.T, np.eye(3), atol=1e-10)
         assert_allclose(np.linalg.det(rotation), 1.0, atol=1e-10)
-        seeded = moving.vd.apply(np.linalg.inv(initial_transform))
+        seeded = moving.vd.apply_affine(np.linalg.inv(initial_transform))
         assert_allclose(seeded.vd.direction[:, 0], fixed.vd.direction[:, 0], atol=1e-10)
 
     def test_requires_single_singleton_dim(self):
@@ -1443,12 +1440,12 @@ class TestResampleLike:
         reference = sample_voxeldata_2d_registration.copy()
         moving.vd.set_voxel_to_world(
             moving.vd.voxel_to_world,
-            named_affines={"world_to_lab": np.diag([2.0, 2.0, 1.0, 1.0])},
+            transforms={"lab": np.diag([2.0, 2.0, 1.0, 1.0])},
             inplace=True,
         )
         reference.vd.set_voxel_to_world(
             reference.vd.voxel_to_world,
-            named_affines={"world_to_lab": np.diag([3.0, 3.0, 1.0, 1.0])},
+            transforms={"lab": np.diag([3.0, 3.0, 1.0, 1.0])},
             inplace=True,
         )
 
@@ -1456,23 +1453,19 @@ class TestResampleLike:
 
         assert "registration" not in result.attrs
         assert_allclose(
-            result.vd.affines["world_to_lab"],
-            reference.vd.affines["world_to_lab"],
+            result.vd.transforms["lab"],
+            reference.vd.transforms["lab"],
         )
 
     def test_inherits_reference_voxel_to_world_geometry(self):
         """resample_like output inherits reference's grid, not moving's."""
         moving = _make_single_slice()
-        reference = moving.vd.apply(_translation(100.0, 0.0, 0.0))
+        reference = moving.vd.apply_affine(_translation(100.0, 0.0, 0.0))
 
         result = resample_like(moving, reference, np.eye(4))
 
-        assert_allclose(
-            get_voxel_to_world_affine(result), get_voxel_to_world_affine(reference)
-        )
-        assert not np.allclose(
-            get_voxel_to_world_affine(result), get_voxel_to_world_affine(moving)
-        )
+        assert_allclose(result.vd.voxel_to_world, reference.vd.voxel_to_world)
+        assert not np.allclose(result.vd.voxel_to_world, moving.vd.voxel_to_world)
         assert result.coords["i"].dims == reference.coords["i"].dims
 
     def test_uses_actual_grid_of_cropped_and_strided_reference(self):

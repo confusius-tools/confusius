@@ -18,6 +18,7 @@ import xarray as xr
 from sklearn.base import BaseEstimator
 from voxeldata.extract import unmask
 
+from confusius._utils.transforms import use_transforms_like
 from confusius.glm._contrasts import Contrast
 from confusius.glm._models import OLSModel, RegressionResults
 from confusius.glm._utils import (
@@ -282,6 +283,10 @@ class SecondLevelModel(BaseEstimator):
         self.results_: RegressionResults = model.fit(Y)
         self.design_matrix_: pd.DataFrame = dm
         self._input_attrs: dict[str, object] = intersect_attrs(maps)
+
+        # Group maps carry the space transforms of all maps, which must agree.
+        for da in maps[1:]:
+            ref = use_transforms_like(ref, da, description="The maps")
 
         # _resolve_input always canonicalizes maps via canonicalize_voxeldata, so ref is
         # always VoxelData; an all-True mask on its grid lets compute_contrast

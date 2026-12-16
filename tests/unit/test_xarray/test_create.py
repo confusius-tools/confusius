@@ -46,7 +46,7 @@ from confusius.xarray import create_voxeldata
                 [0.0, 0.05, 0.25, 30.0],
                 [0.0, 0.0, 0.0, 1.0],
             ],
-            "affines": {"lab": np.diag([1.0, -1.0, 1.0, 1.0])},
+            "transforms": {"lab": np.diag([1.0, -1.0, 1.0, 1.0])},
             "units": "um",
         },
     ],
@@ -71,9 +71,9 @@ def test_create_voxeldata_without_time_or_pose_matches_generic_constructor(optio
     xr.testing.assert_identical(result, expected)
     np.testing.assert_array_equal(result.vd.voxel_to_world, expected.vd.voxel_to_world)
     assert result.vd.world_units == expected.vd.world_units
-    assert result.vd.affines.keys() == expected.vd.affines.keys()
-    for name, frame in expected.vd.affines.items():
-        np.testing.assert_array_equal(result.vd.affines[name], frame)
+    assert result.vd.transforms.keys() == expected.vd.transforms.keys()
+    for name, frame in expected.vd.transforms.items():
+        np.testing.assert_array_equal(result.vd.transforms[name], frame)
     assert np.shares_memory(result.values, values)
 
 
@@ -159,7 +159,7 @@ def test_create_voxeldata_single_timestamp_requires_duration():
     `volume_acquisition_duration` without saying how to provide it.
     """
     with pytest.raises(
-        ValueError, match="single timestamp.*`dt` or `volume_acquisition_duration`"
+        ValueError, match="Cannot infer.*`dt` or `volume_acquisition_duration`"
     ):
         create_voxeldata(
             np.zeros((1, 2, 3, 4)),
@@ -268,7 +268,7 @@ def test_create_voxeldata_pose_stacked_voxel_to_world_requires_pose_dim():
     """A pose-stacked affine without a `pose` dim in `dims` raises clearly."""
     affine = np.stack([np.eye(4), np.eye(4)])
 
-    with pytest.raises(ValueError, match="requires explicit geometry_dims"):
+    with pytest.raises(ValueError, match="needs a 'pose' dimension"):
         create_voxeldata(
             np.zeros((2, 3, 4)),
             dims=("k", "j", "i"),
@@ -281,14 +281,10 @@ def test_create_voxeldata_pose_stacked_voxel_to_world_requires_pose_dim():
     [
         {"voxel_to_world": np.eye(4)},
         {"spacing": (1.0, 1.0, 1.0)},
-        {
-            "voxel_to_world": np.stack([np.eye(4), np.eye(4)]),
-            "geometry_dims": ("run",),
-        },
     ],
 )
 def test_create_voxeldata_requires_one_affine_per_pose(geometry):
-    """A `pose` dimension must be a geometry dimension, unlike other dimensions."""
+    """A `pose` dimension must carry one affine per pose."""
     with pytest.raises(ValueError, match="Every pose must carry its own affine"):
         create_voxeldata(
             np.zeros((2, 2, 2, 3, 4)), dims=("run", "pose", "k", "j", "i"), **geometry
@@ -298,6 +294,24 @@ def test_create_voxeldata_requires_one_affine_per_pose(geometry):
 # ---------------------------------------------------------------------------
 # 4. Volumes + pose + time
 # ---------------------------------------------------------------------------
+
+
+def test_create_voxeldata_duration_ignores_offsets_between_runs():
+    """Runs started minutes apart don't make each volume minutes long."""
+    time = xr.DataArray(
+        np.arange(4)[:, None] * 0.5 + np.array([0.0, 600.0]),
+        dims=("time", "run"),
+        attrs={"units": "s"},
+    )
+
+    result = create_voxeldata(
+        np.zeros((4, 2, 1, 2, 3)),
+        dims=("time", "run", "k", "j", "i"),
+        time=time,
+        voxel_to_world=np.eye(4),
+    )
+
+    assert result.time.attrs["volume_acquisition_duration"] == pytest.approx(0.5)
 
 
 def test_create_voxeldata_accepts_2d_per_pose_time(

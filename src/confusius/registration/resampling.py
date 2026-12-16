@@ -6,15 +6,11 @@ from typing import Literal, SupportsFloat, SupportsIndex
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
-from voxeldata.affine import reindex_voxels_like
-from voxeldata.geometry import (
-    get_voxel_to_world_direction_matrix,
-    get_voxel_to_world_units,
-)
+from voxeldata import reindex_voxels_like
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
 from confusius.registration._utils import (
-    replace_named_affines,
+    replace_transforms,
     set_sitk_thread_count,
     validate_fill_value,
     voxeldata_to_sitk_image,
@@ -338,7 +334,7 @@ def resample_volume(
         attrs=attrs,
         name=str(moving.name) if moving.name is not None else None,
     )
-    return result.vd.set_world_units(get_voxel_to_world_units(moving))
+    return result.vd.set_world_units(moving.vd.world_units)
 
 
 def resample_like(
@@ -436,7 +432,7 @@ def resample_like(
             (("transform", transform), ("reference", reference))
         )
 
-    output_direction = get_voxel_to_world_direction_matrix(reference)
+    output_direction = reference.vd.direction
 
     result = resample_volume(
         moving,
@@ -456,5 +452,5 @@ def resample_like(
     # array). Adopt reference's own labels and affine so the two are directly
     # alignable by voxel label as well as by world position.
     result = reindex_voxels_like(result, reference)
-    replace_named_affines(result, reference)
+    replace_transforms(result, reference)
     return result

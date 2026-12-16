@@ -45,7 +45,7 @@ def make_attrs_zarr_safe(attrs: dict[str, Any]) -> dict[str, Any]:
     """Make attributes safe to store as Zarr attributes.
 
     Zarr stores attributes as JSON. Numpy arrays and scalars, including those nested
-    inside dicts or lists such as `.vd.affines`, are converted to native Python
+    inside dicts or lists such as `.vd.transforms`, are converted to native Python
     objects. Any remaining value that cannot be JSON-encoded (e.g. matplotlib colormap
     and normalization objects on atlas-derived data) is dropped with a warning.
 

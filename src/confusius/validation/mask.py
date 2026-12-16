@@ -1,16 +1,16 @@
 """Acquisition-aware validation layered on VoxelData's mask and label helpers."""
 
 import xarray as xr
-from voxeldata.masks import ensure_labels as ensure_generic_labels
-from voxeldata.masks import ensure_mask as ensure_generic_mask
+from voxeldata.masks import canonicalize_labels as canonicalize_generic_labels
+from voxeldata.masks import canonicalize_mask as canonicalize_generic_mask
 from voxeldata.masks import validate_labels as validate_generic_labels
 from voxeldata.masks import validate_mask as validate_generic_mask
 
 from confusius.validation.voxeldata import canonicalize_voxeldata, validate_voxeldata
 
 __all__ = [
-    "ensure_labels",
-    "ensure_mask",
+    "canonicalize_labels",
+    "canonicalize_mask",
     "validate_labels",
     "validate_mask",
 ]
@@ -22,7 +22,11 @@ def validate_mask(
     mask_name: str = "mask",
     require_exact_dims: bool = False,
 ) -> None:
-    """Validate a mask's voxel grid and ConfUSIus acquisition metadata.
+    """Validate a mask against `data` and ConfUSIus's rules.
+
+    Runs [`voxeldata.masks.validate_mask`][voxeldata.masks.validate_mask], then
+    [`validate_voxeldata`][confusius.validation.validate_voxeldata] on `mask` and
+    `data`.
 
     Parameters
     ----------
@@ -47,17 +51,18 @@ def validate_mask(
     validate_voxeldata(data, allow_extra_dims=True)
 
 
-def ensure_mask(
+def canonicalize_mask(
     mask: xr.DataArray,
     data: xr.DataArray,
     mask_name: str = "mask",
     require_exact_dims: bool = False,
     coerce_bool: bool = True,
 ) -> xr.DataArray:
-    """Canonicalize and validate a mask, including acquisition defaults.
+    """Canonicalize a mask and validate it against `data` and ConfUSIus's rules.
 
-    Geometry, binary-mask validation, alignment, and coercion belong to VoxelData.
-    ConfUSIus adds its acquisition validation and defaults before delegation.
+    Runs [`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata] on
+    `mask` and `data`, then
+    [`voxeldata.masks.canonicalize_mask`][voxeldata.masks.canonicalize_mask].
 
     Parameters
     ----------
@@ -86,7 +91,7 @@ def ensure_mask(
     """
     mask = canonicalize_voxeldata(mask, allow_extra_dims=True)
     data = canonicalize_voxeldata(data, allow_extra_dims=True)
-    return ensure_generic_mask(
+    return canonicalize_generic_mask(
         mask,
         data,
         mask_name,
@@ -100,7 +105,11 @@ def validate_labels(
     data: xr.DataArray,
     labels_name: str = "labels",
 ) -> None:
-    """Validate label geometry and ConfUSIus acquisition metadata.
+    """Validate a label map against `data` and ConfUSIus's rules.
+
+    Runs [`voxeldata.masks.validate_labels`][voxeldata.masks.validate_labels], then
+    [`validate_voxeldata`][confusius.validation.validate_voxeldata] on `labels` and
+    `data`.
 
     Parameters
     ----------
@@ -124,12 +133,16 @@ def validate_labels(
     validate_voxeldata(data, allow_extra_dims=True)
 
 
-def ensure_labels(
+def canonicalize_labels(
     labels: xr.DataArray,
     data: xr.DataArray,
     labels_name: str = "labels",
 ) -> xr.DataArray:
-    """Canonicalize and validate labels, including acquisition defaults.
+    """Canonicalize a label map and validate it against `data` and ConfUSIus's rules.
+
+    Runs [`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata] on
+    `labels` and `data`, then
+    [`voxeldata.masks.canonicalize_labels`][voxeldata.masks.canonicalize_labels].
 
     Parameters
     ----------
@@ -155,4 +168,4 @@ def ensure_labels(
     """
     labels = canonicalize_voxeldata(labels, allow_extra_dims=True)
     data = canonicalize_voxeldata(data, allow_extra_dims=True)
-    return ensure_generic_labels(labels, data, labels_name)
+    return canonicalize_generic_labels(labels, data, labels_name)

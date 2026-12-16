@@ -28,7 +28,7 @@ def downgrade(path: Path, frame_owner: str, *, atlas: bool = False) -> None:
     path : pathlib.Path
         Store to rewrite.
     frame_owner : str
-        Array receiving the legacy `attrs["affines"]` frames.
+        Array receiving the legacy `attrs["affines"]` space transforms.
     atlas : bool, default: False
         Whether to move the affine and its units from the variables to the store,
         where atlases kept them.
@@ -41,7 +41,7 @@ def downgrade(path: Path, frame_owner: str, *, atlas: bool = False) -> None:
             attrs = array.attrs.asdict()
             if "voxel_to_world" not in attrs:
                 continue
-            del attrs["voxel_to_world_named_affines"]
+            del attrs["voxel_to_world_named_transforms"]
             del attrs["voxel_to_world_geometry_dims"]
             if atlas:
                 root.attrs["voxel_to_world"] = attrs.pop("voxel_to_world")
@@ -65,24 +65,51 @@ def migrate(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runpy.run_path(str(SCRIPT), run_name="__main__")
 
 
-def test_recording_frames_are_restored(tmp_path, monkeypatch, sample_voxeldata_3d):
-    """A legacy recording loads without frames until migrated; migrating twice is safe."""
+def test_recording_frames_are_restored(
+    tmp_path, monkeypatch, capsys, sample_voxeldata_3d
+):
+    """A legacy recording loads with a warning until migrated; migrating twice is safe."""
     path = tmp_path / "recording.zarr"
     save(sample_voxeldata_3d.rename("pwd"), path)
     downgrade(path, "pwd")
-    with pytest.warns(UserWarning, match="legacy attrs\\['affines'\\]"):
-        assert load(path).vd.affines == {}
+    with pytest.warns(FutureWarning, match="migration script"):
+        np.testing.assert_array_equal(load(path).vd.transforms["lab"], FRAME)
 
     migrate(path, monkeypatch)
-    migrate(path, monkeypatch)
+    assert capsys.readouterr().out == f"Migrated pwd in {path}.\n"
+    with pytest.raises(SystemExit) as exit_info:
+        migrate(path, monkeypatch)
+    assert not exit_info.value.code
+    assert capsys.readouterr().out == f"Nothing to migrate in {path}.\n"
 
     loaded = load(path)
     assert loaded.vd.geometry_dims == ()
-    np.testing.assert_array_equal(loaded.vd.affines["world_to_lab"], FRAME)
+    np.testing.assert_array_equal(loaded.vd.transforms["lab"], FRAME)
     np.testing.assert_array_equal(
         loaded.vd.voxel_to_world, sample_voxeldata_3d.vd.voxel_to_world
     )
     np.testing.assert_array_equal(loaded.values, sample_voxeldata_3d.values)
+
+
+def test_migration_keeps_both_names_of_colliding_transforms(
+    tmp_path, monkeypatch, sample_voxeldata_3d
+):
+    """A former name whose new name is already taken is kept, not overwritten."""
+    path = tmp_path / "recording.zarr"
+    save(sample_voxeldata_3d.rename("pwd"), path)
+    downgrade(path, "pwd")
+    root = zarr.open_group(path, mode="r+", use_consolidated=False)
+    root["pwd"].attrs["affines"] = {
+        "world_to_lab": FRAME.tolist(),
+        "lab": np.eye(4).tolist(),
+    }
+    zarr.consolidate_metadata(path)
+
+    migrate(path, monkeypatch)
+
+    transforms = load(path).vd.transforms
+    np.testing.assert_array_equal(transforms["world_to_lab"], FRAME)
+    np.testing.assert_array_equal(transforms["lab"], np.eye(4))
 
 
 def test_per_pose_recording_loads_after_migration(
@@ -99,7 +126,7 @@ def test_per_pose_recording_loads_after_migration(
 
     loaded = load(path)
     assert loaded.vd.geometry_dims == ("pose",)
-    np.testing.assert_array_equal(loaded.vd.affines["world_to_lab"], FRAME)
+    np.testing.assert_array_equal(loaded.vd.transforms["lab"], FRAME)
     np.testing.assert_array_equal(
         loaded.vd.voxel_to_world, sample_voxeldata_3dt_pose.vd.voxel_to_world
     )
@@ -114,12 +141,20 @@ def test_atlas_frames_are_restored(tmp_path, monkeypatch, atlas_ds):
         load_atlas(path)
 
     migrate(path, monkeypatch)
-    migrate(path, monkeypatch)
+    with pytest.raises(SystemExit):
+        migrate(path, monkeypatch)
 
     loaded = load_atlas(path)
     assert "affines" not in loaded["annotation"].attrs
     for name in ("annotation", "template"):
-        np.testing.assert_array_equal(loaded[name].vd.affines["world_to_lab"], FRAME)
+        np.testing.assert_array_equal(loaded[name].vd.transforms["lab"], FRAME)
     np.testing.assert_array_equal(
         loaded["annotation"].values, atlas_ds["annotation"].values
     )
+
+
+def test_missing_store_argument_prints_usage(monkeypatch):
+    """Running the script without a store exits with its usage line."""
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT)])
+    with pytest.raises(SystemExit, match="Usage: python migrate_voxeldata_zarr.py"):
+        runpy.run_path(str(SCRIPT), run_name="__main__")

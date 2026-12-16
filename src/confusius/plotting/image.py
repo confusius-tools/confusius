@@ -10,16 +10,10 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
-from voxeldata.geometry import (
-    get_array_spacing,
-    get_voxel_to_world_units,
-    has_axis_aligned_voxel_to_world_index,
-    has_voxel_to_world_index,
-    require_single_geometry_affine,
-)
 
 from confusius._dims import POSE_DIM, VOXEL_DIMS, WORLD_DIMS
 from confusius._utils.atlas import build_atlas_cmap_and_norm
+from confusius._utils.geometry import has_voxel_to_world_index, require_single_geometry
 from confusius._utils.mask import select_masked_features
 from confusius._utils.plotting import (
     blend_red_cyan,
@@ -188,7 +182,7 @@ def compute_shared_slice_axis_grid_geometry(
     Mapping[Hashable, float],
     SliceAxisGrid,
 ]:
-    """Compute a `resample_volume` target grid axis-aligned to the world frame.
+    """Compute a `resample_volume` target grid axis-aligned to the world space.
 
     Forces all 3 output axes onto the global (identity) direction, so display
     cells are always rectangular -- callers pass `numpy.eye(3)` directly as
@@ -234,10 +228,9 @@ def compute_shared_slice_axis_grid_geometry(
         pose-dependent. For oblique data, also if a voxel dimension is irregularly
         spaced or the affine is singular along a world axis.
     """
-    affine = require_single_geometry_affine(
-        data, "Slice-axis-aligned resampling for display"
-    )
-    if not has_axis_aligned_voxel_to_world_index(data):
+    require_single_geometry(data, "Slice-axis-aligned resampling for display")
+    affine = data.vd.voxel_to_world
+    if not data.vd.is_axis_aligned:
         # Oblique data is resampled onto this grid, which needs regular voxel spacing
         # and a non-singular affine. Run the checks `plot_napari` runs, for a clear
         # error instead of a failure deep in the grid arithmetic or the resampling.
@@ -349,7 +342,7 @@ def _resample_to_shared_slice_axis_grid(
         axis-aligned and skipped resampling, so a later oblique volume/mask on
         the same plotter still has a grid to align its own slice axis to.
     """
-    if has_axis_aligned_voxel_to_world_index(data):
+    if data.vd.is_axis_aligned:
         if slice_axis_grid is not None:
             return data, slice_axis_grid
 
@@ -427,7 +420,7 @@ def _resample_to_planar_world_grid(
         If `data`'s spatial geometry is oblique to the world axes and would not
         collapse to a 2D plane.
     """
-    if not has_axis_aligned_voxel_to_world_index(data):
+    if not data.vd.is_axis_aligned:
         shape, _, _ = compute_oblique_axis_aligned_grid_geometry(data, WORLD_DIMS)
         if sum(size > 1 for size in shape) != 2:
             raise ValueError(
@@ -893,7 +886,7 @@ class VolumePlotter:
         extra dim (e.g. `"region"`) -- already has the whole array resampled and
         materialized upfront in `_prepare_slice_inputs`, since neither case can
         vary the voxel-to-world affine per panel (only `pose` can, see
-        `require_single_geometry_affine`). A per-pose affine stack can't be resampled
+        `require_single_geometry`). A per-pose affine stack can't be resampled
         as a whole (`resample_volume` requires a scalar affine), so `pose` is
         deferred here, per-panel, after `.isel` has collapsed each panel to its own
         single affine. `match_coordinates` matches these panels by the facet's own
@@ -1235,7 +1228,7 @@ class VolumePlotter:
 
         Resamples/materializes the whole array up front for every `slice_mode`
         except `pose`; only `pose` can vary the voxel-to-world affine per panel
-        (`require_single_geometry_affine`), so it's the only case that must wait for
+        (`require_single_geometry`), so it's the only case that must wait for
         `_resample_pose_slices_to_world_grid`'s per-panel resample after `.isel` has
         collapsed each panel to its own scalar affine.
 
@@ -1273,7 +1266,7 @@ class VolumePlotter:
         # Everything drawn by one plotter shares its axes' world coordinates: an
         # overlay or contour in other units would be placed at the wrong scale, or
         # silently fall outside the panels.
-        world_units = get_voxel_to_world_units(data)
+        world_units = data.vd.world_units
         if self._world_units is None:
             self._world_units = world_units
         elif world_units != self._world_units:
@@ -1294,7 +1287,7 @@ class VolumePlotter:
         if self.slice_mode != POSE_DIM:
             if POSE_DIM in data.dims and data.sizes[POSE_DIM] == 1:
                 data = data.squeeze(dim=POSE_DIM)
-            require_single_geometry_affine(data, f"slice_mode={self.slice_mode!r}")
+            require_single_geometry(data, f"slice_mode={self.slice_mode!r}")
 
         resolved_interpolation = (
             self._resample_interpolation if interpolation is None else interpolation
@@ -1323,7 +1316,7 @@ class VolumePlotter:
             # so the two can differ. Captured here, before materialize strips the
             # index.
             voxel_dim = VOXEL_DIMS[WORLD_DIMS.index(self.slice_mode)]
-            slice_spacing = get_array_spacing(data)[voxel_dim]
+            slice_spacing = data.vd.spacing[voxel_dim]
         elif self.slice_mode != POSE_DIM:
             # Non-pose extra dim (e.g. "region"): slicing along it never touches
             # the voxel-to-world affine (only `pose` can vary geometry), so unlike

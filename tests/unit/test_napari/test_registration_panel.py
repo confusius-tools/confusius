@@ -227,7 +227,7 @@ def _make_bspline_transform() -> xr.DataArray:
         extra_coords={"component": np.array(["k", "j", "i"], dtype=np.str_)},
         spacing=(1.0, 0.2, 0.1),
         origin=(0.0, 0.0, 0.0),
-        affines={"bspline_initialization": np.eye(4).tolist()},
+        transforms={"bspline_initialization": np.eye(4).tolist()},
         attrs={"transform_type": "bspline_transform", "order": 3},
     )
 
@@ -283,35 +283,11 @@ class TestRefreshLayers:
 
 
 class TestTransformPayloads:
-    def test_legacy_bspline_payload_warns_about_ignored_initialization(self):
-        """A payload keeping frames in legacy `attrs["affines"]` loads with a warning."""
-        transform = _make_bspline_transform().vd.set_affine(
-            "bspline_initialization", np.eye(4)
-        )
-        payload = make_bspline_transform_payload(
-            transform,
-            reference=transform.isel(component=0, drop=True),
-            source_layer_name="moving",
-            target_layer_name="fixed",
-            operation="register_volume",
-            transform_model="bspline",
-            metric="correlation",
-            diagnostics=_make_diagnostics(),
-        )
-        attrs = payload["bspline"]["attrs"]
-        attrs["affines"] = attrs.pop("voxel_to_world_named_affines")
-
-        with pytest.warns(UserWarning, match="legacy attrs\\['affines'\\]"):
-            loaded = get_bspline_transform_from_payload(payload)
-
-        assert loaded.vd.affines == {}
-        np.testing.assert_allclose(loaded.values, transform.values)
-
     def test_bspline_payload_round_trip_preserves_geometry(self, tmp_path):
         transform = _make_bspline_transform()
         init = np.eye(4)
         init[:3, 3] = [1.0, -2.0, 3.0]
-        transform = transform.vd.set_affine("bspline_initialization", init)
+        transform = transform.vd.assign_transforms(bspline_initialization=init)
         payload = make_bspline_transform_payload(
             transform,
             reference=transform.isel(component=0, drop=True),
@@ -337,8 +313,8 @@ class TestTransformPayloads:
         )
         np.testing.assert_allclose(roundtripped.values, transform.values)
         np.testing.assert_array_equal(
-            roundtripped.vd.affines["bspline_initialization"],
-            transform.vd.affines["bspline_initialization"],
+            roundtripped.vd.transforms["bspline_initialization"],
+            transform.vd.transforms["bspline_initialization"],
         )
 
 
@@ -353,7 +329,7 @@ class TestOperationMode:
         assert not registration_panel._transforms_panel.isHidden()
 
     def test_volumewise_target_radios_swap_active_input(self, registration_panel):
-        """Within-scan mode targets a reference time by default, or a fixed layer."""
+        """Motion-correction mode targets a reference time by default, or a fixed layer."""
         assert registration_panel._fixed_layer_radio.isHidden()
         assert not registration_panel._fixed_scale_combo.isHidden()
         assert registration_panel._n_jobs_row.isHidden()
@@ -391,7 +367,7 @@ class TestOperationMode:
     def test_volumewise_target_rows_are_ordered_under_moving_layer(
         self, registration_panel
     ):
-        """Within-scan rows read moving layer, reference time, then fixed layer."""
+        """Motion-correction rows read moving layer, reference time, then fixed layer."""
         registration_panel._time_series_radio.setChecked(True)
         operation_group = registration_panel._reference_time_radio.parentWidget()
         operation_layout = operation_group.layout()
@@ -424,7 +400,7 @@ class TestOperationMode:
         """The Mode row never wraps, whatever the active mode's labels are.
 
         Regression test: the mode radios used to sit in the form's shared label
-        column, so a wider within-scan label pushed them onto their own line.
+        column, so a wider motion-correction label pushed them onto their own line.
         """
 
         def _shares_a_line(first, second):
@@ -1034,8 +1010,7 @@ class TestValidation:
 
         assert not registration_panel._run_btn.isEnabled()
         assert (
-            "Within-scan registration requires"
-            in registration_panel._layer_validation.text()
+            "Motion correction requires" in registration_panel._layer_validation.text()
         )
 
     def test_within_scan_fixed_target_requires_fixed_layer(
@@ -1734,6 +1709,10 @@ class TestFinishedCallbacks:
         assert (
             layer.metadata["xarray"].attrs["registration_operation"]
             == "register_volumewise"
+        )
+        # Saving the layer writes `source_xarray`, so it must not be the preview.
+        np.testing.assert_array_equal(
+            layer.metadata["source_xarray"].values, registered.values
         )
 
     def test_unique_transform_and_result_names(self, viewer, registration_panel):

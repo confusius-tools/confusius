@@ -3,7 +3,6 @@
 from collections.abc import Sequence
 
 import xarray as xr
-from voxeldata.geometry import get_voxel_to_world_units
 
 
 def validate_matching_spatial_units(arrays: Sequence[tuple[str, xr.DataArray]]) -> None:
@@ -20,7 +19,7 @@ def validate_matching_spatial_units(arrays: Sequence[tuple[str, xr.DataArray]]) 
         If any input lacks voxel-to-world geometry, or if any two inputs disagree
         on their `.vd.world_units`.
     """
-    seen = {name: get_voxel_to_world_units(array) for name, array in arrays}
+    seen = {name: array.vd.world_units for name, array in arrays}
     if len(set(seen.values())) > 1:
         mismatch = ", ".join(f"{name}={units!r}" for name, units in seen.items())
         raise ValueError(

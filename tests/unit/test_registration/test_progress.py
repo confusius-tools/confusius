@@ -380,7 +380,7 @@ class TestRegisterVolumeShowProgress:
         shift[1, 3] = 0.1
         _, _, diagnostics = register_volume(
             singleton_registration_volume,
-            singleton_registration_volume.vd.apply(shift),
+            singleton_registration_volume.vd.apply_affine(shift),
             transform_type="translation",
             fill_value=-1.0,
             sitk_threads=1,

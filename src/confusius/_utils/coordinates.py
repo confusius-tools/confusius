@@ -6,8 +6,8 @@ from collections.abc import Mapping
 import numpy as np
 import xarray as xr
 from voxeldata.coordinates import get_coordinate_spacing_info
-from voxeldata.geometry import get_voxel_to_world_spatial_dims
 
+from confusius._dims import VOXEL_DIMS
 from confusius._utils.stack import find_stack_level
 
 
@@ -119,7 +119,7 @@ def get_dim_keyed_origin(data: xr.DataArray) -> dict[str, float]:
     from confusius._dims import WORLD_DIMS
 
     origin = data.vd.origin
-    voxel_dims = get_voxel_to_world_spatial_dims(data)
+    voxel_dims = tuple(dim for dim in VOXEL_DIMS if dim in data.dims)
     return {
         **get_coordinate_origins(data),
         **origin,

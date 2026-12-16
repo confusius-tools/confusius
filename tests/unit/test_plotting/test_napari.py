@@ -8,13 +8,9 @@ import xarray as xr
 from matplotlib.colors import BoundaryNorm, ListedColormap
 from napari.layers import Image, Labels
 from napari.utils.colormaps import DirectLabelColormap
-from voxeldata.geometry import (
-    attach_voxel_to_world_index,
-    get_voxel_to_world_affine,
-    has_axis_aligned_voxel_to_world_index,
-    has_voxel_to_world_index,
-)
+from voxeldata import assign_index
 
+from confusius._utils.geometry import has_voxel_to_world_index
 from confusius.plotting import (
     draw_napari_labels,
     extract_labels_from_layer,
@@ -71,8 +67,8 @@ class TestPlotNapari:
             npt.assert_array_equal(np.asarray(layer.data), expected.values)
             xr.testing.assert_identical(layer.metadata["source_xarray"], expected)
             npt.assert_allclose(
-                get_voxel_to_world_affine(layer.metadata["xarray"]),
-                get_voxel_to_world_affine(expected),
+                layer.metadata["xarray"].vd.voxel_to_world,
+                expected.vd.voxel_to_world,
             )
             npt.assert_allclose(
                 layer.translate, [10.0 + 0.25 * p, 1.0 + 0.4 * p, 2.0, 3.0]
@@ -112,7 +108,7 @@ class TestPlotNapari:
     ):
         """Named oblique poses are independently resampled and positioned."""
         base = sample_voxeldata_3d_oblique
-        affine = get_voxel_to_world_affine(base)
+        affine = base.vd.voxel_to_world
         translated = affine.copy()
         translated[:3, 3] += [5.0, 0.0, 0.0]
         data = create_voxeldata(
@@ -131,7 +127,7 @@ class TestPlotNapari:
             _, [reference] = plot_napari(data.isel(pose=p), viewer=make_napari_viewer())
             npt.assert_allclose(np.asarray(layer.data), np.asarray(reference.data))
             npt.assert_allclose(layer.translate, reference.translate)
-            assert has_axis_aligned_voxel_to_world_index(layer.metadata["xarray"])
+            assert layer.metadata["xarray"].vd.is_axis_aligned
         npt.assert_allclose(layers[1].translate - layers[0].translate, [5, 0, 0])
 
     def test_multipose_preserves_lazy_data(
@@ -226,8 +222,8 @@ class TestPlotNapari:
         npt.assert_allclose(layer.translate, [10.0, 20.0, 30.0], rtol=1e-5)
         # The displayed layer is actually resampled onto an axis-aligned grid,
         # unlike the sheared source data.
-        assert not has_axis_aligned_voxel_to_world_index(data)
-        assert has_axis_aligned_voxel_to_world_index(layer.metadata["xarray"])
+        assert not data.vd.is_axis_aligned
+        assert layer.metadata["xarray"].vd.is_axis_aligned
         viewer.close()
 
     def test_sheared_volume_layer_spacing_comes_from_affine(self, make_napari_viewer):
@@ -301,7 +297,7 @@ class TestPlotNapari:
         Irregular `k` labels dominating world `z` admit no single spacing, and an
         affine that maps nothing onto world `x` has zero spacing along it.
         """
-        data = attach_voxel_to_world_index(
+        data = assign_index(
             xr.DataArray(
                 np.arange(3 * 3 * 4, dtype=float).reshape(3, 3, 4),
                 dims=["k", "j", "i"],
@@ -322,7 +318,7 @@ class TestPlotNapari:
             dims=["k", "j", "i"],
             coords={"k": [0, 1], "j": [0, 1, 2], "i": [0, 1, 2, 3]},
         )
-        data = attach_voxel_to_world_index(
+        data = assign_index(
             data,
             np.diag([0.4, 0.3, 0.25, 1.0]),
         )
@@ -376,26 +372,59 @@ class TestPlotNapari:
         plot_napari(
             sample_voxeldata_3dt,
             viewer=viewer,
-            dim_order=("j", "k", "i"),
+            dim_order=("y", "z", "x"),
             show_colorbar=False,
             show_scale_bar=False,
         )
-        # all_dims = (time, k, j, i); requested = (j, k, i) → indices (2, 1, 3),
+        # all_dims = (time, k, j, i); requested = (y, z, x), i.e. (j, k, i) on the
+        # world-aligned display grid → indices (2, 1, 3),
         # prepended with the time-dim index (0).
         assert tuple(viewer.dims.order) == (0, 2, 1, 3)
         viewer.close()
 
-    def test_dim_order_mismatch_raises(self, sample_voxeldata_3dt, make_napari_viewer):
-        """`dim_order` must list every spatial dim by name."""
+    @pytest.mark.parametrize(
+        "dim_order", [("z", "y", "foo"), ("k", "j", "i"), ("z", "y"), ("z", "z", "x")]
+    )
+    def test_dim_order_mismatch_raises(
+        self, sample_voxeldata_3dt, make_napari_viewer, dim_order
+    ):
+        """`dim_order` must list every world axis once, by its world name."""
         viewer = make_napari_viewer()
-        with pytest.raises(ValueError, match="dim_order"):
+        with pytest.raises(ValueError, match="does not match the displayed axes"):
             plot_napari(
                 sample_voxeldata_3dt,
                 viewer=viewer,
-                dim_order=("k", "j", "foo"),
+                dim_order=dim_order,
                 show_colorbar=False,
                 show_scale_bar=False,
             )
+        viewer.close()
+
+    def test_dim_order_names_world_axes_of_oblique_data(self, make_napari_viewer):
+        """World names in `dim_order` select world axes, not the input's voxel axes.
+
+        Native `k` runs along world `x` here, so the input is resampled onto a
+        world-aligned grid whose native `k` runs along world `z`. Asking for `x`
+        as the slider must pick the display axis labeled `x`.
+        """
+        voxel_to_world = np.array(
+            [[0, 0, 0.1, 0], [0, 0.2, 0, 0], [0.3, 0, 0, 0], [0, 0, 0, 1.0]]
+        )
+        data = create_voxeldata(
+            np.random.default_rng(0).random((4, 5, 6)),
+            dims=("k", "j", "i"),
+            voxel_to_world=voxel_to_world,
+        )
+        viewer = make_napari_viewer()
+        _, [layer] = plot_napari(
+            data,
+            viewer=viewer,
+            dim_order=("x", "z", "y"),
+            show_colorbar=False,
+            show_scale_bar=False,
+        )
+        slider_axis = viewer.dims.order[0]
+        assert layer.axis_labels[slider_axis] == "x"
         viewer.close()
 
     def test_default_dim_order_puts_singleton_planar_axis_first(
@@ -557,9 +586,9 @@ class TestPlotNapari:
         self, sample_voxeldata_3d, make_napari_viewer
     ):
         """Irregular voxel labels warn that napari uses their median spacing."""
-        data = attach_voxel_to_world_index(
+        data = assign_index(
             sample_voxeldata_3d.assign_coords(j=[2, 3, 5, 6, 7, 9]),
-            get_voxel_to_world_affine(sample_voxeldata_3d),
+            sample_voxeldata_3d.vd.voxel_to_world,
         )
         viewer = make_napari_viewer()
         with pytest.warns(UserWarning, match="non-uniform spacing"):
@@ -747,7 +776,7 @@ class TestDrawNapariLabels:
     def test_labels_scale_translate_match_image(
         self, sample_voxeldata_3d, make_napari_viewer
     ):
-        """Labels overlay shares the image layer's world frame."""
+        """Labels overlay shares the image layer's world space."""
         viewer = make_napari_viewer()
         _, labels_layer = draw_napari_labels(
             sample_voxeldata_3d,
@@ -794,8 +823,8 @@ class TestDrawNapariLabels:
         ).reshape(3, -1)
         homogeneous = np.vstack((voxel_points, np.ones(voxel_points.shape[1])))
         display_points = np.linalg.solve(
-            get_voxel_to_world_affine(display),
-            get_voxel_to_world_affine(sample_voxeldata_3d_oblique) @ homogeneous,
+            display.vd.voxel_to_world,
+            sample_voxeldata_3d_oblique.vd.voxel_to_world @ homogeneous,
         )[:3]
         nearest = np.floor(display_points + 0.5).astype(int)
         valid = np.all(
@@ -809,8 +838,8 @@ class TestDrawNapariLabels:
                 label_map.sel(mask=label), np.where(expected == label, label, 0)
             )
         npt.assert_allclose(
-            get_voxel_to_world_affine(label_map),
-            get_voxel_to_world_affine(sample_voxeldata_3d_oblique),
+            label_map.vd.voxel_to_world,
+            sample_voxeldata_3d_oblique.vd.voxel_to_world,
         )
         viewer.close()
 
@@ -862,9 +891,7 @@ class TestExtractLabelsFromLayer:
             npt.assert_array_equal(
                 result.sel(mask=label), np.where(expected == label, label, 0)
             )
-        npt.assert_allclose(
-            get_voxel_to_world_affine(result), get_voxel_to_world_affine(reference)
-        )
+        npt.assert_allclose(result.vd.voxel_to_world, reference.vd.voxel_to_world)
         npt.assert_array_equal(result.coords["i"], reference.coords["i"])
 
     def test_labels_outside_reference_raise(self, make_napari_viewer) -> None:

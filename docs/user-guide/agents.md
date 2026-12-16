@@ -74,3 +74,6 @@ ConfUSIus also provides agent-friendly documentation:
 These resources can be used with any agent, even without skills support. The links above
 point to the latest documentation; use the version matching your installed ConfUSIus
 release.
+
+To hand a single page to an assistant, use the **Copy as Markdown** button next to its
+title.

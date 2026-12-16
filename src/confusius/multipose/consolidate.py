@@ -11,13 +11,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
-from voxeldata.geometry import (
-    attach_voxel_to_world_index,
-    convert_length_units,
-    get_voxel_to_world_affine,
-    get_voxel_to_world_spatial_dims,
-    get_voxel_to_world_units,
-)
+from voxeldata import VOXEL_DIMS, assign_index, convert_length_units
 
 from confusius._dims import WORLD_DIMS
 from confusius._utils.stack import find_stack_level
@@ -25,32 +19,32 @@ from confusius.multipose.timing import build_consolidated_time_coordinate
 from confusius.validation import canonicalize_voxeldata
 
 
-def _consolidate_named_affines(
+def _consolidate_transforms(
     affines: dict[str, npt.NDArray[np.float64]],
 ) -> dict[str, npt.NDArray[np.float64]]:
-    """Retain named world frames that are shared across the consolidated grids.
+    """Retain space transforms that are shared across the consolidated grids.
 
     Parameters
     ----------
     affines : dict[str, numpy.ndarray]
-        Input world-to-frame transforms.
+        Input space transforms, keyed by target space name.
 
     Returns
     -------
     dict[str, numpy.ndarray]
-        Shared world-to-frame transforms without a pose axis.
+        Shared space transforms without a pose axis.
 
     Raises
     ------
     ValueError
-        If a named frame varies across grids and cannot describe the merged volume.
+        If a space transform varies across grids and cannot describe the merged volume.
     """
     result = {}
     for name, affine in affines.items():
         if affine.ndim == 3:
-            if not np.allclose(affine, affine[0]):
+            if not np.allclose(affine, affine[0], atol=1e-6):
                 raise ValueError(
-                    f"Cannot consolidate pose-dependent named affine {name!r}. "
+                    f"Cannot consolidate pose-dependent space transform {name!r}. "
                     "Apply a common frame or explicitly remove this frame first."
                 )
             affine = affine[0]
@@ -134,14 +128,16 @@ def consolidate_poses(
     coordinates, which requires `da`'s primary voxel-to-world geometry to itself be
     pose-dependent (a `(npose, 4, 4)` affine stack, one affine per pose).
     This is the case for SCAN data, where lab space (a fixed scanner frame shared by
-    every pose) is the canonical world frame — see
+    every pose) is the canonical world space — see
     [`load_scan`][confusius.io.load_scan] — and for
     [`stack_poses`][confusius.multipose.stack_poses] output. If the per-pose
-    affines are identical and the probe positions are instead held by a named frame
-    in `da.vd.affines` (e.g. a stack of NIfTI DataArrays whose `world_to_qform`
+    affines are identical and the probe positions are instead held by a space transform
+    in `da.vd.transforms` (e.g. a stack of NIfTI DataArrays whose `qform`
     frames differ across poses), rebase onto that frame first with
-    [`.vd.apply`][voxeldata.accessors.VoxelDataAccessor.apply], e.g.
-    `da.vd.apply("world_to_qform")`, before calling this function.
+    [`.vd.set_world_space`][voxeldata.accessors.VoxelDataAccessor.set_world_space].
+    Transforms to the other spaces then differ across poses, so remove them with
+    [`.vd.drop_transforms`][voxeldata.accessors.VoxelDataAccessor.drop_transforms],
+    e.g. `da.vd.set_world_space("qform").vd.drop_transforms("sform")`.
 
     The swept voxel dimension is detected from `da`'s own geometry: the per-pose
     translation's dominant direction (via SVD) is matched against each voxel
@@ -161,7 +157,7 @@ def consolidate_poses(
     scan_3d = load_scan("recording.scan")       # dims: (pose, k, j, i)
     volume  = consolidate_poses(scan_3d)        # dims: (k, j, i)
 
-    scan_4d = load_scan("recording_4d.scan")    # dims: (time, pose, k, j, i)
+    scan_4d = load_scan("recording_4d.scan")    # SCAN v2 dims: (pose, time, k, j, i)
     volume  = consolidate_poses(scan_4d)        # dims: (time, k, j, i)
     ```
 
@@ -219,22 +215,15 @@ def consolidate_poses(
     if "pose" not in da.dims:
         raise ValueError("DataArray has no 'pose' dimension.")
 
-    units = get_voxel_to_world_units(da)
+    units = da.vd.world_units
     if atol is None:
         atol = float(convert_length_units(0.005, "mm", to_unit=units))
 
     # canonicalize_voxeldata above guarantees da carries a VoxelToWorldIndex, so the voxel dims
     # (and their derived world coordinates) are always available here.
-    voxel_dims = list(get_voxel_to_world_spatial_dims(da))
+    voxel_dims = [dim for dim in VOXEL_DIMS if dim in da.dims]
 
-    affine = get_voxel_to_world_affine(da)  # (npose, 4, 4) when pose-dependent.
-    if da.vd.geometry_dims != ("pose",):
-        raise ValueError(
-            "consolidate_poses requires geometry that depends on 'pose' alone, got "
-            f"geometry dimensions {da.vd.geometry_dims!r}. Select the other "
-            "geometry dimensions first."
-        )
-
+    affine = da.vd.voxel_to_world  # (npose, 4, 4) when pose-dependent.
     rotations: npt.NDArray[np.float64] = affine[:, :3, :3]  # (npose, 3, 3)
     t: npt.NDArray[np.float64] = affine[:, :3, 3]  # (npose, 3), per-pose translation.
     if not np.allclose(rotations, rotations[0], rtol=1e-6, atol=0):
@@ -317,7 +306,7 @@ def consolidate_poses(
         for dim, labels in other_labels.items()
     )
 
-    new_affines = _consolidate_named_affines(da.vd.affines)
+    new_affines = _consolidate_transforms(da.vd.transforms)
     new_attrs = dict(da.attrs)
     base_coords: dict[Hashable, Any] = {
         sweep_dim: np.arange(len(sorted_flat)),
@@ -385,7 +374,7 @@ def consolidate_poses(
                 slice_time_attrs,
             )
         coords.update(base_coords)
-        return attach_voxel_to_world_index(
+        return assign_index(
             xr.DataArray(
                 data,
                 dims=out_dims,
@@ -394,11 +383,11 @@ def consolidate_poses(
                 name=da.name,
             ),
             new_affine,
-            units=get_voxel_to_world_units(da),
-            named_affines=new_affines,
+            units=da.vd.world_units,
+            transforms=new_affines,
         )
 
-    return attach_voxel_to_world_index(
+    return assign_index(
         xr.DataArray(
             data,
             dims=out_dims,
@@ -407,6 +396,6 @@ def consolidate_poses(
             name=da.name,
         ),
         new_affine,
-        units=get_voxel_to_world_units(da),
-        named_affines=new_affines,
+        units=da.vd.world_units,
+        transforms=new_affines,
     )

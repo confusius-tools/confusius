@@ -5,8 +5,6 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
-from voxeldata.affine import restore_scalar_voxel_dims
-from voxeldata.geometry import has_axis_aligned_voxel_to_world_index
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
 
@@ -321,13 +319,13 @@ def materialize_axis_aligned_world_grid_for_display(
         `VoxelToWorldIndex` removed. Scalar-selected voxel dimensions are restored as
         singleton world dimensions.
     """
-    if not has_axis_aligned_voxel_to_world_index(data):
+    if not data.vd.is_axis_aligned:
         return data
 
     # A scalar-selected voxel dimension (e.g. after `isel(i=0)`) is restored as a
     # singleton, so that each voxel dimension maps to its own world axis. Pairing
     # the remaining dimensions with `z/y/x` by position raised.
-    data = restore_scalar_voxel_dims(data)
+    data = data.vd.canonicalize()
     voxel_dims = tuple(dim for dim in VOXEL_DIMS if dim in data.dims)
     dim_map = dict(zip(voxel_dims, WORLD_DIMS, strict=True))
     result_dims = tuple(dim_map.get(str(dim), str(dim)) for dim in data.dims)

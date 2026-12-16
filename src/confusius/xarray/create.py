@@ -9,11 +9,14 @@ import numpy as np
 import numpy.typing as npt
 import xarray as xr
 from voxeldata import create_voxeldata as create_generic_voxeldata
-from voxeldata import require_positive_finite
 
 from confusius._dims import TIME_DIM
 from confusius._utils.coordinates import get_probe_surface_origin
-from confusius._utils.timing import infer_per_pose_duration
+from confusius._utils.timing import (
+    infer_multidimensional_duration,
+    infer_per_pose_duration,
+)
+from confusius._utils.validation import require_positive_finite
 from confusius.timing import TIMING_REFERENCE_FACTORS, VolumeAcquisitionReference
 from confusius.validation.voxeldata import validate_voxeldata
 
@@ -92,8 +95,7 @@ def create_voxeldata(
     origin: Sequence[float] | None = None,
     direction: npt.ArrayLike | None = None,
     voxel_to_world: npt.ArrayLike | None = None,
-    geometry_dims: tuple[str, ...] | None = None,
-    affines: Mapping[str, npt.ArrayLike] | None = None,
+    transforms: Mapping[str, npt.ArrayLike] | None = None,
     units: str = "mm",
     name: str | None = None,
     attrs: dict[str, Any] | None = None,
@@ -123,8 +125,7 @@ def create_voxeldata(
         analysis. For sequential probe acquisitions, a 2D `(n_time, npose)` array
         supplies timestamps per pose, including when every pose has the same affine.
         Its pose axis must match the length of `pose` in `dims`. Select a pose
-        and use `.set_xindex("time")` on the resulting 1D coordinate before
-        selecting by time label.
+        before selecting by time label.
     pose : numpy.typing.ArrayLike or xarray.DataArray, optional
         Unique labels for the `pose` dimension, of any type and in any order. If
         not provided, `0, 1, ..., npose - 1` are used. Saving poses as NIfTI chunks
@@ -159,17 +160,11 @@ def create_voxeldata(
         3x3 direction matrix in world `z/y/x` row and voxel `k/j/i` column order.
     voxel_to_world : numpy.typing.ArrayLike, optional
         4x4 homogeneous affine in world `z/y/x` row and voxel `k/j/i` column order,
-        or a stack indexed by `geometry_dims`. `(npose, 4, 4)` stacks use
-        the `pose` dimension. Mutually exclusive with `spacing`, `origin`, and
-        `direction`.
-    geometry_dims : tuple[str, ...], optional
-        Ordered nonspatial dimensions indexing the affine stack. Its shape must
-        be `(*[sizes[d] for d in geometry_dims], 4, 4)`. A shared affine uses `()`.
-        A `pose` dimension must be one of them: every pose carries its own affine.
-        If not provided, 3D stacks use `("pose",)` when a `pose` dimension is present.
-        Timing dependencies are independent of geometry dependencies.
-    affines : mapping[str, numpy.typing.ArrayLike], optional
-        Named world-frame transforms stored on the VoxelData index.
+        or an `(npose, 4, 4)` stack with one affine per pose. Mutually exclusive with
+        `spacing`, `origin`, and `direction`.
+    transforms : mapping[str, numpy.typing.ArrayLike], optional
+        Space transforms stored on the VoxelData index, keyed by target space name:
+        each entry maps world space to the space named by its key.
     units : str, default: "mm"
         Physical unit shared by every derived world coordinate.
     name : str, optional
@@ -224,12 +219,12 @@ def create_voxeldata(
     coords = {} if extra_coords is None else dict(extra_coords)
     if pose is not None:
         coords["pose"] = pose
-    if (
-        geometry_dims is None
-        and voxel_to_world is not None
-        and np.ndim(voxel_to_world) == 3
-        and "pose" in dims
-    ):
+    geometry_dims = None
+    if voxel_to_world is not None and np.ndim(voxel_to_world) == 3:
+        if "pose" not in dims:
+            raise ValueError(
+                "A stack of voxel_to_world affines needs a 'pose' dimension in dims."
+            )
         geometry_dims = ("pose",)
     timing_dim = "pose"
     if (
@@ -287,7 +282,7 @@ def create_voxeldata(
         direction=direction,
         voxel_to_world=voxel_to_world,
         geometry_dims=geometry_dims,
-        affines=affines,
+        transforms=transforms,
         units=units,
         name=name,
         attrs=attrs,
@@ -311,20 +306,17 @@ def create_voxeldata(
         if duration is None:
             values = np.asarray(coord.values)
             if coord.ndim > 1:
-                values = np.asarray(coord.transpose(TIME_DIM, ...).values)
-                duration = infer_per_pose_duration(
-                    values.reshape(coord.sizes[TIME_DIM], -1), dt
-                )
+                duration = infer_multidimensional_duration(coord, dt)
             else:
                 duration = _regular_step(values) or dt
                 if duration is None:
                     duration = _representative_positive_step(values, TIME_DIM)
-        # A single timestamp has no step to infer the duration from; validation
-        # below only reported the missing attribute without saying how to set it.
-        if duration is None and coord.sizes[TIME_DIM] == 1:
+        # Validation below only reported the missing attribute without saying how to
+        # set it.
+        if duration is None:
             raise ValueError(
-                "Cannot infer the volume acquisition duration from a single "
-                "timestamp. Pass `dt` or `volume_acquisition_duration`."
+                "Cannot infer the volume acquisition duration from the timestamps. "
+                "Pass `dt` or `volume_acquisition_duration`."
             )
         if duration is not None:
             time_attrs["volume_acquisition_duration"] = require_positive_finite(

@@ -77,13 +77,18 @@ def _convert_layer_to_voxeldata(data: Any, meta: dict[str, Any]) -> xr.DataArray
     translate = list(meta.get("translate") or [0.0] * ndim)
 
     # Napari may pass pint Unit objects rather than strings. Use pint's short form
-    # (`mm`, not `millimeter`) so units round-trip unchanged through napari, and
-    # treat non-physical units ('pixel') as absent.
+    # (`mm`, not `millimeter`) so units round-trip unchanged through napari, spelling
+    # micro as `u` like the rest of ConfUSIus, and treat non-physical units ('pixel')
+    # as absent.
     raw_units = meta.get("units") or [None] * ndim
     units: list[str | None] = [
         None
         if u is None or str(u) in _NAPARI_NON_PHYSICAL_UNITS
-        else (u if isinstance(u, str) else format(u, "~"))
+        else (
+            u
+            if isinstance(u, str)
+            else format(u, "~").replace("\u00b5", "u").replace("\u03bc", "u")
+        )
         for u in raw_units
     ]
 

@@ -4,15 +4,16 @@ import numpy as np
 import pytest
 
 from confusius.validation import (
-    ensure_labels,
-    ensure_mask,
+    canonicalize_labels,
+    canonicalize_mask,
     validate_labels,
     validate_mask,
 )
 
 
 @pytest.mark.parametrize(
-    "operation", [ensure_mask, ensure_labels, validate_mask, validate_labels]
+    "operation",
+    [canonicalize_mask, canonicalize_labels, validate_mask, validate_labels],
 )
 def test_mask_validators_retain_acquisition_validation(sample_voxeldata_3dt, operation):
     """Explicit ConfUSIus validation still rejects invalid acquisition metadata."""

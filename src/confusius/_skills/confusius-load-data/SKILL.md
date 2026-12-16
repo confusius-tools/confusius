@@ -25,7 +25,7 @@ spatial calibration. Do not infer the DAT format from its extension alone. Check
 `confusius.io` for additional loaders.
 
 Zarr atlases and per-pose recordings written before ConfUSIus 0.11 fail to load, and
-other recordings holding named frames load without them, with a warning. Do not patch
+other recordings holding space transforms load without them, with a warning. Do not patch
 their metadata by hand: run the metadata migration script linked from the 0.11.0
 changelog.
 
@@ -124,9 +124,8 @@ validate_voxeldata(power)
 validate_voxeldata(seed_map)
 ```
 
-The constructor preserves leading dimension order and adds missing singleton spatial
-axes. ConfUSIus canonicalization groups extra dimensions first and preserves the
-relative order of `time` and `pose`.
+The constructor and canonicalization preserve leading dimension order and add missing
+singleton spatial axes.
 World coordinates `z/y/x` are derived from the affine, not used as dimension names.
 
 Verify array values, dimensions, timing (if present), and physical positions

@@ -91,105 +91,44 @@ events
 # %% [markdown]
 # ## Load the recordings and fix their spatial convention
 #
-# This dataset is stored with a spatial convention that differs from the [spatial
-# convention that ConfUSIus assumes](../../../user-guide/voxeldata.md#spatial-conventions)
-# (the axes are labelled differently, the depth direction is flipped, and the stored
-# world-space affine is not metric). We correct these differences so the data conform
-# to ConfUSIus's spatial convention. The collapsed `_load_and_prepare_fusi` helper
-# explains each step; otherwise, continue to the next cell.
+# This dataset doesn't follow the [spatial convention that ConfUSIus
+# assumes](../../../user-guide/voxeldata.md#spatial-conventions): its axes come in a
+# different order, depth points the other way, and its world-space affine isn't metric.
+# The collapsed `_load_and_prepare_fusi` helper converts each recording; expand it to
+# see how, or skip to the next cell.
 
 
 # %% tags=["collapse: Code for `_load_and_prepare_fusi` helper"]
 def _load_and_prepare_fusi(pwd_path: Path) -> xr.DataArray:
-    """Load fUSI data and prepare geometry for analysis and visualization.
+    """Load a recording and convert it to ConfUSIus's spatial convention.
 
-    The Khallaf et al. 2026 dataset is stored with a different spatial convention than
-    ConfUSIus. The main differences are:
+    The Khallaf et al. 2026 files store `(k, j, i)` as `(depth, elevation, lateral)`,
+    with depth pointing toward the transducer. Their `sform` affines, which ConfUSIus
+    uses by default because `sform_code` is non-zero, map to an undocumented world
+    space that isn't metric, so we load the metric `qform` instead.
 
-    - The dataset uses `(k, j, i) = (depth, elevation, lateral)` instead of `(elevation,
-      depth, lateral)`.
-    - The depth direction is toward the transducer instead of away.
-    - The files' `sform` affines target a non-metric custom world space that isn't
-      documented. Because its `sform_code` is non-zero, this affine is used to define
-      the world coordinates.
-
-    In this function, we prepare the data as follows:
-
-    1. Relabel "k" and "j" so native voxel dim `k` carries elevation and `j` carries
-       depth.
-    2. Apply the `world_to_qform` frame to have metric world coordinates.
-    3. Cyclically permute "z", "y", "x" in world space so elevation lands on `z`,
-       depth on `y`, and lateral on `x` (`world_to_qform` leaves them on `x`,
-       `z`, and `y` respectively).
-    4. Flip "x" to restore a proper (non-reflective) direction matrix.
-    5. Flip "y" to have a depth direction "away" from the transducer, and flip "z"
-       to match the atlas orientation.
-    6. Convert the world units to millimeters.
-
+    We only change the world geometry, so the array is never rebuilt and `k` still runs
+    along depth. The recordings are therefore not axis-aligned. That's fine here: we
+    only average them, register them, and resample them onto the atlas grid.
     """
     with warnings.catch_warnings():
-        # This dataset omits FrameAcquisitionDuration, which the fUSI-BIDS validator
-        # flags on load; it is irrelevant to this analysis, so we silence it.
+        # The fUSI-BIDS validator warns that this dataset lacks
+        # FrameAcquisitionDuration, which this analysis doesn't use.
         warnings.filterwarnings(
             "ignore", message="fUSI-BIDS validation warning", category=UserWarning
         )
-        da = cf.load(pwd_path)
+        da = cf.load(pwd_path, coordinate_affine="qform")
 
-    # 1. Relabel the k/j axes. Native voxel dimension names are fixed, so they cannot
-    #    be renamed on a VoxelData array; we rebuild the array instead.
-    #    `create_voxeldata` accepts `dims` in any order and transposes to canonical
-    #    order itself, so swapping the k/j *labels* is enough: the values never move.
-    relabeled_dims = tuple({"k": "j", "j": "k"}.get(dim, dim) for dim in da.dims)
-
-    # The voxel-to-world columns need the matching k/j swap, so that each relabeled
-    # axis keeps its original coefficients.
-    permute_kj = np.eye(4)
-    permute_kj[[0, 1]] = permute_kj[[1, 0]]
-    swapped_voxel_to_world = da.vd.voxel_to_world @ permute_kj
-
-    da = cf.create_voxeldata(
-        da.values,
-        dims=relabeled_dims,
-        time=da.time,
-        voxel_to_world=swapped_voxel_to_world,
-        # Relabeling voxel axes preserves the world frame and its named transforms.
-        affines=da.vd.affines,
-        units=da.vd.world_units,
-        attrs=da.attrs,
-        name=str(da.name) if da.name is not None else None,
+    # In `qform` space, elevation runs along world x, depth along z, and lateral along y
+    # (we checked this on the data). Rename them z, y, and x, then flip y so depth points
+    # away from the transducer, and flip z and x to match the atlas orientation. Each
+    # flip mirrors the data about its geometry center. Last, convert meters to
+    # millimeters, which also rescales the space transforms.
+    return (
+        da.vd.permute("xzy")
+        .vd.flip("zyx")
+        .vd.convert_world_units("mm")
     )
-
-    # 2. Apply the `world_to_qform` frame to have metric world coordinates. It is
-    #    applied in full (rotation included), since it settles which world axis
-    #    (z/y/x) each voxel axis ends up mapping to.
-    da = da.vd.apply("world_to_qform")
-
-    # 3. `world_to_qform` (checked empirically) lands elevation on world "x",
-    #    depth on world "z", and lateral on world "y" -- a 3-cycle, not a pairwise
-    #    swap. Permute rows so elevation->z, depth->y, lateral->x, matching
-    #    ConfUSIus's convention.
-    permute_zyx_cycle = np.zeros((4, 4))
-    permute_zyx_cycle[0, 2] = 1  # z <- old x (elevation)
-    permute_zyx_cycle[1, 0] = 1  # y <- old z (depth)
-    permute_zyx_cycle[2, 1] = 1  # x <- old y (lateral)
-    permute_zyx_cycle[3, 3] = 1
-    da = da.vd.apply(permute_zyx_cycle)
-
-    # 4. Flip "x" (lateral). Swapping the k/j labels in step 1 left the direction
-    #    matrix improper (det -1, a reflection); the cyclic permutation of step 3
-    #    does not change that. Mirroring one axis about the geometry center restores
-    #    a proper rotation (det +1).
-    da = da.vd.flip("x")
-
-    # 5. Flip "y" to have a depth direction "away" from the transducer, and flip "z"
-    #    to match the atlas orientation. These two mirrors together keep the
-    #    direction matrix proper.
-    da = da.vd.flip("y").vd.flip("z")
-
-    # 6. Convert the world units from meters to millimeters. Unlike
-    #    `.vd.set_world_units`, which only relabels the unit, this rescales the
-    #    affine and the named frames.
-    return da.vd.convert_world_units("mm")
 
 
 # %%
@@ -217,7 +156,7 @@ average_fusi = xr.concat([fusi.mean("time") for fusi in fusi_list], dim="extra")
 # [`fetch_brainglobe_atlas`][confusius.datasets.fetch_brainglobe_atlas] gives us the
 # Allen atlas as an `xarray.Dataset`, holding the `template`, `annotation` and
 # `hemispheres` volumes on a common grid plus an `.atlas` accessor for structure
-# queries. The template carries its scanner-to-Allen transform in `world_to_sform`.
+# queries. The template carries its scanner-to-Allen transform in `sform`.
 # Composing its inverse with the estimated registration transform maps atlas
 # coordinates back to the recording's world space.
 #
@@ -263,7 +202,7 @@ _, template_to_fusi_transform, _ = cf.registration.register_volume(
 # %%
 atlas = cf.datasets.fetch_brainglobe_atlas("allen_mouse_100um")
 atlas_to_fusi_transform = template_to_fusi_transform @ np.linalg.inv(
-    template_pepe_mariani.vd.affines["world_to_sform"]
+    template_pepe_mariani.vd.transforms["sform"]
 )
 
 resampled_average_in_atlas = cf.registration.resample_like(

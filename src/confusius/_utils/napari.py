@@ -49,7 +49,9 @@ def load_voxeldata_arrays(path: str | Path) -> dict[str, xr.DataArray]:
             dtypes = {
                 str(variable): data.dtype
                 for variable, data in stored.data_vars.items()
-                if "voxel_to_world" in data.attrs
+                # A nonlinear atlas stores its displacement field as a variable, but
+                # it isn't something to display.
+                if "voxel_to_world" in data.attrs and variable != "world_to_base"
             }
         # Images first, so that label maps such as an atlas annotation are added
         # last and drawn on top of them.
@@ -333,6 +335,11 @@ def build_napari_layer_data(
             # Keep label conversion lazy for Dask-backed data.
             if not np.issubdtype(display_data.dtype, np.integer):
                 display_data = display_data.astype(np.int32)
+            else:
+                # napari paints into the layer data in place. Sharing that buffer
+                # with `metadata["xarray"]` hid edits from the writers, which
+                # compare the two to detect them.
+                display_data = display_data.copy()
             colormap = build_direct_label_colormap(display_data)
             if colormap is not None:
                 kwargs["colormap"] = colormap

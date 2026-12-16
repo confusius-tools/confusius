@@ -260,22 +260,22 @@ class TestLoadScanGeometry:
         voxel_to_world: list[list[float]],
         world_to_probe: list[list[float]],
     ) -> None:
-        """`probeToLab` is folded into the affine and kept as `world_to_probe`."""
+        """`probeToLab` is folded into the affine and kept as the `probe` transform."""
         da = request.getfixturevalue(fixture)
 
         np.testing.assert_allclose(da.vd.voxel_to_world, voxel_to_world, atol=1e-12)
         assert da.vd.world_units == "mm"
-        assert set(da.vd.affines) == {"world_to_lab", "world_to_probe"}
-        np.testing.assert_array_equal(da.vd.affines["world_to_lab"], np.eye(4))
+        assert set(da.vd.transforms) == {"lab", "probe"}
+        np.testing.assert_array_equal(da.vd.transforms["lab"], np.eye(4))
         np.testing.assert_allclose(
-            da.vd.affines["world_to_probe"], world_to_probe, atol=1e-12
+            da.vd.transforms["probe"], world_to_probe, atol=1e-12
         )
 
     @pytest.mark.parametrize("fixture", ["scan_3d", "scan_4d"])
     def test_multipose_scan_has_one_lab_affine_per_pose(
         self, request: pytest.FixtureRequest, fixture: str
     ) -> None:
-        """Each pose keeps its own affine; `world_to_probe` refers to the first pose."""
+        """Each pose keeps its own affine; the `probe` transform refers to the first pose."""
         da = request.getfixturevalue(fixture)
         # The probe steps by 1 mm along its elevation axis between poses.
         expected = np.stack([_VOXEL_TO_PROBE] * 3)
@@ -284,9 +284,7 @@ class TestLoadScanGeometry:
         assert da.vd.geometry_dims == ("pose",)
         np.testing.assert_array_equal(da.coords["pose"].values, [0, 1, 2])
         np.testing.assert_allclose(da.vd.voxel_to_world, expected, atol=1e-12)
-        np.testing.assert_allclose(
-            da.vd.affines["world_to_probe"], np.eye(4), atol=1e-12
-        )
+        np.testing.assert_allclose(da.vd.transforms["probe"], np.eye(4), atol=1e-12)
 
     def test_acquisition_without_coronal_rotation_loads_rotated(
         self, scan_2d_path: Path
@@ -328,7 +326,7 @@ class TestLoadScanErrors:
 
 
 class TestLoadScanWithBPS:
-    """BPS sidecars and the `world_to_brain` frame they add."""
+    """BPS sidecars and the `brain` space they add."""
 
     def test_load_bps_reexpresses_lab_side_in_world_space(self, bps_path: Path) -> None:
         """`load_bps` maps brain meters to world `(z, y, x)` millimeters."""
@@ -353,7 +351,7 @@ class TestLoadScanWithBPS:
         da = load_scan(request.getfixturevalue(path_fixture), bps_path=bps_path)
 
         np.testing.assert_allclose(
-            da.vd.affines["world_to_brain"], _WORLD_TO_BRAIN, atol=1e-12
+            da.vd.transforms["brain"], _WORLD_TO_BRAIN, atol=1e-12
         )
 
     def test_voxel_brain_coordinates_match_native_iconeus_chain(
@@ -367,7 +365,7 @@ class TestLoadScanWithBPS:
 
         # ConfUSIus voxel (k, j, i) = (0, 3, 5) is the one-based Iconeus voxel
         # (lateral, elevation, depth) = (6, 1, 4).
-        brain = da.vd.affines["world_to_brain"] @ da.vd.voxel_to_world @ [0, 3, 5, 1]
+        brain = da.vd.transforms["brain"] @ da.vd.voxel_to_world @ [0, 3, 5, 1]
         expected = (
             np.linalg.inv(brain_to_lab) @ probe_to_lab @ voxels_to_probe @ [6, 1, 4, 1]
         )

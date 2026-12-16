@@ -688,8 +688,8 @@ class TestProcessIqWrappers:
         """
         probe = np.eye(4)
         probe[:3, 3] = (1, 2, 3)
-        iq = sample_voxeldata_iq_dataarray.vd.set_affine("probe", probe)
-        iq = iq.vd.set_affine("scanner", np.eye(4))
+        iq = sample_voxeldata_iq_dataarray.vd.assign_transforms(probe=probe)
+        iq = iq.vd.assign_transforms(scanner=np.eye(4))
 
         result = process(iq)
 
@@ -698,9 +698,9 @@ class TestProcessIqWrappers:
             result.vd.voxel_to_world,
             sample_voxeldata_iq_dataarray.vd.voxel_to_world,
         )
-        assert result.vd.affines.keys() == iq.vd.affines.keys()
-        for name, affine in iq.vd.affines.items():
-            assert_allclose(result.vd.affines[name], affine)
+        assert result.vd.transforms.keys() == iq.vd.transforms.keys()
+        for name, affine in iq.vd.transforms.items():
+            assert_allclose(result.vd.transforms[name], affine)
 
 
 class TestProcessIqToPowerDoppler:

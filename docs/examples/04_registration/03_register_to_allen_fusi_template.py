@@ -149,7 +149,7 @@ _ = fig.suptitle("Template (red) / recording (cyan)")
 # ## Resample the Allen atlas onto the recording's native grid
 #
 # The template is not itself expressed in Allen space, but it carries the affine
-# transform to get there in `template.vd.affines["world_to_sform"]`. Composing
+# transform to get there in `template.vd.transforms["sform"]`. Composing
 # it with the inverse of the estimated registration affine gives a single transform from
 # the recording's native coordinates directly to Allen atlas coordinates.
 #
@@ -158,7 +158,7 @@ _ = fig.suptitle("Template (red) / recording (cyan)")
 # call.
 
 # %%
-world_to_sform = template.vd.affines["world_to_sform"]
+world_to_sform = template.vd.transforms["sform"]
 subject_to_atlas = world_to_sform @ np.linalg.inv(affine)
 
 atlas = cf.datasets.fetch_brainglobe_atlas("allen_mouse_100um", check_latest=False)

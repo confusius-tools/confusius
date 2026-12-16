@@ -11,11 +11,8 @@ import dask.array as dask_array
 import numpy as np
 import numpy.testing as npt
 import pytest
+import voxeldata as vd
 import xarray as xr
-from voxeldata.geometry import (
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
-)
 
 from confusius._dims import WORLD_DIMS
 from confusius.io.loadsave import load, save
@@ -133,7 +130,7 @@ class TestSaveDispatch:
             args[0], canonicalize_voxeldata(sample_voxeldata_3d)
         )
         assert args[1] == path.resolve()
-        assert kwargs == {"mode": "w", "zarr_format": 2, "preserve_dim_order": True}
+        assert kwargs == {"mode": "w", "zarr_format": 2}
 
     @pytest.mark.parametrize("filename", ["data.zarr", "data.source.zarr"])
     def test_zarr_round_trip_is_identical(
@@ -176,9 +173,7 @@ class TestSaveDispatch:
         assert loaded.dims == da.dims
         npt.assert_array_equal(loaded.coords["pose"].values, da.coords["pose"].values)
         npt.assert_allclose(loaded.coords["z"].values, da.coords["z"].values)
-        npt.assert_allclose(
-            get_voxel_to_world_affine(loaded), get_voxel_to_world_affine(da)
-        )
+        npt.assert_allclose(loaded.vd.voxel_to_world, da.vd.voxel_to_world)
 
     @pytest.mark.parametrize("suffix", [".scan", ".nc", ".netcdf"])
     def test_unsupported_extension_raises(self, tmp_path, suffix):
@@ -191,9 +186,9 @@ class TestSaveZarrSanitizesAttrs:
     """Non-JSON-serializable attrs are handled when saving to Zarr."""
 
     def test_nested_numpy_affines_round_trip(self, tmp_path, sample_voxeldata_3d):
-        """`.vd.affines` numpy arrays survive a round-trip and reload as arrays."""
+        """`.vd.transforms` numpy arrays survive a round-trip and reload as arrays."""
         affines = {
-            "world_to_custom": np.eye(4),
+            "custom": np.eye(4),
             "translated": np.array(
                 [
                     [1.0, 0.0, 0.0, 2.0],
@@ -204,14 +199,14 @@ class TestSaveZarrSanitizesAttrs:
             ),
         }
         da = sample_voxeldata_3d.vd.set_voxel_to_world(
-            sample_voxeldata_3d.vd.voxel_to_world, named_affines=affines
+            sample_voxeldata_3d.vd.voxel_to_world, transforms=affines
         )
         path = tmp_path / "affines.zarr"
         save(da, path)
 
         loaded = load(path)
         for key, expected in affines.items():
-            restored = loaded.vd.affines[key]
+            restored = loaded.vd.transforms[key]
             assert isinstance(restored, np.ndarray)
             npt.assert_array_equal(restored, expected)
 
@@ -285,8 +280,8 @@ class TestLoadZarr:
         path = tmp_path / "data.zarr"
         variables = {}
         for da in (power, iq):
-            voxel_to_world = get_voxel_to_world_affine(da)
-            units = get_voxel_to_world_units(da)
+            voxel_to_world = da.vd.voxel_to_world
+            units = da.vd.world_units
             da = da.drop_vars(WORLD_DIMS)
             da.attrs = {
                 **da.attrs,
@@ -303,9 +298,7 @@ class TestLoadZarr:
         path = tmp_path / "data.zarr"
         with patch("voxeldata.load_array", return_value=sample_voxeldata_3d) as mock:
             result = load(path, variable="power", chunks=chunks)
-        mock.assert_called_once_with(
-            path.resolve(), variable="power", chunks=chunks, preserve_dim_order=True
-        )
+        mock.assert_called_once_with(path.resolve(), variable="power", chunks=chunks)
         assert result is sample_voxeldata_3d
 
     def test_zarr_default_remains_dask_backed(self, single_var_zarr):
@@ -314,18 +307,22 @@ class TestLoadZarr:
             assert isinstance(result.data, dask_array.Array)
             npt.assert_array_equal(result.compute(), np.zeros((4, 3, 2)))
 
-    def test_zarr_warns_about_legacy_named_affines(self, tmp_path, sample_voxeldata_3d):
-        """Frames left in the legacy `attrs["affines"]` format are flagged, not read."""
+    def test_zarr_reads_legacy_affines_attr(self, tmp_path, sample_voxeldata_3d):
+        """Transforms in the legacy `attrs["affines"]` format load onto the index."""
+        brain = np.diag([2.0, 2.0, 2.0, 1.0])
         path = tmp_path / "legacy.zarr"
         legacy = sample_voxeldata_3d.assign_attrs(
-            affines={"world_to_brain": np.eye(4).tolist()}
+            affines={"world_to_brain": brain.tolist()}
         )
-        save(legacy, path)
+        # Bypass ConfUSIus, which would migrate the transforms before saving.
+        vd.save(legacy, path)
 
-        with pytest.warns(UserWarning, match="legacy attrs\\['affines'\\]"):
+        with pytest.warns(FutureWarning, match="migration script"):
             loaded = load(path)
 
-        assert loaded.vd.affines == {}
+        assert "affines" not in loaded.attrs
+        assert list(loaded.vd.transforms) == ["brain"]
+        np.testing.assert_array_equal(loaded.vd.transforms["brain"], brain)
 
     def test_zarr_backend_indexing_can_be_requested(self, single_var_zarr):
         """Explicit chunks=None opts into backend indexing instead of Dask."""
@@ -339,10 +336,12 @@ class TestLoadZarr:
         assert isinstance(result, xr.DataArray)
         assert result.name == "iq"
 
-    def test_zarr_multiple_variables_require_selection(self, multi_var_zarr):
-        """Ambiguous datasets use VoxelData's explicit-variable requirement."""
-        with pytest.raises(ValueError, match="Specify variable"):
-            load(multi_var_zarr)
+    def test_zarr_multiple_variables_load_first_with_deprecation(self, multi_var_zarr):
+        """Omitting variable= loads the first variable, warning until 0.12.0."""
+        with pytest.warns(FutureWarning, match="0.12.0"):
+            result = load(multi_var_zarr)
+        first = str(next(iter(xr.open_zarr(multi_var_zarr).data_vars)))
+        xr.testing.assert_identical(result, load(multi_var_zarr, variable=first))
 
     def test_zarr_named_variable(self, multi_var_zarr):
         """variable='iq' returns the iq DataArray, not its sibling."""

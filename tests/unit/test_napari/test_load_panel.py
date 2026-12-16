@@ -98,6 +98,25 @@ def test_load_adds_one_layer_per_stored_variable_in_world_space(
     npt.assert_array_equal(image.data, sample_voxeldata_3d.values)
 
 
+def test_atlas_displacement_field_is_not_loaded(
+    data_panel, viewer, qtbot, tmp_path, sample_voxeldata_3d
+):
+    """A nonlinear atlas's `world_to_base` field isn't added as a layer."""
+    path = tmp_path / "atlas.zarr"
+    voxeldata.save(
+        xr.Dataset(
+            {"template": sample_voxeldata_3d, "world_to_base": sample_voxeldata_3d}
+        ),
+        path,
+    )
+
+    data_panel._path_edit.setText(str(path))
+    data_panel._load_btn.click()
+    qtbot.waitUntil(data_panel._path_edit.isEnabled, timeout=10_000)
+
+    assert [layer.name for layer in viewer.layers] == ["atlas.zarr"]
+
+
 def test_failed_load_reports_error_and_unlocks_panel(
     data_panel, viewer, qtbot, tmp_path, errors
 ):

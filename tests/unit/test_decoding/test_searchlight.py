@@ -162,7 +162,7 @@ def test_scores_carry_mask_geometry_and_input_affines(decoding_volume, full_mask
     """`scores_` is a spatial map on the mask grid that keeps the input's affines."""
     y = rng.standard_normal(decoding_volume.sizes["time"])
     affine = np.diag([0.2, 0.2, 1.0, 1.0])
-    data = decoding_volume.vd.set_affine("world_to_brain", affine)
+    data = decoding_volume.vd.assign_transforms(brain=affine)
 
     searchlight = SearchLight(mask=full_mask, estimator=Ridge(), radius=0.25, cv=3).fit(
         data, y
@@ -173,9 +173,7 @@ def test_scores_carry_mask_geometry_and_input_affines(decoding_volume, full_mask
         np.testing.assert_array_equal(
             searchlight.scores_.coords[name], decoding_volume.coords[name]
         )
-    np.testing.assert_array_equal(
-        searchlight.scores_.vd.affines["world_to_brain"], affine
-    )
+    np.testing.assert_array_equal(searchlight.scores_.vd.transforms["brain"], affine)
     # The score map describes the score, not the input signal.
     assert searchlight.scores_.attrs["long_name"] == "Searchlight CV score"
 
@@ -259,7 +257,7 @@ def test_single_slice_volume(decoding_volume, rng):
 def test_raises_without_voxel_to_world_index(decoding_volume, rng):
     """A mask without a VoxelToWorldIndex is rejected, not silently used.
 
-    Its k/j/i coordinate values match decoding_volume's exactly, so `ensure_mask`
+    Its k/j/i coordinate values match decoding_volume's exactly, so `canonicalize_mask`
     alone would accept it; only the explicit index check catches this. A mask like
     this would otherwise silently make `radius` mean voxel indices instead of world
     coordinates, which is anisotropic.

@@ -10,11 +10,7 @@ import numpy as np
 import numpy.testing as npt
 import pytest
 import xarray as xr
-from voxeldata.geometry import (
-    attach_voxel_to_world_index,
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
-)
+from voxeldata import assign_index
 
 from confusius.plotting import (
     VolumePlotter,
@@ -885,7 +881,7 @@ class TestVolumePlotterAddVolume:
         self, matplotlib_pyplot, k, affine, message
     ):
         """Oblique data without a regular, non-singular grid gets a clear error."""
-        data = attach_voxel_to_world_index(
+        data = assign_index(
             xr.DataArray(
                 np.zeros((len(k), 3, 4)),
                 dims=["k", "j", "i"],
@@ -901,7 +897,7 @@ class TestVolumePlotterAddVolume:
         self, matplotlib_pyplot
     ):
         """Irregular slice positions are fine when nothing needs resampling."""
-        data = attach_voxel_to_world_index(
+        data = assign_index(
             xr.DataArray(
                 np.arange(3 * 3 * 4.0).reshape(3, 3, 4),
                 dims=["k", "j", "i"],
@@ -994,7 +990,7 @@ class TestVolumePlotterAddVolume:
         self, sample_voxeldata_3d, matplotlib_pyplot
     ):
         """World-coordinate overlays resample onto the first plotted world grid."""
-        overlay = attach_voxel_to_world_index(
+        overlay = assign_index(
             sample_voxeldata_3d.copy().assign_coords(
                 k=np.arange(sample_voxeldata_3d.sizes["k"]),
                 j=np.arange(sample_voxeldata_3d.sizes["j"]),
@@ -1008,7 +1004,7 @@ class TestVolumePlotterAddVolume:
                     [0.0, 0.0, 0.0, 1.0],
                 ]
             ),
-            units=get_voxel_to_world_units(sample_voxeldata_3d),
+            units=sample_voxeldata_3d.vd.world_units,
         )
         z_coords = list(_world_coord_1d(sample_voxeldata_3d, "z")[:2])
 
@@ -1095,9 +1091,9 @@ class TestVolumePlotterAddVolume:
         self, sample_voxeldata_3d, matplotlib_pyplot
     ):
         """An alpha array on a world grid shifted from data's is rejected."""
-        affine = get_voxel_to_world_affine(sample_voxeldata_3d).copy()
+        affine = sample_voxeldata_3d.vd.voxel_to_world.copy()
         affine[2, 3] += 1.0
-        alpha = attach_voxel_to_world_index(sample_voxeldata_3d.copy(), affine)
+        alpha = assign_index(sample_voxeldata_3d.copy(), affine)
         with pytest.raises(ValueError, match="does not match"):
             VolumePlotter(slice_mode="z").add_volume(
                 sample_voxeldata_3d, match_coordinates=False, alpha=alpha

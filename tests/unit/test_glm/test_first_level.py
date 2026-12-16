@@ -359,20 +359,35 @@ class TestFirstLevelModelFit:
         )
         np.testing.assert_array_equal(masked.where(~mask, 0.0).values, 0.0)
 
-    def test_fit_with_frameless_mask_keeps_data_named_affines(self, fusi_data, events):
-        """Contrast maps keep the data's named frames when the mask carries none."""
+    def test_fit_with_mask_without_transforms_keeps_data_transforms(
+        self, fusi_data, events
+    ):
+        """Contrast maps keep the data's space transforms when the mask carries none."""
         frame = np.eye(4)
         frame[:3, 3] = [1.0, 2.0, 3.0]
-        data = fusi_data.vd.set_affine("world_to_brain", frame)
+        data = fusi_data.vd.assign_transforms(brain=frame)
         mask = xr.ones_like(fusi_data.isel(time=0, drop=True), dtype=bool)
-        assert mask.vd.affines == {}
+        assert mask.vd.transforms == {}
 
         model = FirstLevelModel(noise_model="ols", mask=mask)
         model.fit(data, events=events)
         z_map = model.compute_contrast("A")
 
-        assert list(z_map.vd.affines) == ["world_to_brain"]
-        assert_allclose(z_map.vd.affines["world_to_brain"], frame)
+        assert list(z_map.vd.transforms) == ["brain"]
+        assert_allclose(z_map.vd.transforms["brain"], frame)
+
+    def test_fit_runs_with_different_transforms_raises(self, fusi_data, events):
+        """Runs registered separately can't share one set of contrast maps."""
+        frame = np.eye(4)
+        frame[:3, 3] = [1.0, 2.0, 3.0]
+        runs = [
+            fusi_data.vd.assign_transforms(brain=np.eye(4)),
+            fusi_data.vd.assign_transforms(brain=frame),
+        ]
+
+        model = FirstLevelModel(noise_model="ols")
+        with pytest.raises(ValueError, match=r"runs have different space transforms"):
+            model.fit(runs, events=[events, events])
 
     def test_intersect_attrs_propagated_across_runs(self, fusi_data, events):
         """Attributes equal across all runs propagate to the contrast map."""

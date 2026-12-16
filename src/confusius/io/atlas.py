@@ -224,7 +224,8 @@ def save_atlas(ds: xr.Dataset, path: str | Path, **kwargs: Any) -> None:
         supported.
     **kwargs
         Additional keyword arguments forwarded to
-        [`xarray.Dataset.to_zarr`][xarray.Dataset.to_zarr] by VoxelData's `save`.
+        [`xarray.Dataset.to_zarr`][xarray.Dataset.to_zarr] by
+        [`voxeldata.io.save`][voxeldata.io.save].
 
     Returns
     -------
@@ -271,6 +272,17 @@ def save_atlas(ds: xr.Dataset, path: str | Path, **kwargs: Any) -> None:
     # numpy affine is left in attrs and JSON-encoded like any other array on save.
     world_to_base = to_save.attrs.get("world_to_base")
     if isinstance(world_to_base, xr.DataArray):
+        # Saving aligns the field with the atlas by voxel labels, which would fill a
+        # field on another grid with NaN.
+        template = to_save["template"]
+        if any(
+            world_to_base.sizes.get(dim) != template.sizes[dim] for dim in template.dims
+        ) or not np.allclose(
+            world_to_base.vd.voxel_to_world, template.vd.voxel_to_world
+        ):
+            raise ValueError(
+                "The world_to_base displacement field must lie on the atlas grid."
+            )
         to_save = to_save.assign(world_to_base=world_to_base)
         to_save.attrs = {k: v for k, v in to_save.attrs.items() if k != "world_to_base"}
 
@@ -282,7 +294,7 @@ def save_atlas(ds: xr.Dataset, path: str | Path, **kwargs: Any) -> None:
         to_save = to_save.assign_coords(component=np.arange(to_save.sizes["component"]))
 
     # An atlas is a VoxelData Dataset: its variables share one grid, so VoxelData
-    # stores the geometry and named frames as metadata on each of them rather than as
+    # stores the geometry and space transforms as metadata on each of them rather than as
     # dense z/y/x coordinate arrays, and converts numpy-valued attributes (such as an
     # affine `world_to_base`) to JSON. Write the store first (the path must not exist
     # yet), then copy the mesh files into its meshes/ subdirectory.
@@ -313,7 +325,8 @@ def load_atlas(path: str | Path, **kwargs: Any) -> xr.Dataset:
         Path to the Zarr store; must end with the `.zarr` suffix.
     **kwargs
         Additional keyword arguments forwarded to
-        [`xarray.open_zarr`][xarray.open_zarr] by VoxelData's `load_dataset`.
+        [`xarray.open_zarr`][xarray.open_zarr] by
+        [`voxeldata.io.load_dataset`][voxeldata.io.load_dataset].
 
     Returns
     -------

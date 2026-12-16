@@ -72,11 +72,12 @@ stat.attrs["long_name"] = "t statistic"
 # In this file, the `qform` points to the probe space. In that space, the imaging
 # plane is aligned with the `x` and `y` axes, which makes the cluster coordinates easy
 # to read. Thus we move the world coordinates to that space with
-# [`vd.apply`][voxeldata.accessors.VoxelDataAccessor.apply]. Then we set `sform_code`
-# to 0, and [`convert_to_nifti`][confusius.io.convert_to_nifti] writes only the `qform`.
+# [`.vd.set_world_space`][voxeldata.accessors.VoxelDataAccessor.set_world_space].
+# Then we set `sform_code` to 0, and
+# [`convert_to_nifti`][confusius.io.convert_to_nifti] writes only the `qform`.
 
 # %%
-stat = stat.vd.apply("world_to_qform")
+stat = stat.vd.set_world_space("qform")
 stat.attrs["sform_code"] = 0
 
 img, metadata = stat.fusi.to_nifti()

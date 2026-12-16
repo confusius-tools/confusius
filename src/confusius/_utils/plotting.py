@@ -7,14 +7,9 @@ from typing import Literal
 import numpy as np
 import xarray as xr
 from numpy.typing import NDArray
-from voxeldata.geometry import (
-    get_array_spacing,
-    has_axis_aligned_voxel_to_world_index,
-    has_voxel_to_world_index,
-    require_single_geometry_affine,
-)
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
+from confusius._utils.geometry import has_voxel_to_world_index, require_single_geometry
 from confusius._utils.stack import find_stack_level
 from confusius.validation import canonicalize_voxeldata
 
@@ -189,7 +184,7 @@ def compute_oblique_axis_aligned_grid_geometry(
     per-row "look at the raw affine row and pick the largest-magnitude voxel
     column" heuristic, which had a real bug: a spatial dim already squeezed to a
     scalar coordinate was silently dropped from consideration (its column removed
-    from the linear block, per `get_voxel_to_world_affine`'s docstring, rather than
+    from the linear block, per `.vd.voxel_to_world`'s docstring, rather than
     the whole 3-column matrix always being used regardless of array shape), so a
     single-slice panel's predicted resample shape depended on whether the caller
     happened to squeeze it before or after handing it here. `canonicalize_voxeldata`
@@ -204,16 +199,15 @@ def compute_oblique_axis_aligned_grid_geometry(
     # regardless of which one QR picks as dominant for a given world axis, so an
     # irregularly spaced dim anywhere still breaks it downstream with an opaque
     # error. Check all 3 up front for a clear message instead.
-    for voxel_dim, voxel_spacing in get_array_spacing(data).items():
+    for voxel_dim, voxel_spacing in data.vd.spacing.items():
         if voxel_spacing is None:
             raise ValueError(
                 f"Cannot resample onto an axis-aligned world grid: voxel "
                 f"dimension {voxel_dim!r} has no well-defined spacing "
                 "(irregularly spaced coordinates)."
             )
-    affine = require_single_geometry_affine(
-        data, "Computing axis-aligned grid geometry"
-    )
+    require_single_geometry(data, "Computing axis-aligned grid geometry")
+    affine = data.vd.voxel_to_world
     linear = affine[:3, :3]
     row_to_axis, axis_spacing = qr_axis_spacing(linear)
 
@@ -268,9 +262,7 @@ def resample_to_axis_aligned_world_grid(
         Axis-aligned world-grid VoxelData array when `data` has
         voxel-to-world geometry; otherwise the original input.
     """
-    if not has_voxel_to_world_index(data) or has_axis_aligned_voxel_to_world_index(
-        data
-    ):
+    if not has_voxel_to_world_index(data) or data.vd.is_axis_aligned:
         return data
 
     from confusius.registration import resample_volume
@@ -281,10 +273,10 @@ def resample_to_axis_aligned_world_grid(
     # representative per-axis spacing therefore can't come from
     # `np.diff(values)` (which would default to differencing along the last
     # voxel axis, regardless of which world axis `dim` actually corresponds
-    # to). require_single_geometry_affine is still called for its validation side
+    # to). require_single_geometry is still called for its validation side
     # effect: rejecting pose-stacked data before attempting to resample it onto
     # one axis-aligned grid.
-    require_single_geometry_affine(
+    require_single_geometry(
         data, "Resampling to an axis-aligned world grid for display"
     )
 

@@ -14,12 +14,8 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import napari
 import numpy as np
 import xarray as xr
-from voxeldata.geometry import (
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
-)
 
-from confusius._dims import CORE_DIMS, POSE_DIM, TIME_DIM, WORLD_DIMS
+from confusius._dims import CORE_DIMS, POSE_DIM, TIME_DIM, VOXEL_DIMS, WORLD_DIMS
 from confusius._utils.napari import (
     build_napari_layer_data,
     get_napari_layer_geometry,
@@ -53,9 +49,9 @@ def _add_layer(
     show_colorbar : bool
         Whether to show the colorbar. Only applies to image layers.
     dim_order : tuple[str, ...], optional
-        Dimension ordering for the spatial axes. If not provided, singleton spatial
-        dimensions are placed first so the canvas always shows the two axes that
-        actually vary.
+        Dimension ordering for the spatial axes, given as world axis names
+        (`z`/`y`/`x`). If not provided, singleton spatial dimensions are placed
+        first so the canvas always shows the two axes that actually vary.
     layer_kwargs : dict[str, Any]
         Caller-provided keyword arguments for the layer creation method. They take
         precedence over the built ones and are not modified.
@@ -70,7 +66,8 @@ def _add_layer(
     Raises
     ------
     ValueError
-        If `dim_order` does not match the layer's spatial dimensions.
+        If `dim_order` does not list every world axis (and every other non-time
+        dimension) exactly once.
     """
     plot_data, built_kwargs, resolved_layer_type = built_layer
     layer_kwargs = dict(layer_kwargs)
@@ -81,12 +78,19 @@ def _add_layer(
     spatial_dims = [d for d in all_dims if d != time_dim]
 
     if dim_order is not None:
-        if set(dim_order) != set(spatial_dims):
+        # The display grid is world-aligned (see build_napari_layer_data), so its
+        # native dims k/j/i run along world z/y/x.
+        world_to_voxel = dict(zip(WORLD_DIMS, VOXEL_DIMS, strict=True))
+        expected = [
+            dict(zip(VOXEL_DIMS, WORLD_DIMS, strict=True)).get(d, d)
+            for d in spatial_dims
+        ]
+        if len(dim_order) != len(spatial_dims) or set(dim_order) != set(expected):
             raise ValueError(
-                f"dim_order {dim_order} does not match spatial dimensions "
-                f"{spatial_dims}. Ensure 'dim_order' contains all spatial "
-                "dimension names."
+                f"dim_order {tuple(dim_order)} does not match the displayed axes "
+                f"{tuple(expected)}."
             )
+        dim_order = tuple(world_to_voxel.get(d, d) for d in dim_order)
     else:
         # Planar data has one or more singleton spatial dims (e.g. the elevation
         # axis of a single-slice acquisition). Default to displaying those as
@@ -149,7 +153,7 @@ def plot_napari(
     ----------
     data : xarray.DataArray
         Input data array to visualize. Must carry a `VoxelToWorldIndex` (native
-        voxel dimensions `(..., time, pose, k, j, i)` deriving world `z/y/x`
+        voxel dimensions `(..., k, j, i)` deriving world `z/y/x`
         coordinates). Use `dim_order` to specify a different displayed spatial
         ordering. Can be image data or label/mask data (e.g., ROIs, segmentations).
         Arrays with a `pose` dimension are split into one layer per pose, each
@@ -160,11 +164,10 @@ def plot_napari(
         Whether to show the scale bar.
     dim_order : tuple[str, ...], optional
         Dimension ordering for the spatial axes (last three dimensions), given as
-        the array's voxel dimension names, e.g. `("j", "k", "i")`. If not
+        world axis names, e.g. `("y", "z", "x")` to slice along depth. If not
         provided, singleton spatial dimensions (e.g. the elevation axis of a
         single-slice acquisition) are placed first so the canvas always shows the
-        two axes that actually vary; otherwise the dimensions' native ordering in
-        `data` is used.
+        two axes that actually vary; otherwise the `(z, y, x)` order is used.
     viewer : napari.Viewer, optional
         Existing napari viewer to add the layer to. If not provided, a new viewer
         is created.
@@ -235,7 +238,7 @@ def plot_napari(
     >>> viewer, layers = plot_napari(data, contrast_limits=(0, 100))
 
     >>> # Different dimension ordering (e.g., depth, elevation, lateral)
-    >>> viewer, layers = plot_napari(data, dim_order=("j", "k", "i"))
+    >>> viewer, layers = plot_napari(data, dim_order=("y", "z", "x"))
 
     >>> # Add a second dataset as a new layer in an existing viewer
     >>> viewer, layers = plot_napari(data1)
@@ -334,7 +337,7 @@ def draw_napari_labels(
     to the original grid. Thin regions and boundaries can change in this round trip.
     Prefer drawing in an existing axis-aligned acquisition/scanner frame when
     available. A known world-space transform can be applied with
-    [`.vd.apply`][voxeldata.accessors.VoxelDataAccessor.apply] without
+    [`.vd.apply_affine`][voxeldata.accessors.VoxelDataAccessor.apply_affine] without
     resampling voxels; labels must be transformed consistently when changing frames.
 
     Examples
@@ -484,8 +487,8 @@ def extract_labels_from_layer(
             pose=display_data.coords.get(POSE_DIM)
             if POSE_DIM in display_dims
             else None,
-            voxel_to_world=get_voxel_to_world_affine(display_data),
-            units=get_voxel_to_world_units(display_data),
+            voxel_to_world=display_data.vd.voxel_to_world,
+            units=display_data.vd.world_units,
         )
         label_array = resample_like(
             painted, data, np.eye(4), interpolation="nearest", fill_value=0
@@ -535,8 +538,8 @@ def extract_labels_from_layer(
         k=data.coords.get("k") if "k" in spatial_dims else None,
         j=data.coords.get("j") if "j" in spatial_dims else None,
         i=data.coords.get("i") if "i" in spatial_dims else None,
-        voxel_to_world=get_voxel_to_world_affine(data),
-        units=get_voxel_to_world_units(data),
+        voxel_to_world=data.vd.voxel_to_world,
+        units=data.vd.world_units,
         attrs={
             "long_name": "Drawn label map",
             "labels_layer_name": labels_layer.name,

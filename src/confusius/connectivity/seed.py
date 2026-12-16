@@ -10,6 +10,7 @@ from matplotlib.colors import Normalize
 from sklearn.base import BaseEstimator
 from voxeldata.extract import extract_with_labels, extract_with_mask, unmask
 
+from confusius._utils.transforms import use_transforms_like
 from confusius.signal import clean
 from confusius.validation import (
     canonicalize_voxeldata,
@@ -290,6 +291,9 @@ class SeedBasedMaps(BaseEstimator):
                 self.mask, allow_pose=False, allow_extra_dims=False
             )
             validate_mask(self.mask, X, "mask")
+            # unmask takes space transforms from the mask; a mask built without them
+            # must not strip the data's from the maps.
+            reconstruction_mask = use_transforms_like(self.mask, X)
 
         if self.mask is not None:
             X_masked = extract_with_mask(X, self.mask)
@@ -332,7 +336,7 @@ class SeedBasedMaps(BaseEstimator):
 
         maps_masked = _compute_correlation_maps(X_for_corr, extracted)
         maps = (
-            unmask(maps_masked, self.mask, fill_value=0.0)
+            unmask(maps_masked, reconstruction_mask, fill_value=0.0)
             if self.mask is not None
             else maps_masked
         )
@@ -373,8 +377,12 @@ def _extract_with_labels_from_masked_space(
             f"extraction. Expected {spatial_dims}, got {labels_spatial_dims}."
         )
 
+    # `fit` checked both grids; the plain variable skips alignment, which requires
+    # identical space transforms.
     if "mask" in labels.dims:
-        labels_masked = labels.where(mask, other=0).transpose("mask", *spatial_dims)
+        labels_masked = labels.where(mask.variable, other=0).transpose(
+            "mask", *spatial_dims
+        )
         labels_masked = labels_masked.stack(space=list(spatial_dims))
         labels_masked = labels_masked.sel(space=data.coords["space"])
 
@@ -392,7 +400,7 @@ def _extract_with_labels_from_masked_space(
             .transpose("time", "region")
         )
 
-    labels_masked = labels.where(mask, other=0).transpose(*spatial_dims)
+    labels_masked = labels.where(mask.variable, other=0).transpose(*spatial_dims)
     labels_masked = labels_masked.stack(space=list(spatial_dims))
     labels_masked = labels_masked.sel(space=data.coords["space"])
 

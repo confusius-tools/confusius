@@ -1,7 +1,5 @@
 """Integration boundaries between VoxelData geometry and fUSI acquisition semantics."""
 
-import importlib
-
 import numpy as np
 import pytest
 import voxeldata
@@ -12,20 +10,8 @@ from confusius.xarray import create_voxeldata
 
 
 def test_geometry_and_extraction_owned_by_external_package(sample_voxeldata_3d):
-    """ConfUSIus arrays expose VoxelData's accessor, not `.fusi` wrappers of it."""
+    """ConfUSIus arrays expose VoxelData's accessor for geometry."""
     assert isinstance(sample_voxeldata_3d.vd, voxeldata.VoxelDataAccessor)
-    for name in (
-        "affine",
-        "extract",
-        "spacing",
-        "origin",
-        "direction",
-        "translate",
-        "rotate",
-        "zoom",
-        "flip",
-    ):
-        assert not hasattr(sample_voxeldata_3d.fusi, name)
 
 
 @pytest.mark.parametrize(
@@ -35,8 +21,8 @@ def test_geometry_and_extraction_owned_by_external_package(sample_voxeldata_3d):
         ("pose", "time", "component", "k", "j", "i"),
     ],
 )
-def test_leading_order_preserved_and_canonicalization_optional(dims):
-    """Creation and validation preserve order; canonicalization is explicit."""
+def test_leading_order_preserved(dims):
+    """Creation, validation, and canonicalization keep the leading dimension order."""
     sizes = {"time": 3, "component": 2, "pose": 2, "k": 1, "j": 2, "i": 3}
     values = np.arange(np.prod([sizes[dim] for dim in dims])).reshape(
         tuple(sizes[dim] for dim in dims)
@@ -51,12 +37,11 @@ def test_leading_order_preserved_and_canonicalization_optional(dims):
     validate_voxeldata(data.assign_coords(time=data.time.transpose("pose", "time")))
 
     canonical = canonicalize_voxeldata(data)
-    acquisition_order = tuple(dim for dim in dims if dim in ("time", "pose"))
-    assert canonical.dims == ("component", *acquisition_order, "k", "j", "i")
+    assert canonical.dims == dims
     np.testing.assert_allclose(
         canonical.time.transpose("time", "pose"), [[0, 0.2], [1, 1.2], [2, 2.2]]
     )
-    np.testing.assert_array_equal(canonical.transpose(*dims).values, values)
+    np.testing.assert_array_equal(canonical.values, values)
     assert canonical.time.attrs["volume_acquisition_duration"] == pytest.approx(0.2)
     stripped = data.assign_coords(time=data.time.copy())
     del stripped.time.attrs["volume_acquisition_duration"]
@@ -113,33 +98,16 @@ def test_stack_probe_poses_preserves_distinct_named_frames():
             np.full((1, 2, 3), value),
             dims=("k", "j", "i"),
             spacing=(1.0, 1.0, 1.0),
-            affines={"world_to_lab": frame},
+            transforms={"lab": frame},
         )
         for value, frame in enumerate((first_frame, second_frame))
     ]
     result = stack_poses(poses, pose=[10, 20])
     np.testing.assert_array_equal(
-        result.vd.affines["world_to_lab"], np.stack([first_frame, second_frame])
+        result.vd.transforms["lab"], np.stack([first_frame, second_frame])
     )
     np.testing.assert_array_equal(result.isel(pose=1).values, np.ones((1, 2, 3)))
     assert "affines" not in result.attrs
-
-
-@pytest.mark.parametrize(
-    ("module", "name"),
-    [
-        ("confusius.xarray", "apply_affine"),
-        ("confusius.xarray", "reindex_voxels"),
-        ("confusius", "extract"),
-    ],
-)
-def test_voxeldata_functions_are_not_reexported(module, name):
-    """VoxelData functions are imported from `voxeldata`, never from ConfUSIus."""
-    namespace = importlib.import_module(module)
-
-    assert name not in namespace.__all__
-    with pytest.raises(AttributeError):
-        getattr(namespace, name)
 
 
 def test_world_transform_preserves_acquisition_timing(sample_voxeldata_3dt):

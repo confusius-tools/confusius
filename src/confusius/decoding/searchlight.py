@@ -25,7 +25,8 @@ from confusius._dims import VOXEL_DIMS, WORLD_DIMS
 from confusius._utils.io import is_h5py_backed
 from confusius._utils.progress import progress_bar
 from confusius._utils.stack import find_stack_level
-from confusius.validation import canonicalize_voxeldata, ensure_mask
+from confusius._utils.transforms import use_transforms_like
+from confusius.validation import canonicalize_mask, canonicalize_voxeldata
 
 
 def _get_masked_coordinates(mask: xr.DataArray) -> npt.NDArray[np.float64]:
@@ -48,7 +49,7 @@ def _get_masked_coordinates(mask: xr.DataArray) -> npt.NDArray[np.float64]:
     SearchLight measures `radius` in world coordinate units, so this relies on
     `mask` carrying a real `VoxelToWorldIndex` (numeric `z`/`y`/`x` by
     construction) -- callers must validate that themselves (e.g. via
-    `ensure_mask`) before reaching this function; a mask without a real index
+    `canonicalize_mask`) before reaching this function; a mask without a real index
     would otherwise silently make `radius` mean voxel indices instead, which is
     anisotropic.
     """
@@ -386,7 +387,7 @@ class SearchLight(BaseEstimator):
     scores_ : (k, j, i) xarray.DataArray
         Mean cross-validation score at each `process_mask` center, in the spatial
         geometry of `process_mask`. Voxels outside `process_mask` are `numpy.nan`. The
-        input's attributes and named frames are carried over, so the map stays in the
+        input's attributes and space transforms are carried over, so the map stays in the
         same world space. `long_name` is set to `"Searchlight CV score"` and
         `units` to the metric implied by `scoring`: the scorer string when one is given,
         otherwise `"accuracy"` for a classifier or `"R²"` for a regressor. A callable
@@ -526,12 +527,14 @@ class SearchLight(BaseEstimator):
         if self.mask is None:
             mask = xr.ones_like(X_ordered.isel(time=0, drop=True), dtype=bool)
         else:
-            mask = ensure_mask(self.mask, X_ordered, "mask", require_exact_dims=True)
+            mask = canonicalize_mask(
+                self.mask, X_ordered, "mask", require_exact_dims=True
+            )
 
         if self.process_mask is None:
             process_mask = mask
         else:
-            process_mask = ensure_mask(
+            process_mask = canonicalize_mask(
                 self.process_mask, X_ordered, "process_mask", require_exact_dims=True
             )
             outside = int(
@@ -564,6 +567,9 @@ class SearchLight(BaseEstimator):
                 "z-scoring background or zero-variance voxels. Restrict `mask` to the "
                 "finite voxels, for example `mask=X.notnull().all('time')`."
             )
+        # unmask takes space transforms from the mask; a mask built without them must
+        # not strip the data's from the scores. Merged here to fail before scoring.
+        reconstruction_mask = use_transforms_like(process_mask, X_ordered)
         neighborhoods = _find_neighborhood_indices(mask, process_mask, self.radius)
 
         sizes = np.array([len(indices) for indices in neighborhoods])
@@ -601,7 +607,7 @@ class SearchLight(BaseEstimator):
             self.show_progress,
         )
 
-        # Describe the score rather than the input signal, retaining its world frame.
+        # Describe the score rather than the input signal, retaining its world space.
         attrs = {**dict(X_ordered.attrs), "long_name": "Searchlight CV score"}
         units = _get_score_units(self.scoring, classifier=classifier)
         if units is not None:
@@ -611,14 +617,9 @@ class SearchLight(BaseEstimator):
 
         self.scores_: xr.DataArray = unmask(
             scores,
-            process_mask,
+            reconstruction_mask,
             attrs=attrs,
             fill_value=np.nan,
-        )
-        self.scores_ = self.scores_.vd.set_voxel_to_world(
-            self.scores_.vd.voxel_to_world,
-            geometry_dims=self.scores_.vd.geometry_dims,
-            named_affines=X_ordered.vd.affines,
         )
         return self
 

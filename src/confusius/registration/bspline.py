@@ -27,7 +27,7 @@ They differ in what grid that index describes:
   ```
 
   The optional fixed-to-moving affine initialization is stored in
-  `.vd.affines["bspline_initialization"]`. SimpleITK optimizes the B-spline
+  `.vd.transforms["bspline_initialization"]`. SimpleITK optimizes the B-spline
   refinement with this affine held fixed. To sample a moving image at a fixed
   point `p`, the composite evaluates `pre_affine(bspline(p))`.
 
@@ -87,7 +87,7 @@ def sitk_bspline_to_dataarray(
         is a `BSplineTransform`.  Any other type raises `TypeError`.
     pre_affine : (N+1, N+1) numpy.ndarray, optional
         Homogeneous affine matrix to store as
-        `.vd.affines["bspline_initialization"]`. Pass the affine that was used as
+        `.vd.transforms["bspline_initialization"]`. Pass the affine that was used as
         the pre-alignment so that `_voxeldata_to_sitk_bspline` can reconstruct the full
         composite for resampling. If not provided, no initialization metadata is written.
 
@@ -148,7 +148,7 @@ def sitk_bspline_to_dataarray(
         dims=("component", *spatial_dims),
         extra_coords={"component": np.array(spatial_dims, dtype=np.str_)},
         voxel_to_world=voxel_to_world,
-        affines={"bspline_initialization": pre_affine}
+        transforms={"bspline_initialization": pre_affine}
         if pre_affine is not None
         else None,
         attrs=attrs,
@@ -158,7 +158,7 @@ def sitk_bspline_to_dataarray(
 def _voxeldata_to_sitk_bspline(da: xr.DataArray) -> "sitk.Transform":
     """Reconstruct a SimpleITK transform from a B-spline DataArray.
 
-    If `da.vd.affines["bspline_initialization"]` is present, returns a
+    If `da.vd.transforms["bspline_initialization"]` is present, returns a
     `CompositeTransform(pre_affine, bspline)`; otherwise returns a plain
     `BSplineTransform`.
 
@@ -221,7 +221,7 @@ def _voxeldata_to_sitk_bspline(da: xr.DataArray) -> "sitk.Transform":
     )
     bspline.SetParameters(params.tolist())
 
-    pre_affine = da.vd.affines.get("bspline_initialization")
+    pre_affine = da.vd.transforms.get("bspline_initialization")
     if pre_affine is not None:
         pre_tx = affine_to_sitk_linear_transform(pre_affine)
 

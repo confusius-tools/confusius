@@ -245,6 +245,21 @@ class TestWriteLayerFromLayerState:
         assert da["x"].attrs["units"] == "µm"
         assert da.vd.world_units == "µm"
 
+    def test_pint_micrometers_are_written_um(self) -> None:
+        """Micrometers are spelled `um`, as everywhere else in ConfUSIus."""
+        import pint
+
+        from confusius._napari._io._writers import _convert_layer_to_voxeldata
+
+        da = _convert_layer_to_voxeldata(
+            np.zeros((4, 6, 8)),
+            {
+                "axis_labels": ["z", "y", "x"],
+                "units": [pint.Unit("micrometer")] * 3,
+            },
+        )
+        assert da.vd.world_units == "um"
+
     def test_mismatched_voxel_axis_units_raise(self) -> None:
         """Voxel axes cannot declare different physical units."""
         with pytest.raises(ValueError, match="Voxel axis units must match"):

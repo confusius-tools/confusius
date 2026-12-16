@@ -6,7 +6,10 @@ from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
+import xarray as xr
 from scipy.interpolate import interp1d
+
+from confusius._dims import TIME_DIM
 
 
 def get_positive_duration(value: object) -> float | None:
@@ -62,6 +65,37 @@ def infer_per_pose_duration(
     if nonzero_diffs.size:
         return float(nonzero_diffs.min())
     return dt_fallback
+
+
+def infer_multidimensional_duration(
+    time: xr.DataArray, dt_fallback: float | None
+) -> float | None:
+    """Infer the volume acquisition duration from timestamps over several dimensions.
+
+    Offsets across `pose` are sequential acquisitions within one volume period, so
+    the smallest of them is the duration. Offsets across other dimensions, such as
+    runs, say nothing about it, so the duration is the step along `time` instead.
+
+    Parameters
+    ----------
+    time : xarray.DataArray
+        Timestamps with a `time` dimension and at least one other dimension.
+    dt_fallback : float, optional
+        Value to fall back to when the timestamps leave no gap to infer from.
+
+    Returns
+    -------
+    float or None
+        Inferred duration, `dt_fallback`, or `None` when neither is available.
+    """
+    if "pose" in time.dims:
+        per_pose = time.transpose(TIME_DIM, ..., "pose").values
+        return infer_per_pose_duration(
+            per_pose.reshape(-1, time.sizes["pose"]), dt_fallback
+        )
+    steps = np.diff(time.transpose(TIME_DIM, ...).values, axis=0)
+    steps = steps[steps > 0]
+    return float(steps.min()) if steps.size else dt_fallback
 
 
 def interpolate_timeseries(

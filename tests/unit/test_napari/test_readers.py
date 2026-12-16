@@ -16,7 +16,6 @@ import pytest
 import xarray as xr
 from dask.callbacks import Callback
 from napari.layers import Image
-from voxeldata.geometry import has_axis_aligned_voxel_to_world_index
 
 from confusius._napari._io._readers import (
     read_iconeus_raw,
@@ -272,7 +271,7 @@ class TestReaderLayerData:
         assert kwargs["axis_labels"] == ["z", "y", "x"]
         displayed = kwargs["metadata"]["xarray"]
         assert displayed.dims == ("k", "j", "i")
-        assert has_axis_aligned_voxel_to_world_index(displayed)
+        assert displayed.vd.is_axis_aligned
         # The layer shows the resampled array, not the sheared source.
         npt.assert_array_equal(data, displayed.values)
         # The sheared grid extends from its origin towards positive world axes, so

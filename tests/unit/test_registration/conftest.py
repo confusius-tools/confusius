@@ -222,7 +222,7 @@ def translation_registration(make_feature_volume) -> RegistrationCase:
     """
     fixed = make_feature_volume()
     displacement = _make_translation((0.25, -0.13, 0.18))
-    moving = fixed.vd.apply(displacement)
+    moving = fixed.vd.apply_affine(displacement)
     registered, transform, diagnostics = register_volume(
         moving,
         fixed,
@@ -245,7 +245,7 @@ def bspline_registration(make_feature_volume) -> RegistrationCase:
     """
     fixed = make_feature_volume()
     displacement = _make_translation((0.3, -0.2, 0.25))
-    moving = fixed.vd.apply(displacement)
+    moving = fixed.vd.apply_affine(displacement)
     registered, transform, diagnostics = register_volume(
         moving, fixed, transform_type="bspline", mesh_size=(1, 1, 1)
     )

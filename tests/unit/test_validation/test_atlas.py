@@ -97,14 +97,14 @@ def test_named_frames_shared_by_atlas_variables(atlas_ds: xr.Dataset) -> None:
     affine[0, 3] = 5.0
     ds = xr.Dataset(
         {
-            name: atlas_ds[name].vd.set_affine("world_to_sform", affine)
+            name: atlas_ds[name].vd.assign_transforms(sform=affine)
             for name in atlas_ds.data_vars
         },
         attrs=atlas_ds.attrs,
     )
     validate_atlas(ds)
     for name in ds.data_vars:
-        np.testing.assert_array_equal(ds[name].vd.affines["world_to_sform"], affine)
+        np.testing.assert_array_equal(ds[name].vd.transforms["sform"], affine)
         assert ds[name].vd.index is ds["annotation"].vd.index
 
 

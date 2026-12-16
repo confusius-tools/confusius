@@ -78,12 +78,6 @@ guide](../user-guide/getting-started) for more detailed explanations and usage e
 
     Spatial processing tools for fUSI volumetric data, including Gaussian smoothing.
 
-- **[:lucide-funnel: Signal Extraction](extract.md)**
-
-    ---
-
-    Extract and reconstruct signals from fUSI data using spatial masks.
-
 - **[:lucide-brush-cleaning: Signal Processing](signal.md)**
 
     ---
@@ -129,12 +123,12 @@ guide](../user-guide/getting-started) for more detailed explanations and usage e
 
     Xarray integration providing DataArray accessors for fUSI data.
 
-- **[:lucide-move-3d: VoxelData Geometry](voxeldata.md)**
+- **[:lucide-move-3d: VoxelData](https://confusius.tools/voxeldata/latest/)**
 
     ---
 
-    The `.vd` accessor of the VoxelData package: voxel-to-world affines, named frames,
-    world transforms, and units.
+    Geometry (`.vd`), space transforms, world units, and signal extraction, documented
+    with the VoxelData package.
 
 - **[:lucide-database: Datasets](datasets.md)**
 

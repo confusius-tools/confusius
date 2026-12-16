@@ -300,10 +300,10 @@ def _expected_confusius(raw: np.ndarray) -> np.ndarray:
     numpy.ndarray
         Payload in VoxelData dimension order.
     """
-    swapped = np.transpose(raw, [5, 3, 4, 1, 2, 0])
+    swapped = np.transpose(raw, [5, 4, 3, 1, 2, 0])
     if swapped.shape[0] == 1:
         swapped = swapped.squeeze(axis=0)
-    pose_axis = 2 if swapped.ndim == 6 else 1
+    pose_axis = 1 if swapped.ndim == 6 else 0
     if swapped.shape[pose_axis] == 1:
         swapped = swapped.squeeze(axis=pose_axis)
     return swapped
@@ -491,11 +491,11 @@ class TestLoadScanV2:
             assert scan_v2.coords[dim].attrs["units"] == "mm"
 
     def test_affines_for_untranslated_pose(self, scan_v2: xr.DataArray) -> None:
-        """A typical coronal pose with no translation gives identity world_to_lab/probe."""
-        assert set(scan_v2.vd.affines) == {"world_to_lab", "world_to_probe"}
-        np.testing.assert_array_equal(scan_v2.vd.affines["world_to_lab"], np.eye(4))
+        """A typical coronal pose with no translation gives identity `lab`/`probe` transforms."""
+        assert set(scan_v2.vd.transforms) == {"lab", "probe"}
+        np.testing.assert_array_equal(scan_v2.vd.transforms["lab"], np.eye(4))
         np.testing.assert_allclose(
-            scan_v2.vd.affines["world_to_probe"], np.eye(4), atol=1e-12
+            scan_v2.vd.transforms["probe"], np.eye(4), atol=1e-12
         )
 
     def test_scan_format_attr(self, scan_v2: xr.DataArray) -> None:
@@ -537,7 +537,7 @@ class TestLoadScanV2Multipose:
         """Multi-pose v2 files carry pose-dependent times and one affine per pose."""
         da = load_scan(scan_v2_multipose_path)
 
-        assert da.dims == ("time", "pose", "k", "j", "i")
+        assert da.dims == ("pose", "time", "k", "j", "i")
         np.testing.assert_array_equal(
             da.values, _expected_confusius(_raw_payload(size_y=2, npose=2))
         )
@@ -576,7 +576,7 @@ class TestLoadScanV2Multipose:
         assert da.dims == ("pose", "k", "j", "i")
         assert da.attrs["iconeus_acquisition_mode"] == "3Dscan"
         expected = _expected_confusius(_raw_payload(n_time=1, size_y=2, npose=2))
-        np.testing.assert_array_equal(da.values, expected.squeeze(axis=0))
+        np.testing.assert_array_equal(da.values, expected.squeeze(axis=1))
 
 
 class TestLoadScanV2Multiblock:
@@ -717,7 +717,7 @@ class TestLoadScanV2Acquisition:
     def test_probe_pose_is_folded_into_world_space(
         self, scan_v2_acq: xr.DataArray
     ) -> None:
-        """The 6DOF pose places the probe grid in lab space and gives `world_to_probe`.
+        """The 6DOF pose places the probe grid in lab space and gives the `probe` transform.
 
         The stored 90 degree rotation about Iconeus z is the typical coronal one, which
         the loader negates and its constant rotation undoes, so world axes follow the
@@ -735,7 +735,7 @@ class TestLoadScanV2Acquisition:
             atol=1e-9,
         )
         np.testing.assert_allclose(
-            scan_v2_acq.vd.affines["world_to_probe"],
+            scan_v2_acq.vd.transforms["probe"],
             [
                 [1.0, 0.0, 0.0, -0.7],
                 [0.0, 1.0, 0.0, 0.0],
@@ -768,17 +768,15 @@ class TestLoadScanV2WithBPS:
     def test_world_to_brain_composed(
         self, scan_v2_acq_path: Path, bps_path: Path
     ) -> None:
-        """bps_path adds a world_to_brain affine mapping world (already lab) to brain.
+        """bps_path adds a `brain` transform mapping world (already lab) to brain.
 
         ConfUSIus world coordinates are already lab space (probe_to_lab is folded
-        into the primary voxel-to-world affine at construction), so world_to_brain
+        into the primary voxel-to-world affine at construction), so the `brain` transform
         no longer composes with a separately stored probe_to_lab.
         """
         da = load_scan(scan_v2_acq_path, bps_path=bps_path)
         expected = np.linalg.inv(load_bps(bps_path))
-        np.testing.assert_allclose(
-            da.vd.affines["world_to_brain"], expected, atol=1e-12
-        )
+        np.testing.assert_allclose(da.vd.transforms["brain"], expected, atol=1e-12)
 
 
 class TestLoadScanV2Errors:

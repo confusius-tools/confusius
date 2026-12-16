@@ -243,7 +243,6 @@ def register_volumewise(
         allow_pose=False,
         allow_extra_dims=False,
     )
-
     n_frames = data_moved.sizes["time"]
     if fixed is None:
         reference_time = 0 if reference_time is None else reference_time
@@ -385,7 +384,7 @@ def register_volumewise(
         output,
         coords=data_moved.coords,
         dims=data_moved.dims,
-        attrs=data.attrs.copy(),
+        attrs=data_moved.attrs.copy(),
     )
 
     result.attrs["reference_time"] = reference_time

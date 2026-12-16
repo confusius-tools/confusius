@@ -491,7 +491,7 @@ class AtlasAccessor:
             data_vars[name] = value.vd.set_voxel_to_world(
                 value.vd.voxel_to_world,
                 geometry_dims=value.vd.geometry_dims,
-                named_affines=reference.vd.affines,
+                transforms=reference.vd.transforms,
             )
         world_to_base = output.attrs["world_to_base"]
         if isinstance(world_to_base, xr.DataArray):

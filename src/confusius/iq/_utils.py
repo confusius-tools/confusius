@@ -7,7 +7,7 @@ import numpy as np
 import numpy.typing as npt
 import xarray as xr
 
-from confusius.validation import canonicalize_voxeldata, ensure_mask
+from confusius.validation import canonicalize_mask, canonicalize_voxeldata
 
 if TYPE_CHECKING:
     from dask.array import Array
@@ -80,7 +80,9 @@ def get_clutter_mask(
     """
     if clutter_mask is None:
         return None
-    return ensure_mask(clutter_mask, iq, "clutter_mask", require_exact_dims=True).values
+    return canonicalize_mask(
+        clutter_mask, iq, "clutter_mask", require_exact_dims=True
+    ).values
 
 
 def validate_svd_index_cutoffs(

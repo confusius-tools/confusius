@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import scipy.ndimage
 import xarray as xr
-from voxeldata.geometry import attach_voxel_to_world_index
+from voxeldata import assign_index
 
 from confusius.spatial import smooth_volume
 
@@ -25,7 +25,7 @@ def _add_identity_affine(da):
     xarray.DataArray
         `da` with a unit-spacing voxel-to-world index.
     """
-    return attach_voxel_to_world_index(da, np.eye(len(da.dims) + 1))
+    return assign_index(da, np.eye(len(da.dims) + 1))
 
 
 def _scipy_smooth(vol, fwhm):

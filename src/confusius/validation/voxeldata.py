@@ -7,11 +7,11 @@ from typing import Any
 import numpy as np
 import xarray as xr
 from voxeldata import canonicalize_voxeldata as canonicalize_generic_voxeldata
-from voxeldata import require_positive_finite
 from voxeldata import validate_voxeldata as validate_generic_voxeldata
 from voxeldata.validation import RegularSpacingDims
 
-from confusius._dims import CORE_DIMS, POSE_DIM, TIME_DIM, VOXEL_DIMS
+from confusius._dims import CORE_DIMS, TIME_DIM
+from confusius._utils.validation import require_positive_finite
 from confusius.timing import (
     TIMING_REFERENCE_FACTORS,
     convert_time_reference,
@@ -172,19 +172,15 @@ def _validate_slice_time_within_volume_window(
 
 
 def canonicalize_voxeldata(data: xr.DataArray, **validate_kwargs: Any) -> xr.DataArray:
-    """Return a canonical, acquisition-validated VoxelData array.
+    """Canonicalize a VoxelData array and validate it against ConfUSIus's rules.
 
-    Scalar indexing such as `data.isel(j=0)` removes `j` from the array dimensions
-    but retains it as a scalar coordinate. This function restores every missing
-    native voxel dimension (`k`, `j`, `i`) as a length-one dimension, then orders all
-    extra dimensions first, followed by the input order of `time` and `pose`,
-    then `(k, j, i)`. It preserves coordinate
-    values and their order. When scalar indexing fixed a dimension in a
-    `VoxelToWorldIndex`, its geometry is rebuilt from the unchanged voxel-to-world
-    affine, preserving the world-space units. Missing time acquisition metadata
-    also defaults where possible. The result is checked with
-    [validate_voxeldata][confusius.validation.validate_voxeldata], including any
-    consumer-specific requirements passed through `validate_kwargs`.
+    Runs
+    [`voxeldata.validation.canonicalize_voxeldata`][voxeldata.validation.canonicalize_voxeldata],
+    which restores voxel dimensions removed by scalar indexing such as
+    `data.isel(j=0)` and places `(k, j, i)` last. ConfUSIus then fills in missing
+    `time` and `slice_time` acquisition metadata where possible, and checks the result
+    with [`validate_voxeldata`][confusius.validation.validate_voxeldata], passing
+    `validate_kwargs`.
 
     Parameters
     ----------
@@ -212,22 +208,38 @@ def canonicalize_voxeldata(data: xr.DataArray, **validate_kwargs: Any) -> xr.Dat
     UserWarning
         If missing `time` or `slice_time` acquisition metadata is defaulted.
     """
-    result = canonicalize_generic_voxeldata(data, preserve_dim_order=True)
-    result = result.transpose(
-        *(d for d in result.dims if d not in CORE_DIMS),
-        *(d for d in result.dims if d in (TIME_DIM, POSE_DIM)),
-        *VOXEL_DIMS,
-    )
-    # Slice timestamps have their own required (time, sweep) order even when
-    # the signal is pose-first and pose is the sweep dimension.
-    if "slice_time" in result.coords and result.slice_time.dims == (POSE_DIM, TIME_DIM):
+    result = canonicalize_generic_voxeldata(data)
+    # VoxelData reorders the array's dims but not its coordinates' dims.
+    if "slice_time" in result.coords and TIME_DIM in result["slice_time"].dims:
         result = result.assign_coords(
-            slice_time=result.slice_time.transpose(TIME_DIM, ...)
+            slice_time=result["slice_time"].transpose(TIME_DIM, ...)
         )
     result = ensure_time_acquisition_attrs(result)
     result = ensure_slice_time_acquisition_attrs(result)
     validate_voxeldata(result, **validate_kwargs)
     return result
+
+
+def ensure_voxeldata(data: xr.DataArray, **validate_kwargs: Any) -> xr.DataArray:
+    """Canonicalize and validate. Deprecated: use `canonicalize_voxeldata`.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        DataArray to canonicalize and validate.
+    **validate_kwargs : Any
+        Keyword arguments forwarded to
+        [canonicalize_voxeldata][confusius.validation.canonicalize_voxeldata].
+
+    Returns
+    -------
+    xarray.DataArray
+        Canonicalized VoxelData array.
+    """
+    from confusius._utils.deprecation import warn_deprecated
+
+    warn_deprecated("ensure_voxeldata", "canonicalize_voxeldata", removed_in="0.12.0")
+    return canonicalize_voxeldata(data, **validate_kwargs)
 
 
 def validate_voxeldata(
@@ -245,17 +257,20 @@ def validate_voxeldata(
     require_velocity_attrs: bool = False,
     require_dtype: Any | None = None,
 ) -> None:
-    """Validate a DataArray against the VoxelData model without modifying it.
+    """Validate a VoxelData array against ConfUSIus's rules, without modifying it.
 
-    This requires non-empty native voxel dimensions (`k`, `j`, `i`), their
-    coordinates, and a matching `VoxelToWorldIndex` (which carries the world-space
-    `units` shared by `z`/`y`/`x`, exposed via `.vd.world_units`), and dimensions
-    ordered as `(*nonspatial_dims, k, j, i)`, with any leading order. It also validates every
-    dimension coordinate. When `time` is present, its acquisition metadata and
-    `units` are required. The optional flags add requirements
-    needed by a particular consumer. Use
-    [canonicalize_voxeldata][confusius.validation.canonicalize_voxeldata] when scalar indexing
-    may have removed a voxel dimension and the input should be canonicalized first.
+    Runs
+    [`voxeldata.validation.validate_voxeldata`][voxeldata.validation.validate_voxeldata],
+    then checks the rules ConfUSIus adds:
+
+    - A `pose` dimension has one affine per pose, and unique, finite labels.
+    - A `time` coordinate carries `units`, `volume_acquisition_reference`, and
+      `volume_acquisition_duration`.
+    - A `slice_time` coordinate stays within each volume's acquisition window.
+
+    The optional flags add requirements needed by a particular consumer. Use
+    [`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata] when
+    scalar indexing may have removed a voxel dimension.
 
     Parameters
     ----------
@@ -313,6 +328,14 @@ def validate_voxeldata(
         extra_dims = sorted(str(d) for d in data.dims if d not in CORE_DIMS)
         if extra_dims:
             raise ValueError(f"Unexpected dimensions {extra_dims!r}.")
+    # TODO: support geometry depending on dimensions other than `pose`, which
+    # VoxelData allows but most ConfUSIus functions don't handle yet.
+    if other_dims := [d for d in data.vd.geometry_dims if d != "pose"]:
+        raise ValueError(
+            "ConfUSIus only supports one voxel-to-world affine per pose, but data "
+            f"has one per label of {other_dims!r}. Select a single label of "
+            f"{other_dims!r} first."
+        )
     if "pose" in data.dims:
         if not allow_pose:
             raise ValueError("DataArray must not have a 'pose' dimension.")

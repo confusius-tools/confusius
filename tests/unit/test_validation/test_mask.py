@@ -1,18 +1,14 @@
-"""Tests for confusius.validation.ensure_mask/validate_mask/ensure_labels/validate_labels."""
+"""Tests for confusius.validation.canonicalize_mask/validate_mask/canonicalize_labels/validate_labels."""
 
 import numpy as np
 import pytest
 from numpy.testing import assert_array_equal
-from voxeldata.geometry import (
-    attach_voxel_to_world_index,
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
-    has_voxel_to_world_index,
-)
+from voxeldata import assign_index
 
+from confusius._utils.geometry import has_voxel_to_world_index
 from confusius.validation import (
-    ensure_labels,
-    ensure_mask,
+    canonicalize_labels,
+    canonicalize_mask,
     validate_labels,
     validate_mask,
 )
@@ -30,7 +26,7 @@ def test_ensure_mask_coerces_integer_label_unless_disabled(
     mask = make_sample_voxeldata_mask(np.int32)
     mask.values.flat[2:5] = 256
 
-    result = ensure_mask(mask, sample_voxeldata_3dt, coerce_bool=coerce_bool)
+    result = canonicalize_mask(mask, sample_voxeldata_3dt, coerce_bool=coerce_bool)
 
     expected = mask.values != 0 if coerce_bool else mask.values
     assert result.dtype == expected.dtype
@@ -51,7 +47,7 @@ def test_validate_mask_rejects_scalar_reduced_data(
 ):
     """validate_mask does not canonicalize: a scalar-reduced data dim is rejected.
 
-    Unlike ensure_mask, which restores data.isel(k=0)'s dropped k dim before
+    Unlike canonicalize_mask, which restores data.isel(k=0)'s dropped k dim before
     checking, validate_mask requires both mask and data to already be canonical
     VoxelData arrays.
     """
@@ -67,23 +63,25 @@ def test_validate_mask_rejects_misaligned_grid(
 ):
     """validate_mask rejects a mask whose voxel grid doesn't match data's."""
     mask = make_sample_voxeldata_mask()
-    shifted_affine = get_voxel_to_world_affine(sample_voxeldata_3dt).copy()
+    shifted_affine = sample_voxeldata_3dt.vd.voxel_to_world.copy()
     shifted_affine[:3, 3] += 1.0
-    mask = attach_voxel_to_world_index(
+    mask = assign_index(
         mask.drop_vars(("z", "y", "x")),
         shifted_affine,
-        units=get_voxel_to_world_units(sample_voxeldata_3dt),
+        units=sample_voxeldata_3dt.vd.world_units,
     )
 
     with pytest.raises(ValueError, match="does not share data's voxel grid"):
         validate_mask(mask, sample_voxeldata_3dt)
 
 
-def test_ensure_labels_canonicalizes_scalar_reduced_dim(
+def test_canonicalize_labels_canonicalizes_scalar_reduced_dim(
     sample_voxeldata_3dt, sample_roi_labels
 ):
-    """ensure_labels restores a scalar-reduced voxel dim before validating."""
-    result = ensure_labels(sample_roi_labels.isel(k=0), sample_voxeldata_3dt.isel(k=0))
+    """canonicalize_labels restores a scalar-reduced voxel dim before validating."""
+    result = canonicalize_labels(
+        sample_roi_labels.isel(k=0), sample_voxeldata_3dt.isel(k=0)
+    )
 
     expected = sample_roi_labels.isel(k=[0])
 
@@ -92,10 +90,8 @@ def test_ensure_labels_canonicalizes_scalar_reduced_dim(
     assert_array_equal(result.values, expected.values)
     for coord in ("k", "j", "i"):
         assert_array_equal(result.coords[coord].values, expected.coords[coord].values)
-    assert_array_equal(
-        get_voxel_to_world_affine(result), get_voxel_to_world_affine(expected)
-    )
-    assert get_voxel_to_world_units(result) == get_voxel_to_world_units(expected)
+    assert_array_equal(result.vd.voxel_to_world, expected.vd.voxel_to_world)
+    assert result.vd.world_units == expected.vd.world_units
 
 
 def test_validate_labels_returns_none_for_canonical_aligned_input(

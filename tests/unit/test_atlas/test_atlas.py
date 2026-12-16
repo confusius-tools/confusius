@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 import xarray as xr
 from brainglobe_atlasapi.structure_class import StructuresDict
-from voxeldata.io import load_dataset
+from voxeldata import load_dataset, reindex_voxels
 
 import confusius as cf
 from confusius.io import load_atlas, save_atlas
@@ -46,7 +46,8 @@ def _field_on_grid(reference: xr.DataArray, data: np.ndarray) -> xr.DataArray:
         data,
         dims=("component", *dims),
         extra_coords={"component": np.array(dims, dtype=np.str_)},
-        voxel_to_world=reference.vd.voxel_to_world,
+        # A strided reference keeps its voxel labels, so rebase them to positions.
+        voxel_to_world=reindex_voxels(reference).vd.voxel_to_world,
         attrs={"type": "displacement_field_transform"},
     )
 
@@ -561,6 +562,33 @@ class TestIO:
         assert isinstance(loaded.attrs["world_to_base"], np.ndarray)
         np.testing.assert_array_equal(loaded.attrs["world_to_base"], transform)
 
+    def test_atlas_resampled_by_off_grid_field_roundtrips(
+        self, atlas_ds: xr.Dataset, tmp_path
+    ) -> None:
+        """A field on another grid is stored on the atlas grid, without NaN."""
+        reference = atlas_ds.atlas.template
+        coarse = reference.isel(k=slice(None, None, 2), j=slice(None, None, 2))
+        field = _field_on_grid(coarse, np.full((3, *coarse.shape), 0.01))
+        resampled = atlas_ds.atlas.resample_like(reference, field)
+
+        path = tmp_path / "atlas.zarr"
+        save_atlas(resampled, path)
+        loaded = load_atlas(path).attrs["world_to_base"]
+
+        assert not np.isnan(loaded.values).any()
+        np.testing.assert_allclose(loaded.values, 0.01)
+
+    def test_off_grid_world_to_base_field_raises_on_save(
+        self, atlas_ds: xr.Dataset, tmp_path
+    ) -> None:
+        reference = atlas_ds.atlas.template
+        coarse = reference.isel(k=slice(None, None, 2))
+        field = _field_on_grid(coarse, np.zeros((3, *coarse.shape)))
+        ds = _with_world_to_base_transform(atlas_ds, field)
+
+        with pytest.raises(ValueError, match="must lie on the atlas grid"):
+            save_atlas(ds, tmp_path / "atlas.zarr")
+
     def test_resampled_atlas_with_affines_roundtrips(
         self, atlas_ds: xr.Dataset, tmp_path
     ) -> None:
@@ -569,14 +597,14 @@ class TestIO:
             [[1.0, 0, 0, 0.5], [0, 1, 0, -0.2], [0, 0, 1, 0.3], [0, 0, 0, 1.0]]
         )
         reference = atlas_ds.atlas.template.copy()
-        reference = reference.vd.set_affine("world_to_sform", aff)
+        reference = reference.vd.assign_transforms(sform=aff)
         resampled = atlas_ds.atlas.resample_like(reference, np.eye(4))
-        assert bool(resampled["template"].vd.affines)  # guards the scenario.
+        assert bool(resampled["template"].vd.transforms)  # guards the scenario.
 
         path = tmp_path / "atlas.zarr"
         save_atlas(resampled, path)
         loaded = load_atlas(path)
-        got = loaded["template"].vd.affines["world_to_sform"]
+        got = loaded["template"].vd.transforms["sform"]
         assert isinstance(got, np.ndarray)
         np.testing.assert_allclose(got, aff)
 
@@ -900,7 +928,7 @@ class TestTransformComposition:
         field = _field_on_grid(reference, data)
         init = np.eye(4)
         init[2, 3] = 0.01  # its inverse seeds the iteration near the true pre-image
-        field = field.vd.set_affine("bspline_initialization", init)
+        field = field.vd.assign_transforms(bspline_initialization=init)
         ds = _with_world_to_base_transform(atlas_ds, field)
 
         warped, _ = ds.atlas.get_meshes(997)["root"]

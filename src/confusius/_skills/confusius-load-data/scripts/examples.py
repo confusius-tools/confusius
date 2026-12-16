@@ -138,7 +138,7 @@ multipose = cf.create_voxeldata(
 validate_voxeldata(multipose, require_time=True)
 assert_allclose(multipose.time, [[0, 0.25], [1, 1.25], [2, 2.25]])
 assert_array_equal(
-    multipose.isel(pose=1).set_xindex("time").sel(time=1.25).data,
+    multipose.isel(pose=1).sel(time=1.25).data,
     labels_raw + 100,
 )
 

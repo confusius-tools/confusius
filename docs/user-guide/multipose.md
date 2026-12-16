@@ -11,39 +11,26 @@ In **multi-pose fUSI**, the ultrasound probe moves through a series of positions
 the field of view beyond a single probe position.
 
 Multiple fUSI systems support this approach, including Iconeus, EchoFrame, and AUTC.
-ConfUSIus represents these acquisitions with a `pose` dimension. Every pose has its
-own voxel-to-world affine; acquisition times may be shared or differ by pose.
+ConfUSIus represents these acquisitions with a `pose` dimension.
 
-## The Multi-Pose Data Model
+## Representing Poses
 
-A pose is a probe position, so `pose` is always a geometry dimension: the array holds
-one voxel-to-world affine per pose, and `data.vd.geometry_dims` is `("pose",)`.
+Each pose has its own voxel-to-world affine, so world coordinates `(z, y, x)` have
+dimensions `(pose, k, j, i)` (see [Probe Poses](voxeldata.md#probe-poses)). Poses
+acquired one after another also have their own timestamps, in a `(time, pose)` time
+coordinate; select a pose to get its 1D `time`:
 
-- **Geometry**: World coordinates `(z, y, x)` have dimensions `(pose, k, j, i)`. Poses
-  may have identical affines, but a `pose` dimension sharing a single `(4, 4)` affine
-  is rejected; use another dimension name for axes that are not probe positions. See
-  [Geometry Dimensions](voxeldata.md#geometry-dimensions).
-- **Timing**: When poses are acquired sequentially, their timestamps differ. The time
-  coordinate then has dimensions `(time, pose)` rather than `(time,)`. Selecting one
-  pose gives its 1D time coordinate:
+```python
+pwd.time  # (time, pose) in seconds.
+pwd.isel(pose=0).time  # (time,) in seconds, for pose 0 only.
+```
 
-    ```python
-    pwd.time  # (time, pose) in seconds.
-    pwd.isel(pose=0).time  # (time,) in seconds, for pose 0 only.
-    ```
+Poses acquired simultaneously share a 1D `time` coordinate. See [Temporal
+Conventions](voxeldata.md#temporal-conventions) for what the timestamps describe.
 
-  Poses acquired simultaneously share a 1D `time` coordinate. See [Temporal
-  Conventions](voxeldata.md#temporal-conventions) for what the timestamps and their
-  attributes describe in each case.
-- **Dimension order**: Only the trailing `(k, j, i)` order is fixed. `time`, `pose`,
-  and other leading dimensions keep the order you give them; stacking separate poses
-  gives `(time, pose, k, j, i)`.
-- **Pose labels**: Any unique values, such as integers or names. Relabel poses with
-  `.vd.assign_geometry_coords(pose=[...])` rather than `.assign_coords()`, which
-  cannot update the geometry.
-
-These differences matter when selecting data by position or time and when processing the
-recording as a single volume. We'll cover these topics in the sections below.
+Pose labels can be any unique values, such as integers or names. Relabel them with
+[`.vd.assign_geometry_coords(pose=[...])`][voxeldata.accessors.VoxelDataAccessor.assign_geometry_coords],
+since [`.assign_coords()`][xarray.DataArray.assign_coords] can't update the geometry.
 
 ## Loading and Constructing Multi-Pose Data
 
@@ -54,10 +41,9 @@ recordings differently.
 
 #### SCAN v1 (HDF5)
 
-Loading a multi-pose `3Dscan` or `4Dscan` recording retains the `pose` dimension.
-The following example recording was acquired with the IcoPrime-4D MultiArray probe,
-which consists of four stacked linear arrays. This recording used a sequential
-acquisition, moving the probe to four different positions.
+Loading a multi-pose `3Dscan` or `4Dscan` recording keeps the `pose` dimension. This
+example was acquired with the IcoPrime-4D MultiArray probe, four stacked linear arrays,
+moved sequentially to four positions:
 
 ```pycon
 >>> import confusius as cf
@@ -89,14 +75,12 @@ Attributes:
 ```
 
 [Consolidating](#pose-consolidation) the four poses would therefore produce a 3D+t
-recording with **16 elevation slices**. Named world frames are available through
-`pwd.vd.affines`.
+recording with **16 elevation slices**.
 
 #### SCAN v2 (binary)
 
-IcoScan generally writes multi-pose SCAN v2 recordings as already-consolidated volumes,
-when possible. [`confusius.load`][confusius.load] then returns an array **without
-`pose`**:
+When it can, IcoScan writes multi-pose SCAN v2 recordings as already consolidated
+volumes, so [`confusius.load`][confusius.load] returns an array **without `pose`**:
 
 ```pycon
 >>> import confusius as cf
@@ -128,7 +112,7 @@ Here, the 16 slices come from the four linear arrays spaced 2.1 mm apart and fou
 steps spaced 0.525 mm apart. A full volume takes 2.4 s to acquire.
 
 - `time` gives the end time of each complete volume (as is the convention in Iconeus
-  SCAN v2).
+    SCAN v2).
 - `slice_time`, with dimensions `(time, k)`, gives the end time of each slice.
 
 The four arrays acquire simultaneously, so slices separated by four positions share a
@@ -136,25 +120,20 @@ timestamp. In the first volume, the timestamps are 0.4, 2.2, 1.0, and 1.6 s, rep
 four times. [Slice timing correction](#slice-timing-correction) can align these slices
 in time.
 
-### Reloading from Zarr
+### Zarr Files
 
-Zarr stores preserve the `pose` dimension, per-pose geometry, and timing.
-[`confusius.load`][confusius.load] restores the pose-dependent voxel-to-world mapping when
-loading data saved with [`confusius.save`][confusius.save]:
+[`confusius.load`][confusius.load] restores a multi-pose array saved to Zarr with its
+per-pose geometry and timing, in the dimension order it was saved with:
 
 ```python
-import confusius as cf
-
 pwd = cf.load("sub-01_task-awake_pwd_multipose.zarr")
-# Dimensions as saved, e.g. (time, pose, k, j, i).
 ```
 
-### Multi-Pose NIfTI Files
+### NIfTI Files
 
-Recordings stored as separate NIfTI files can be loaded as a multi-pose array using the
-`{chunk}` filename pattern. This is particularly useful for fUSI-BIDS datasets, where
-multi-pose recordings are often split into one NIfTI file per pose, distinguished by the
-`chunk` entity.
+fUSI-BIDS datasets often split a multi-pose recording into one NIfTI file per pose,
+told apart by the `chunk` entity. Load them as one multi-pose array with the `{chunk}`
+filename pattern:
 
 ```python
 import confusius as cf
@@ -170,15 +149,15 @@ workflow.
 
 ### Other Formats
 
-For other formats, you can build a multi-pose array in either of two ways.
+For other formats, build a multi-pose array in one of two ways:
 
 - **From a raw array:** Use [`create_voxeldata`][confusius.xarray.create_voxeldata] with
-  a `pose` dimension. This example supplies the affine and time origin for each
-  position of a four-pose sweep:
+    a `pose` dimension. This example supplies the affine and time origin for each
+    position of a four-pose sweep:
 
     ```python
     multipose = cf.create_voxeldata(
-        raw_power,  # Shape: (i, j, k, pose, time)
+        raw_pwd,  # Shape: (i, j, k, pose, time)
         dims=("i", "j", "k", "pose", "time"),
         dt=0.6,  # Seconds between samples
         t0=[0.0, 0.15, 0.3, 0.45],  # Time origin for each pose, in seconds
@@ -187,7 +166,7 @@ For other formats, you can build a multi-pose array in either of two ways.
     ```
 
 - **From a list of single-pose arrays:** Use
-  [`stack_poses`][confusius.multipose.stack_poses]:
+    [`stack_poses`][confusius.multipose.stack_poses]:
 
     ```python
     from confusius.multipose import stack_poses
@@ -195,18 +174,19 @@ For other formats, you can build a multi-pose array in either of two ways.
     names = ["one", "two", "three", "four"]
     poses = [cf.load(f"pose-{name}.nii.gz") for name in names]
     multipose = stack_poses(poses, pose=names)
-    # Dimensions: (time, pose, k, j, i)
+    # Dimensions: (pose, time, k, j, i)
     ```
 
-  Without `pose`, the poses are labeled `0`, `1`, and so on. If the poses have
-  different timestamps, `stack_poses` automatically creates a `(time,
-  pose)` time coordinate instead of a shared 1D coordinate.
+    Without `pose`, the poses are labeled `0`, `1`, and so on. If the poses have
+    different timestamps, [`stack_poses`][confusius.multipose.stack_poses] creates a `(time, pose)` time coordinate instead
+    of a shared 1D one.
 
 ## Working with Multi-Pose Arrays
 
-Arithmetic, reductions over `time`, and selecting poses with `.isel` or `.sel` work
-directly on multi-pose arrays. So do `.vd.spacing` and `.vd.bounding_box`, which
-encloses all poses.
+Arithmetic, reductions over `time`, and selecting poses with
+[`.isel`][xarray.DataArray.isel] or [`.sel`][xarray.DataArray.sel] work directly on
+multi-pose arrays. So do [`.vd.spacing`][voxeldata.accessors.VoxelDataAccessor.spacing] and
+[`.vd.bounding_box`][voxeldata.accessors.VoxelDataAccessor.bounding_box], which encloses all poses.
 
 For [napari visualization](visualization.md#interactive-exploration-with-napari), each
 pose appears as a separate layer, positioned using its own affine:
@@ -228,16 +208,19 @@ Because each pose has its own grid, other operations need more care:
     subset = pose0.sel(time=slice(10, 60))
     ```
 
-  The same holds for `.vd.origin` and, with per-pose timestamps, `.vd.dt`. See
-  [Selecting by world coordinate](voxeldata.md#selecting-by-world-coordinate).
+    The same holds for [`.vd.origin`][voxeldata.accessors.VoxelDataAccessor.origin] and, with per-pose timestamps, [`.vd.dt`][voxeldata.accessors.VoxelDataAccessor.dt]. See
+    [Selecting by World Coordinate](https://confusius.tools/voxeldata/latest/user-guide/voxeldata/#selecting-by-world-coordinate).
+
 - **Masks and label maps** need a `pose` dimension of their own, such as `(pose, k, j,
-  i)`. A single `(k, j, i)` map is only accepted when every pose has the same grid.
-- **Reducing over `pose`**, as in `pwd.mean("pose")`, returns a plain array without
-  world coordinates, since no single geometry describes the result.
-  [Consolidate](#pose-consolidation) the poses instead.
-- **A single spatial grid** is required by [registration](registration.md) and by a
-  NIfTI file. Use a single pose or a [consolidated volume](#pose-consolidation), or
-  save one NIfTI file per pose with `{chunk}`.
+    i)`. A single `(k, j, i)` map is only accepted when every pose has the same grid.
+
+- **Reducing over `pose`**, as in [`pwd.mean("pose")`][xarray.DataArray.mean], returns
+    a plain array without world coordinates, since no single geometry describes the
+    result.
+    [Consolidate](#pose-consolidation) the poses instead.
+
+- **[Registration](registration.md)** needs a single spatial grid: register a single
+    pose or a [consolidated volume](#pose-consolidation).
 
 ## Slice Timing Correction
 
@@ -272,9 +255,9 @@ regular voxel grid with one voxel-to-world affine.
     rotating. Rotational sweeps (e.g., tomographic acquisitions) are not yet supported
     and will raise a `ValueError`.
 
-    Named frames must also agree across merged grids. Identical stacked frames
-    can collapse to one matrix; genuinely varying frames cannot describe one
-    consolidated volume. Apply a common frame or remove the varying frame first.
+    Space transforms must also agree across the merged grids. Identical per-pose
+    transforms collapse to one matrix, but transforms that vary can't describe one
+    consolidated volume: apply a common space or remove the varying transform first.
 
 It does this by:
 
@@ -309,51 +292,24 @@ while `slice_time` retains each slice's original acquisition time. The per-pose 
 stack becomes one `(4, 4)` affine for the combined volume.
 
 !!! warning "Regular spacing is required"
-    Consolidation raises a `ValueError` if slice positions are not regularly spaced
-    within the default relative tolerance of 1% (`rtol=0.01`). A regular grid is
+    Consolidation raises a `ValueError` if slice positions are not regularly spaced,
+    within a default relative tolerance
+    ([`rtol`][confusius.multipose.consolidate_poses(rtol)]) of 1%. A regular grid is
     required for registration and NIfTI export. Irregular spacing can indicate motor
     positioning errors.
 
 ## Saving
 
-### After Consolidation
-
-Consolidated data can be saved like any other VoxelData array:
-
-```python
-import confusius as cf
-
-anat = cf.load("sub-01_acq-anat_pwd.scan")
-volume = cf.multipose.consolidate_poses(anat)
-
-# NIfTI, with a matching fUSI-BIDS JSON sidecar.
-volume.fusi.save("sub-01_acq-anat_pwd.nii.gz")
-
-# Or Zarr.
-volume.fusi.save("sub-01_acq-anat_pwd.zarr")
-```
-
-### Without Consolidation
-
-**Zarr** preserves the `pose` dimension and its per-pose geometry:
+A consolidated volume saves like any other VoxelData array. Without consolidation, Zarr
+keeps the `pose` dimension and its per-pose geometry, while NIfTI needs one file per
+pose, written with the `{chunk}` filename pattern:
 
 ```python
-anat.fusi.save("sub-01_acq-anat_pwd_multipose.zarr")
+cf.save(pwd, "sub-01_task-awake_pwd.zarr")
+cf.save(pwd, "sub-01_task-awake_chunk-{chunk}_pwd.nii.gz")
 ```
 
-For **NIfTI**, include `{chunk}` in the filename to save one NIfTI file and JSON sidecar
-per pose:
-
-```python
-anat.fusi.save("sub-01_acq-anat_chunk-{chunk}_pwd.nii.gz")
-
-# Reload all poses together
-anat = cf.load("sub-01_acq-anat_chunk-{chunk}_pwd.nii.gz")
-```
-
-Files are numbered by pose label, so saving chunks requires unique, non-negative
-integer labels; relabel other poses with `.vd.assign_geometry_coords(pose=[...])`
-first. Loading sorts chunks by
-number, so poses saved out of order come back sorted. The `{chunk}` placeholder must
-appear exactly once in the filename (not in a directory name). Without it, saving to
-NIfTI requires selecting one pose or consolidating the array first.
+Files are numbered by pose label, so the labels must be unique non-negative integers;
+relabel other poses with
+[`.vd.assign_geometry_coords(pose=[...])`][voxeldata.accessors.VoxelDataAccessor.assign_geometry_coords]
+first. `{chunk}` must appear exactly once, in the filename and not in a directory name.

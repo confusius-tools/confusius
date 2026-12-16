@@ -7,7 +7,8 @@ icon: lucide/brush-cleaning
 !!! info "Coming soon"
     This page is currently under construction. The signal processing modules provide:
 
-    **Extraction** (from VoxelData, also available as `.vd` methods):
+    **Extraction** (from VoxelData, also available as `.vd` methods; see VoxelData's
+    [Signal Extraction guide](https://confusius.tools/voxeldata/latest/user-guide/extraction/)):
  
     - [`extract_with_mask`][voxeldata.extract.mask.extract_with_mask]: Flatten the mask dimensions into a voxel array using a boolean mask.
     - [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels]: Reduce signals within each region of an integer label map, averaging by default.
@@ -24,5 +25,5 @@ icon: lucide/brush-cleaning
     - [`detrend`][confusius.signal.detrend]: Remove linear or polynomial trends from time series.
     - [`clean`][confusius.signal.clean]: Apply full preprocessing pipeline in one step.
 
-    Please refer to the [signal](../api/signal.md) and [extraction](../api/extract.md)
+    Please refer to the [signal](../api/signal.md) and [extraction](https://confusius.tools/voxeldata/latest/api/extract/)
     API references for more information.

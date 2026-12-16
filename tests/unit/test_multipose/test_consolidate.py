@@ -6,7 +6,6 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 import xarray as xr
-from voxeldata.geometry import get_voxel_to_world_affine
 
 from confusius.io.scan import load_scan
 from confusius.multipose import consolidate_poses
@@ -87,7 +86,7 @@ class TestConsolidatePoses:
         """Every SCAN voxel keeps its lab-space world position after consolidation."""
         da = request.getfixturevalue(fixture_name)
         result = consolidate_poses(da)
-        assert get_voxel_to_world_affine(result).shape == (4, 4)
+        assert result.vd.voxel_to_world.shape == (4, 4)
         _assert_world_positions_preserved(da, result)
 
     @pytest.mark.parametrize(
@@ -148,33 +147,31 @@ class TestConsolidatePoses:
 
         result = consolidate_poses(da)
 
-        np.testing.assert_allclose(
-            get_voxel_to_world_affine(result)[:3, :3], linear, atol=1e-12
-        )
+        np.testing.assert_allclose(result.vd.voxel_to_world[:3, :3], linear, atol=1e-12)
         _assert_world_positions_preserved(da, result)
 
     def test_constant_per_grid_frame_collapses_to_shared_frame(self) -> None:
-        """An identical world frame on every grid remains valid after merging."""
+        """An identical world space on every grid remains valid after merging."""
         da, _ = _make_rotated_sweep()
         frame = np.eye(4)
         frame[:3, 3] = [5.0, -2.0, 1.0]
         frames = np.broadcast_to(frame, (da.sizes["pose"], 4, 4)).copy()
-        da = da.vd.set_affine("world_to_shared", frames)
+        da = da.vd.assign_transforms(shared=frames)
 
         result = consolidate_poses(da)
 
-        np.testing.assert_array_equal(result.vd.affines["world_to_shared"], frame)
+        np.testing.assert_array_equal(result.vd.transforms["shared"], frame)
 
     def test_scan_affines_pass_through(self, scan_3d: xr.DataArray) -> None:
         """Consolidation keeps the single (4, 4) SCAN affines unchanged.
 
-        `world_to_lab` and `world_to_probe` are not per-pose stacks, so they are not
+        `lab` and `probe` are not per-pose stacks, so they are not
         re-linked to the consolidated primary geometry.
         """
         result = consolidate_poses(scan_3d)
-        assert set(result.vd.affines) == {"world_to_lab", "world_to_probe"}
-        for key, value in scan_3d.vd.affines.items():
-            np.testing.assert_array_equal(result.vd.affines[key], value)
+        assert set(result.vd.transforms) == {"lab", "probe"}
+        for key, value in scan_3d.vd.transforms.items():
+            np.testing.assert_array_equal(result.vd.transforms[key], value)
 
     def test_4dscan_updates_time_coord_from_pose_timing(
         self, scan_4d: xr.DataArray
@@ -290,10 +287,10 @@ class TestConsolidatePoses:
         """A named frame that differs across poses cannot describe the merged volume."""
         frames = np.broadcast_to(np.eye(4), (scan_3d.sizes["pose"], 4, 4)).copy()
         frames[1, :3, 3] = [0.5, 0.0, 0.0]
-        scan_3d.vd.set_affine("world_to_varying", frames, inplace=True)
+        scan_3d.vd.assign_transforms(varying=frames, inplace=True)
 
         with pytest.raises(
-            ValueError, match="Cannot consolidate pose-dependent named affine"
+            ValueError, match="Cannot consolidate pose-dependent space transform"
         ):
             consolidate_poses(scan_3d)
 
@@ -310,19 +307,6 @@ class TestConsolidatePoses:
 
         with pytest.raises(ValueError, match="Every pose must carry its own affine"):
             consolidate_poses(da)
-
-    def test_geometry_depending_on_another_dimension_raises(self):
-        """A sweep is only defined when geometry depends on `pose` alone."""
-        affines = np.broadcast_to(np.eye(4), (2, 2, 4, 4)).copy()
-        affines[:, 1, 0, 3] = 1
-        data = create_voxeldata(
-            np.zeros((2, 2, 1, 2, 2)),
-            dims=("view", "pose", "k", "j", "i"),
-            voxel_to_world=affines,
-            geometry_dims=("view", "pose"),
-        )
-        with pytest.raises(ValueError, match="depends on 'pose' alone"):
-            consolidate_poses(data)
 
     def test_irregular_positions_raises(self, scan_3d_irregular_path: Path) -> None:
         """consolidate_poses raises ValueError when positions are not regularly spaced."""
@@ -405,7 +389,7 @@ class TestConsolidatePoses:
 
         consolidate_poses always reads positions from the primary voxel-to-world
         geometry. When the pose positions live in a named frame instead,
-        `.vd.apply(<name>)` moves them into the primary geometry first, giving the
+        `.vd.apply_affine(<name>)` moves them into the primary geometry first, giving the
         same consolidated result as data whose primary geometry held them from the
         start.
         """
@@ -432,16 +416,18 @@ class TestConsolidatePoses:
             dims=["pose", "k", "j", "i"],
             pose=np.arange(npose),
             voxel_to_world=np.stack([spacing_diag] * npose),
-            affines={"my_affine": translations},
+            transforms={"my_affine": translations},
             attrs={},
         )
 
         result_primary = consolidate_poses(da_primary)
-        result_rebased = consolidate_poses(da_secondary.vd.apply("my_affine"))
+        result_rebased = consolidate_poses(da_secondary.vd.set_world_space("my_affine"))
         np.testing.assert_array_equal(result_primary.values, result_rebased.values)
-        # The applied key stays as identity: the consolidated world frame still is
+        # The applied key stays as identity: the consolidated world space still is
         # the "my_affine" space.
-        np.testing.assert_array_equal(result_rebased.vd.affines["my_affine"], np.eye(4))
+        np.testing.assert_array_equal(
+            result_rebased.vd.transforms["my_affine"], np.eye(4)
+        )
         np.testing.assert_array_equal(
             result_primary.coords["k"].values, result_rebased.coords["k"].values
         )
@@ -611,6 +597,6 @@ class TestConsolidatePoses:
         result = consolidate_poses(da)
 
         assert result.sizes["j"] == 1
-        output_affine = get_voxel_to_world_affine(result)
+        output_affine = result.vd.voxel_to_world
         spacing_y = np.linalg.norm(output_affine[:3, 1])
         assert spacing_y == pytest.approx(intra_step)

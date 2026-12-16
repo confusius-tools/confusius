@@ -104,8 +104,9 @@ labels already track the reversal; do not modify the affine again.
 Read geometry through `data.vd.voxel_to_world` and `data.vd.world_units`;
 modify it using `set_voxel_to_world` and `set_world_units`. Do not edit `z/y/x` coordinate
 attributes directly. `set_world_units` only relabels the unit; use
-`data.vd.convert_world_units("mm")` to convert, which rescales the affine and named
-frames. `set_voxel_to_world` drops named frames unless `named_affines` is passed.
+`data.vd.convert_world_units("mm")` to convert, which rescales the affine and
+space transforms. `set_voxel_to_world` drops space transforms unless `transforms` is
+passed.
 
 `data.vd.origin`, `.spacing`, and `.direction` describe the sampled **array-space
 grid**, accounting for voxel-label offsets, strides, and reversals. They may differ from
@@ -120,9 +121,8 @@ not a probe position. Origins, orientations, and spatial scales may differ;
 `.vd.origin` then needs a selected pose, and so does `.vd.spacing` when scales
 differ. Pose labels only need to be unique; relabel them with
 `data.vd.assign_geometry_coords(pose=[...])`, not `assign_coords`. Do not silently
-resample mismatched grids. Leading dimensions may have any order; optional
-canonicalization places extra axes first and keeps `time` and `pose` in their input
-order.
+resample mismatched grids. Leading dimensions may have any order, and canonicalization
+keeps it.
 
 Sequential probe poses need their own timestamps, represented by a `time`
 coordinate with dimensions `(time, pose)` or `(pose, time)`. Simultaneous poses
@@ -142,8 +142,7 @@ selection.
 With per-pose timestamps, select one pose before time-label selection:
 
 ```python
-one = data.isel(pose=0).set_xindex("time")
-one.sel(time=...)
+data.isel(pose=0).sel(time=...)
 ```
 
 Do not combine separate probe positions into a spatial dimension without representing

@@ -508,15 +508,6 @@ shared.
 For a complete example, see [Processing beamformed IQ
 recordings](../examples/_built/iq/process_beamformed_iq.md).
 
-## Next Steps
-
-- **[Visualization](visualization.md):** Explore recordings with napari or create
-  figures with Matplotlib.
-- **[Quality control](quality-control.md):** Assess quality and identify artifacts.
-- **[Registration](registration.md):** Correct motion and align data to anatomical
-  templates.
-- **[Signal processing](signal.md):** Extract regional signals and denoise recordings.
-
 [^montaldo2009]:
     Montaldo, G., et al. "Coherent Plane-Wave Compounding for Very High Frame Rate
     Ultrasonography and Transient Elastography." IEEE Transactions on Ultrasonics,

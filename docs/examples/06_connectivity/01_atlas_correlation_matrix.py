@@ -104,7 +104,7 @@ registered, affine, diagnostics = cf.registration.register_volume(
     show_progress=False,
 )
 
-world_to_sform = template.vd.affines["world_to_sform"]
+world_to_sform = template.vd.transforms["sform"]
 subject_to_atlas = world_to_sform @ np.linalg.inv(affine)
 
 atlas = cf.datasets.fetch_brainglobe_atlas("allen_mouse_100um", check_latest=False)
@@ -121,15 +121,17 @@ atlas_native = atlas.atlas.resample_like(moving, subject_to_atlas)
 # hippocampus, thalamus, and hypothalamus.
 #
 # We extract left and right hemispheres separately via
-# [`get_masks`][confusius.atlas.AtlasAccessor.get_masks]'s `sides` argument: combining both
-# sides into one mask would average left/right signals together and hide
-# bilateral FC and interhemispheric differences. `get_masks` names each layer's `mask`
+# [`get_masks`][confusius.atlas.AtlasAccessor.get_masks]'s
+# [`sides`][confusius.atlas.AtlasAccessor.get_masks(sides)] argument: combining both
+# sides into one mask would average left/right signals together and hide bilateral FC
+# and interhemispheric differences.
+# [`get_masks`][confusius.atlas.AtlasAccessor.get_masks] names each layer's `mask`
 # coordinate with the acronym suffixed by `_L`/`_R`, and
-# [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels] carries that name
-# through to the output `region` coordinate, so the two hemispheres' masks can be
-# stacked and extracted in a single call. Within each area the left hemisphere is
-# ordered lateral-to-medial and the right medial-to-lateral, so each area block reads
-# as one continuous sweep across the slice.
+# [`.vd.extract_with_labels`][voxeldata.accessors.VoxelDataAccessor.extract_with_labels]
+# carries that name through to the output `region` coordinate, so the two hemispheres'
+# masks can be stacked and extracted in a single call. Within each area the left
+# hemisphere is ordered lateral-to-medial and the right medial-to-lateral, so each area
+# block reads as one continuous sweep across the slice.
 
 # %%
 groups = {
@@ -201,13 +203,16 @@ connectivity = cf.connectivity.ConnectivityMatrix(kind="correlation").fit_transf
 )[0]
 
 # %% [markdown]
-# [`plot_matrix`][confusius.plotting.plot_matrix]'s `groups` parameter annotates
-# contiguous blocks of regions with colored strips—handy here to keep track of which
-# brain area each region belongs to without cluttering the plot with per-region colors.
-# `group_colors` lets us reuse the atlas's own official colors for each area, computed
-# above from `atlas.atlas.lookup`, instead of arbitrary ones. The default diverging
-# colormap follows `bg_color`: `"coolwarm"` on a light background, `"berlin"` on a dark
-# one.
+# [`plot_matrix`][confusius.plotting.plot_matrix]'s
+# [`groups`][confusius.plotting.plot_matrix(groups)] parameter annotates contiguous
+# blocks of regions with colored strips—handy here to keep track of which brain area
+# each region belongs to without cluttering the plot with per-region colors.
+# [`group_colors`][confusius.plotting.plot_matrix(group_colors)] lets us reuse the
+# atlas's own official colors for each area, computed above from
+# [`lookup`][confusius.atlas.AtlasAccessor.lookup], instead of arbitrary ones. The
+# default diverging colormap follows
+# [`bg_color`][confusius.plotting.plot_matrix(bg_color)]: `"coolwarm"` on a light
+# background, `"berlin"` on a dark one.
 
 # %% tags=["thumbnail"]
 fig, ax = cf.plotting.plot_matrix(

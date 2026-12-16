@@ -6,10 +6,7 @@ import numpy as np
 import numpy.testing as npt
 import pytest
 import xarray as xr
-from voxeldata.geometry import (
-    attach_voxel_to_world_index,
-    get_voxel_to_world_affine,
-)
+from voxeldata import assign_index
 
 from confusius.plotting import VolumePlotter, plot_composite
 from confusius.registration import resample_like
@@ -30,9 +27,9 @@ def _shifted_volume(template: xr.DataArray, shift: float = 0.07) -> xr.DataArray
 
 def _shift_voxeldata_origin(data: xr.DataArray, *, x_shift: float) -> xr.DataArray:
     """Return `data` on the same voxel grid but shifted in world `x`."""
-    affine = get_voxel_to_world_affine(data).copy()
+    affine = data.vd.voxel_to_world.copy()
     affine[2, 3] += x_shift
-    return attach_voxel_to_world_index(data.copy(), affine)
+    return assign_index(data.copy(), affine)
 
 
 class TestAddCompositeChannels:

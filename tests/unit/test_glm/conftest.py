@@ -10,10 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
-from voxeldata.geometry import (
-    attach_voxel_to_world_index,
-    get_voxel_to_world_affine,
-)
+from voxeldata import assign_index
 
 from confusius.xarray import create_voxeldata
 
@@ -128,7 +125,7 @@ def spatial_maps(rng):
 def spatial_maps_with_mismatched_k(spatial_maps):
     """Spatial maps where the second map has mismatched native `k` coordinates."""
     second = spatial_maps[1]
-    bad = attach_voxel_to_world_index(
+    bad = assign_index(
         xr.DataArray(
             second.data,
             dims=second.dims,
@@ -138,7 +135,7 @@ def spatial_maps_with_mismatched_k(spatial_maps):
                 "i": second.coords["i"].values,
             },
         ),
-        get_voxel_to_world_affine(second),
+        second.vd.voxel_to_world,
     )
     return [spatial_maps[0], bad]
 
