@@ -10,6 +10,15 @@ icon: lucide/history
 
 Current development version for the next ConfUSIus release.
 
+### :frame_photo: Napari plugin
+
+- Saving a Labels layer created by
+  [`draw_napari_labels`][confusius.plotting.draw_napari_labels] from the napari
+  UI writes the painted integer label map on the background's spatial grid. It wrote
+  the background image instead: as `float32` for a 3D background, and as the whole
+  time series for a `(time, k, j, i)` one
+  ([#652](https://github.com/confusius-tools/confusius/pull/652)).
+
 ## 0.11.0
 
 Released 2026-12-20.
