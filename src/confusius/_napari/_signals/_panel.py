@@ -415,14 +415,14 @@ class SignalPanel(QWidget):
         # First try the configured x-axis dimension.
         if xaxis_dim:
             for layer in self._viewer.layers:
-                da = layer.metadata.get("xarray")
+                da = layer.metadata.get("displayed_xarray")
                 if da is not None and xaxis_dim in da.dims:
                     self._cached_xaxis_dim_index = list(da.dims).index(xaxis_dim)
                     return self._cached_xaxis_dim_index
 
         # Fall back to looking for 'time'.
         for layer in self._viewer.layers:
-            da = layer.metadata.get("xarray")
+            da = layer.metadata.get("displayed_xarray")
             if da is not None and TIME_DIM in da.dims:
                 self._cached_xaxis_dim_index = list(da.dims).index(TIME_DIM)
                 return self._cached_xaxis_dim_index
@@ -511,7 +511,7 @@ class SignalPanel(QWidget):
                 elif t == "image" and not getattr(layer, "rgb", False):
                     # Include layers with at least one non-displayed signal
                     # dimension so spatial maps (tSNR, CV, ...) are excluded.
-                    da = layer.metadata.get("xarray")
+                    da = layer.metadata.get("displayed_xarray")
                     if da is not None:
                         has_signal_dim = any(
                             i not in displayed_dims and da.shape[i] > 1
@@ -608,7 +608,7 @@ class SignalPanel(QWidget):
         if (
             layer is not None
             and layer._type_string == "image"
-            and "xarray" in layer.metadata
+            and "displayed_xarray" in layer.metadata
         ):
             self._refresh_xaxis_combo()
 
@@ -632,14 +632,14 @@ class SignalPanel(QWidget):
         if layer is None or layer._type_string != "image":
             return []
 
-        da = layer.metadata.get("xarray")
+        da = layer.metadata.get("displayed_xarray")
 
         # If the active layer has no xarray metadata (e.g., video layer),
         # search for the first image layer that does.
         if da is None:
             for other in self._viewer.layers:
                 if other._type_string == "image":
-                    da = other.metadata.get("xarray")
+                    da = other.metadata.get("displayed_xarray")
                     if da is not None:
                         break
 
@@ -694,7 +694,9 @@ class SignalPanel(QWidget):
         if self._plotter is not None and dim:
             self._plotter.set_xaxis_dim(dim)
 
-    def _spatial_info(self) -> tuple[tuple[int, ...], dict[str, Any]] | None:
+    def _spatial_info(
+        self,
+    ) -> tuple[tuple[int, ...], dict[str, Any], dict[str, Any]] | None:
         """Return the spatial shape and layer geometry of the first signal layer.
 
         Spatial axes are those named `z`, `y`, or `x` in the xarray metadata.
@@ -711,13 +713,15 @@ class SignalPanel(QWidget):
             from the *same* layer so they are guaranteed to be consistent, and
             copying `units`/`axis_labels` keeps napari's world units consistent
             across layers (otherwise it warns and stops rendering units).
+        metadata : dict[str, Any]
+            Metadata of the reference layer.
 
         Returns `None` when no suitable layer is found.
         """
         for layer in self._viewer.layers:
             if layer._type_string != "image":
                 continue
-            da = layer.metadata.get("xarray")
+            da = layer.metadata.get("displayed_xarray")
             if da is not None:
                 spatial_indices = [
                     i
@@ -739,7 +743,7 @@ class SignalPanel(QWidget):
                 "axis_labels": tuple(layer.axis_labels[i] for i in spatial_indices),
                 "units": tuple(layer.units[i] for i in spatial_indices),
             }
-            return shape, geometry
+            return shape, geometry, layer.metadata
         return None
 
     def _create_points_layer(self) -> None:
@@ -755,7 +759,7 @@ class SignalPanel(QWidget):
         ndim = 3
         kwargs: dict[str, Any] = {}
         if info is not None:
-            shape, kwargs = info
+            shape, kwargs, _ = info
             ndim = len(shape)
             # napari's default point size is 10 world-units, which is enormous for
             # mm-scale data.
@@ -777,10 +781,14 @@ class SignalPanel(QWidget):
         """
         import numpy as np
 
+        from confusius._utils.napari import build_labels_layer_metadata
+
+        name = "Labels (3D)"
         info = self._spatial_info()
-        shape, kwargs = info if info is not None else ((64, 64, 64), {})
+        shape, kwargs, metadata = info if info is not None else ((64, 64, 64), {}, {})
         self._viewer.add_labels(  # type: ignore
             np.zeros(shape, dtype=np.int32),
-            name="Labels (3D)",
+            name=name,
+            metadata=build_labels_layer_metadata(metadata, name, shape),
             **kwargs,
         )

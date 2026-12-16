@@ -1183,7 +1183,7 @@ try:
     # video viewer in one process crashes some GL drivers (Mesa), even in a new
     # window.
     viewer9, widget9, fusi9 = viewer6, widget6, fusi_layer
-    da_meta9 = fusi9.metadata["xarray"]
+    da_meta9 = fusi9.metadata["displayed_xarray"]
 
     # Two behavioural events to annotate, with absolute world-time onsets and
     # durations (seconds): a "rearing" event, then a "grooming" event.

@@ -44,7 +44,7 @@ def _world_coord_1d(da: xr.DataArray, name: str, dim: str) -> np.ndarray:
 
 def _meta_with_da(da: xr.DataArray) -> dict:
     """Build napari-style metadata carrying the original DataArray."""
-    return {"metadata": {"xarray": da}}
+    return {"metadata": {"displayed_xarray": da}}
 
 
 def _meta_from_layer(
@@ -56,7 +56,7 @@ def _meta_from_layer(
 
     Mirrors what napari populates from a labels layer's `_get_state()`:
     `scale`, `translate`, `axis_labels`, and optionally `units`.
-    No `"xarray"` key is present, so the writer must reconstruct.
+    No `"displayed_xarray"` key is present, so the writer must reconstruct.
     """
     import confusius  # noqa: F401 — registers .fusi accessor
 

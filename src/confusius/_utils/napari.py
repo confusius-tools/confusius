@@ -246,7 +246,7 @@ def build_napari_layer_data(
         world-space `scale`/`translate`, world `axis_labels`, `units` when the
         coordinates carry them, a `colormap` (from `data.attrs` for images, falling
         back to `"gray"`, or a per-label colormap for labels when available), and
-        `metadata` with the displayed (`"xarray"`) and input (`"source_xarray"`)
+        `metadata` with the displayed (`"displayed_xarray"`) and input (`"source_xarray"`)
         DataArrays. Image layers also get `rgb=False`, and labels carrying
         `roi_labels` attrs get matching `features`. `layer_type` is the napari layer
         type that was built, `"image"` or `"labels"`.
@@ -326,7 +326,10 @@ def build_napari_layer_data(
             "scale": scale,
             "translate": translate,
             "axis_labels": axis_labels,
-            "metadata": {"xarray": display_data, "source_xarray": source_data},
+            "metadata": {
+                "displayed_xarray": display_data,
+                "source_xarray": source_data,
+            },
         }
         if any(u is not None for u in all_units):
             kwargs["units"] = all_units
@@ -337,7 +340,7 @@ def build_napari_layer_data(
                 display_data = display_data.astype(np.int32)
             else:
                 # napari paints into the layer data in place. Sharing that buffer
-                # with `metadata["xarray"]` hid edits from the writers, which
+                # with `metadata["displayed_xarray"]` hid edits from the writers, which
                 # compare the two to detect them.
                 display_data = display_data.copy()
             colormap = build_direct_label_colormap(display_data)
@@ -364,6 +367,77 @@ def build_napari_layer_data(
 
         layers.append((display_data.data, kwargs, resolved_layer_type))
     return layers
+
+
+def build_labels_layer_metadata(
+    metadata: dict[str, Any], name: str, shape: tuple[int, ...]
+) -> dict[str, xr.DataArray]:
+    """Return the metadata of a labels layer drawn over a layer built from a DataArray.
+
+    The napari writers save a labels layer's `"source_xarray"` holding the painted
+    labels, mapped back from the displayed grid with nearest-neighbor interpolation,
+    so oblique data keeps its own grid. This builds all-zero integer label templates
+    on the displayed and source grids of the reference layer: without them, labels
+    drawn over oblique data are saved on the resampled display grid, and the reference
+    image would be saved in place of the labels.
+
+    Parameters
+    ----------
+    metadata : dict
+        Metadata of the reference layer, holding the displayed (`"displayed_xarray"`) and,
+        optionally, the source (`"source_xarray"`) VoxelData arrays.
+    name : str
+        Name of the label maps.
+    shape : tuple[int, ...]
+        Shape of the labels layer data.
+
+    Returns
+    -------
+    dict[str, xarray.DataArray]
+        Label templates keyed `"displayed_xarray"` and `"source_xarray"`, without the time
+        dimension or attributes of the reference arrays. Empty when the reference
+        layer has no DataArray or when the labels layer does not cover its grid.
+    """
+    display = metadata.get("displayed_xarray")
+    if display is None:
+        return {}
+    templates = {
+        key: _make_label_template(data, name)
+        for key, data in (
+            ("displayed_xarray", display),
+            ("source_xarray", metadata.get("source_xarray", display)),
+        )
+    }
+    if templates["displayed_xarray"].shape != tuple(shape):
+        return {}
+    return templates
+
+
+def _make_label_template(data: xr.DataArray, name: str) -> xr.DataArray:
+    """Return an all-zero int32 label map on the spatial grid of a VoxelData array.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        VoxelData array whose spatial grid the label map uses.
+    name : str
+        Name of the label map.
+
+    Returns
+    -------
+    xarray.DataArray
+        All-zero label map, without the time dimension or attributes of `data`.
+    """
+    # Timing coordinates, such as a scalar `time` or `slice_time`, are meaningless on
+    # a label map.
+    data = data.drop_vars(
+        [name for name, coord in data.coords.items() if TIME_DIM in (name, *coord.dims)]
+    )
+    if TIME_DIM in data.dims:
+        data = data.isel({TIME_DIM: 0})
+    template = data.copy(data=np.zeros(data.shape, dtype=np.int32))
+    template.attrs = {}
+    return template.rename(name)
 
 
 def share_image_contrast_limits(
