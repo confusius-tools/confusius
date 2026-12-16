@@ -9,26 +9,30 @@ processing. Following the VoxelData model, data is stored with native voxel dime
 import json
 import re
 import warnings
+from math import prod
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+import dask
 import dask.array as da
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
+from dask.utils import parse_bytes
 from pydantic import ValidationError
-
-from confusius._dims import VOXEL_DIMS, WORLD_DIMS
-from confusius._utils.coordinates import (
+from voxeldata import reindex_voxels
+from voxeldata.coordinates import (
     get_coordinate_spacing_info,
     get_representative_step,
 )
-from confusius._utils.geometry import (
-    get_voxel_to_world_affine,
-    get_voxel_to_world_index_spacing,
-    get_voxel_to_world_units,
+
+from confusius._dims import VOXEL_DIMS, WORLD_DIMS
+from confusius._utils.deprecation import (
+    rename_legacy_transforms,
+    strip_legacy_transform_prefix,
 )
 from confusius._utils.stack import find_stack_level
+from confusius._utils.timing import get_positive_duration
 from confusius.bids import (
     create_bids_slice_timing_from_coordinate,
     create_slice_time_coordinate_from_bids,
@@ -46,8 +50,7 @@ from confusius.timing import (
     convert_time_reference,
     convert_time_units,
 )
-from confusius.validation import ensure_voxeldata
-from confusius.xarray.affine import reindex_voxels
+from confusius.validation import canonicalize_voxeldata
 from confusius.xarray.create import create_voxeldata
 
 if TYPE_CHECKING:
@@ -389,7 +392,7 @@ def _find_bids_sidecars(path: Path) -> list[Path]:
 
 
 def _load_nifti_sidecar(path: Path) -> dict[str, Any]:
-    """Load and validate inherited BIDS JSON sidecars for a NIfTI file.
+    """Load inherited BIDS JSON sidecars for a NIfTI file.
 
     Parameters
     ----------
@@ -399,37 +402,42 @@ def _load_nifti_sidecar(path: Path) -> dict[str, Any]:
     Returns
     -------
     dict[str, Any]
-        Sidecar attributes converted to ConfUSIus (snake_case) naming via `from_bids`.
-        Empty dict when no matching sidecar is found.
+        Metadata using fUSI-BIDS field names and units. Empty dict when no
+        matching sidecar is found.
     """
     sidecar_data: dict[str, Any] = {}
     for sidecar_path in _find_bids_sidecars(path):
         with open(sidecar_path) as f:
             sidecar_data.update(json.load(f))
 
-    if sidecar_data:
-        try:
-            validate_metadata(sidecar_data)
-        except ValidationError as e:
-            warnings.warn(
-                f"fUSI-BIDS validation warning:\n{format_validation_error(e)}",
-                stacklevel=find_stack_level(),
-            )
-        except Exception as e:  # noqa: BLE001
-            warnings.warn(
-                f"fUSI-BIDS validation warning: {e}", stacklevel=find_stack_level()
-            )
+    return sidecar_data
 
-    return from_bids(sidecar_data)
+
+def _warn_on_invalid_sidecar(metadata: dict[str, Any]) -> None:
+    """Report invalid fUSI-BIDS metadata while allowing conversion to continue.
+
+    Parameters
+    ----------
+    metadata : dict[str, Any]
+        Sidecar fields using fUSI-BIDS names and units.
+    """
+    try:
+        validate_metadata(metadata)
+    except ValidationError as exc:
+        detail = format_validation_error(exc)
+    except Exception as exc:  # noqa: BLE001
+        detail = str(exc)
+    else:
+        return
+    warnings.warn(
+        f"fUSI-BIDS validation warning: {detail}", stacklevel=find_stack_level()
+    )
 
 
 def _load_nifti_with_nibabel(
     path: Path,
-) -> tuple[
-    "nib.nifti1.Nifti1Image | nib.nifti2.Nifti2Image",
-    "_NiftiHeaderExtractor",
-]:
-    """Load a NIfTI file and return the image object with its header extractor.
+) -> "nib.nifti1.Nifti1Image | nib.nifti2.Nifti2Image":
+    """Load a NIfTI file as a NiBabel image object.
 
     Parameters
     ----------
@@ -438,10 +446,8 @@ def _load_nifti_with_nibabel(
 
     Returns
     -------
-    img : nib.nifti1.Nifti1Image or nib.nifti2.Nifti2Image
+    nib.nifti1.Nifti1Image or nib.nifti2.Nifti2Image
         NiBabel NIfTI image object with proxy data array.
-    extractor : _NiftiHeaderExtractor
-        Header extractor for the loaded image.
     """
     import nibabel as nib
 
@@ -452,7 +458,7 @@ def _load_nifti_with_nibabel(
             " .nii or .nii.gz suffixes."
         )
 
-    return img, _NiftiHeaderExtractor(img.header)
+    return img
 
 
 def _resolve_spatial_geometry_from_nifti(
@@ -470,12 +476,12 @@ def _resolve_spatial_geometry_from_nifti(
 
     Selects the primary affine (sform preferred over qform when both are valid)
     and derives the full voxel-to-world affine plus its shared unit, ready to
-    pass straight to `attach_voxel_to_world_index` as `voxel_to_world=`/`units=`.
+    pass straight to `assign_index` as `voxel_to_world=`/`units=`.
     When a valid affine is available, `voxel_to_world`
     carries it exactly (any rotation/shear included) -- no axis-aligned-only
-    decomposition. The world coordinate frame is defined by the primary
+    decomposition. The world space is defined by the primary
     affine's translation and zoom; every affine (primary and secondary) is
-    re-expressed against that shared frame, so a secondary qform keeps its
+    re-expressed against that shared space, so a secondary qform keeps its
     relationship to the world coordinates.
 
     With `coordinate_affine="auto"` and both sform and qform codes zero,
@@ -571,21 +577,21 @@ def _resolve_spatial_geometry_from_nifti(
     # exactly equivalent to evaluating the affine at voxel-index 0 along that
     # axis (index 0 zeroes out that column's contribution).
     #
-    # The primary form *is* the array's world frame, so its entry is identity.
+    # The primary form *is* the array's world space, so its entry is identity.
     # Storing it (rather than omitting it) is what lets `apply_affine` keep track
     # of it: applying another affine re-expresses this identity into the
-    # relationship between the new world frame and the original primary form, so
+    # relationship between the new world space and the original primary form, so
     # `save_nifti` can still write that form back to the header (#397). The
     # secondary form is a genuinely distinct relationship:
-    # secondary = world_to_<secondary> @ primary, so
-    # world_to_<secondary> = secondary @ inv(primary).
+    # secondary = transforms[<secondary>] @ primary, so
+    # transforms[<secondary>] = secondary @ inv(primary).
     voxel_to_world = primary_affine[[2, 1, 0, 3]][:, [2, 1, 0, 3]]
-    extra_attrs["affines"] = {f"world_to_{primary_prefix}": np.eye(4)}
+    extra_attrs["affines"] = {primary_prefix: np.eye(4)}
     if secondary_affine is not None:
         world_to_secondary = secondary_affine @ np.linalg.inv(primary_affine)
-        extra_attrs["affines"][f"world_to_{secondary_prefix}"] = world_to_secondary[
-            [2, 1, 0, 3]
-        ][:, [2, 1, 0, 3]]
+        extra_attrs["affines"][secondary_prefix] = world_to_secondary[[2, 1, 0, 3]][
+            :, [2, 1, 0, 3]
+        ]
 
     return voxel_to_world, units, extra_attrs
 
@@ -1131,62 +1137,145 @@ def _pop_extra_dim_attrs(attrs: dict[str, Any]) -> None:
         attrs.pop(key, None)
 
 
-def _reverse_chunk_spec(
-    chunks: int | tuple[int, ...] | str | None, ndim: int
-) -> int | tuple[int, ...] | str | None:
-    """Reverse a per-axis Dask chunk specification to match NIfTI's native axis order.
-
-    `load_nifti`'s `chunks` parameter is documented in ConfUSIus (post-transpose) axis
-    order, but the Dask array is now built directly from the NIfTI `ArrayProxy` in its
-    native (pre-transpose) axis order and transposed afterward. A tuple `chunks`
-    specification must therefore be reversed before being passed to `da.from_array` so
-    that, once transposed, it lines up with the axes the caller intended.
+def _get_scaled_proxy_dtype(proxy: "nib.arrayproxy.ArrayProxy") -> np.dtype:
+    """Infer the dtype returned by a NiBabel proxy from its scaling metadata.
 
     Parameters
     ----------
-    chunks : int or tuple[int, ...] or str or None
-        Chunk specification as documented for `load_nifti`, in ConfUSIus axis order.
-    ndim : int
-        Number of dimensions of the array being chunked.
+    proxy : nibabel.arrayproxy.ArrayProxy
+        NIfTI array proxy with the storage dtype, slope and intercept.
 
     Returns
     -------
-    int or tuple[int, ...] or str or None
-        `chunks` unchanged if order-independent (`int`, `str`, or `None`), or with its
-        top-level axis order reversed if given as a tuple.
+    numpy.dtype
+        Dtype of the voxel values after read scaling.
+
+    Raises
+    ------
+    ValueError
+        If the scaled integer range exceeds all available floating-point types.
     """
-    if not isinstance(chunks, tuple):
-        return chunks
-    if len(chunks) != ndim:
-        return chunks
-    return chunks[::-1]
+    from nibabel.volumeutils import int_scinter_ftype
+
+    dtype = proxy.dtype
+    slope, inter = np.asarray(proxy.slope), np.asarray(proxy.inter)
+    if slope == 1 and inter == 0:
+        return dtype
+
+    # ArrayProxy uses the slope's precision for a safely castable intercept.
+    if np.can_cast(inter.dtype, slope.dtype):
+        inter = inter.astype(slope.dtype, copy=False)
+    if dtype.kind in "iu":
+        # NiBabel selects a float type that can scale the full storage range.
+        default = slope.dtype.type if slope.dtype.kind == "f" else np.float64
+        ftype = int_scinter_ftype(dtype, slope, inter, default)
+        slope, inter = slope.astype(ftype), inter.astype(ftype)
+
+    # Read scaling skips identity operations, so only active factors promote.
+    if slope != 1:
+        dtype = np.promote_types(dtype, slope.dtype)
+    if inter != 0:
+        dtype = np.promote_types(dtype, inter.dtype)
+    return dtype
 
 
-def load_nifti(
-    path: str | Path,
-    chunks: int | tuple[int, ...] | str | None = "auto",
-    *,
-    coordinate_affine: Literal["auto", "sform", "qform"] = "auto",
-) -> xr.DataArray:
-    """Load a NIfTI file as a lazy VoxelData array.
+def _build_dask_array_from_nifti_dataobj(
+    img: "nib.nifti1.Nifti1Image | nib.nifti2.Nifti2Image",
+    axis_order: tuple[int, ...],
+    chunks: int | tuple[int, ...] | str | None,
+) -> da.Array:
+    """Build a Dask array in ConfUSIus voxel order from a NiBabel image's dataobj.
 
-    Loads NIfTI files using nibabel's proxy arrays for memory-efficient access, wrapping
-    the data in Dask arrays for chunked, parallel processing. The data is transposed to
-    ConfUSIus conventions with voxel-space dimensions `(time, k, j, i)` and derived
-    world coordinates `z`, `y`, `x`.
+    `img.dataobj` is either a nibabel `ArrayProxy` (image loaded from disk) or a plain
+    `numpy.ndarray` (in-memory image, e.g. `nib.Nifti1Image(data, affine)`). Both
+    expose `.shape`, `.dtype`, and numpy-style `__getitem__` slicing (the proxy
+    applying any slope/intercept scaling lazily per chunk), so both are passed to
+    `da.from_array` as-is. Converting a proxy through `np.asanyarray` first would force
+    it into a concrete `numpy.memmap`, which `da.from_array` then copies while building
+    the graph. `name=False` gives the graph a random key instead of one derived by
+    hashing every voxel of an in-memory array.
 
-    A BIDS-style JSON sidecar file is loaded automatically when present. For files
-    inside a BIDS dataset, matching sidecars are inherited from the dataset root to the
-    recording folder before conversion to ConfUSIus attributes.
+    NIfTI stores data with shape (x, y, z, time) in column-major order. `ArrayProxy`
+    has no `.T`, so the Dask array is built in that native order and transposed
+    afterward (a metadata-only Dask op) to reach ConfUSIus order (time, k, j, i).
 
     Parameters
     ----------
-    path : str or pathlib.Path
-        Path to the NIfTI file (`.nii` or `.nii.gz`). A single `{chunk}` placeholder
-        in the filename loads all matching integer chunk indices in numeric order
-        and stacks them with [stack_poses][confusius.multipose.stack_poses]. Chunk
-        indices become integer `pose` labels, even when only one file matches.
-        Each chunk must satisfy `stack_poses`' single-pose input requirements.
+    img : nibabel.nifti1.Nifti1Image or nibabel.nifti2.Nifti2Image
+        NiBabel NIfTI image.
+    axis_order : tuple[int, ...]
+        NIfTI axis indices in output order.
+    chunks : int or tuple[int, ...] or str or None
+        Chunk specification in ConfUSIus (post-transpose) axis order, as documented
+        for `load_nifti`.
+
+    Returns
+    -------
+    dask.array.Array
+        Data transposed to ConfUSIus voxel order `(..., time, k, j, i)`.
+    """
+    from nibabel.arrayproxy import ArrayProxy, get_obj_dtype
+
+    dataobj = img.dataobj
+    dtype = (
+        _get_scaled_proxy_dtype(dataobj)
+        if isinstance(dataobj, ArrayProxy)
+        else get_obj_dtype(dataobj)
+    )
+    if isinstance(chunks, tuple) and len(chunks) == len(axis_order):
+        chunks = tuple(chunks[axis_order.index(i)] for i in range(len(axis_order)))
+    elif (
+        chunks == "auto"
+        and isinstance(dataobj, ArrayProxy)
+        and dataobj.ndim >= 2
+        and all(dataobj.shape)
+    ):
+        target = parse_bytes(dask.config.get("array.chunk-size"))
+        remaining = max(1, target // dtype.itemsize)
+        if dataobj.ndim >= 4:
+            remaining = max(remaining, prod(dataobj.shape[:3]))
+        # Filling faster axes first keeps every chunk contiguous on disk.
+        chunk_shape = []
+        for size in dataobj.shape:
+            extent = min(size, remaining)
+            chunk_shape.append(extent)
+            remaining //= extent
+        chunks = tuple(chunk_shape)
+    dask_arr = da.from_array(
+        dataobj,
+        chunks=da.core.normalize_chunks(chunks, dataobj.shape, dtype=dtype),
+        asarray=False,
+        name=False,
+        meta=np.empty((), dtype=dtype),
+    )
+    return dask_arr.astype(dtype, copy=False).transpose(axis_order)
+
+
+def convert_from_nifti(
+    img: "nib.nifti1.Nifti1Image | nib.nifti2.Nifti2Image",
+    chunks: int | tuple[int, ...] | str | None = "auto",
+    *,
+    coordinate_affine: Literal["auto", "sform", "qform"] = "auto",
+    sidecar: dict[str, Any] | None = None,
+) -> xr.DataArray:
+    """Convert an in-memory NiBabel NIfTI image to a VoxelData array.
+
+    This is the image-based counterpart to `load_nifti`, which opens the file, reads its
+    BIDS JSON sidecars, and delegates to this function. It reads directly from an
+    already-constructed `nibabel.Nifti1Image`/`nibabel.Nifti2Image` instance instead of
+    a path, and never looks for a sidecar on disk: sidecar metadata is used only when
+    passed through `sidecar`. Useful for interoperating with libraries such as `nilearn`
+    that hand back NIfTI images rather than file paths.
+
+    An image backed by a file on disk (e.g. from `nibabel.load`, whose `img.dataobj` is
+    a NiBabel `ArrayProxy`) stays lazy, including images with slope/intercept scaling.
+    Voxel data is read when the returned array is computed, so the file must remain
+    available until then.
+
+    Parameters
+    ----------
+    img : nibabel.nifti1.Nifti1Image or nibabel.nifti2.Nifti2Image
+        In-memory NiBabel NIfTI image.
     chunks : int or tuple[int, ...] or str or None, default: "auto"
         How to chunk the array. Must be one of the following forms.
 
@@ -1196,9 +1285,9 @@ def load_nifti(
           500), (400, 400))`.
         - A size in bytes, like `"100 MiB"` which will choose a uniform block-like
           shape.
-        - The word `"auto"` to let Dask choose chunk sizes based on heuristics. See
-          `dask.array.normalize_chunks` for more details on how chunk sizes are
-          determined.
+        - The word `"auto"` to use the disk-order chunking described in
+          `load_nifti` for file-backed images. Dask chooses chunk sizes for
+          in-memory arrays.
         - `-1` or `None` as a blocksize indicate the size of the corresponding
           dimension.
     coordinate_affine : {"auto", "sform", "qform"}, default: "auto"
@@ -1210,140 +1299,93 @@ def load_nifti(
         - `"qform"` forces the qform to define the in-memory coordinate geometry.
 
         The non-selected valid header affine is still preserved in
-        `data_array.attrs["affines"]` as a world-to-world transform.
+        `data_array.vd.transforms` as a world-to-world transform.
+    sidecar : dict[str, Any], optional
+        Metadata using fUSI-BIDS field names and units, as returned by
+        `convert_to_nifti` or read from a BIDS JSON sidecar. Entries override
+        header-derived attributes and feed timing and extra-dimension reconstruction.
+        When `SliceTiming` is supplied without `SliceEncodingDirection`, the
+        header's slice axis gives the order of increasing slice index. If no sidecar
+        is provided, only the NIfTI header is used.
 
     Returns
     -------
     xarray.DataArray
-        Lazy VoxelData array with voxel-space dimensions in ConfUSIus
-        order (`k`, `j`, `i` plus optional `time`) and world coordinates `z`, `y`,
-        `x`. Data is wrapped
-        in a Dask array for out-of-core computation.
+        VoxelData array with voxel-space dimensions in ConfUSIus order (`k`, `j`, `i`
+        plus optional `time`) and world coordinates `z`, `y`, `x`. Extra NIfTI
+        axes precede these dimensions in their original file order.
 
     Raises
     ------
-    FileNotFoundError
-        If no files match a `{chunk}` filename template.
+    TypeError
+        If `img` is not a `nibabel.Nifti1Image` or `nibabel.Nifti2Image`.
     ValueError
-        If `{chunk}` occurs outside the filename or more than once, or the loaded
-        chunks cannot be stacked with `stack_poses`.
+        If the chunk specification or reconstructed VoxelData geometry is invalid,
+        or if `coordinate_affine` is `"sform"` or `"qform"` and that form's code is
+        zero in the header.
 
     Notes
     -----
-    In memory, the coordinate-defining geometry uses native voxel dimensions `k`, `j`,
-    `i` and derived world coordinates `z`, `y`, `x`. `coordinate_affine` controls which
-    NIfTI header affine defines that voxel-to-world mapping.
-
-    Gzip-compressed `.nii.gz` files do not support true random access. Repeated lazy
-    partial reads, such as per-frame loops, may decompress the file again for each
-    independent Dask computation. If the file fits in memory, use `.compute()` for
-    ordinary eager processing, or `.persist()` before many downstream Dask operations
-    that should stay chunked and parallel. For larger repeated random-access workloads,
-    prefer Zarr or uncompressed `.nii`.
-
-    World-to-world affines are stored in `da.attrs["affines"]`, a dict keyed by
-    affine name. Each value is a 4×4 affine in ConfUSIus `(z, y, x)` convention that
-    maps **world coordinates** (as stored in `da.coords`) to world-space
-    coordinates. Apply as `da.attrs["affines"]["world_to_sform"] @ np.array([pz, py,
-    px, 1.0])` to get `[wz, wy, wx, 1]`, where `pz`, `py`, `px` come from
-    `da.coords["z"]`, `da.coords["y"]`, `da.coords["x"]` respectively.
-
-    Unlike the NIfTI affine (which maps voxel *indices* to world space), the
-    `world_to_*` affines are invariant to any slicing or downsampling because they
-    operate on world positions, not grid indices.
-
-    With `coordinate_affine="auto"`, affine selection follows NIfTI conventions:
-
-    - If `sform_code > 0`: sform is used as the primary affine; an identity
-      `"world_to_sform"` entry is written. When `qform_code > 0` as well, a
-      `"world_to_qform"` entry is also stored as secondary.
-    - Else, if only `qform_code > 0`: qform is used as the primary affine; only an
-      identity `"world_to_qform"` entry is written.
-
-    The primary form's identity entry is what keeps that form recoverable after
-    [`apply`][confusius.xarray.FUSIAffineAccessor.apply] re-anchors the world
-    frame elsewhere: it is re-expressed along with the other entries, so
-    [`save_nifti`][confusius.io.save_nifti] can still write the original header form.
-    - If both codes are zero: a warning is emitted, coordinates are built from
-      `pixdim` only (origin 0, step = voxel size), and no `"affines"` entry is
-      stored in `da.attrs`.
-
-    Choosing `coordinate_affine="sform"` or `"qform"` *forces* that header affine:
-    unlike `"auto"`, there is no fallback to the other form or to `pixdim` when the
-    requested affine is not valid -- `load_nifti` raises `ValueError` instead.
-
-    Processing-window durations and strides in JSON (including ConfUSIus-prefixed
-    B-mode and axial-velocity durations) are converted from milliseconds to the loaded
-    time coordinate's units. Without a time coordinate or declared time units, seconds
-    are assumed.
-
-    The raw integer form codes are stored as `da.attrs["qform_code"]` and
-    `da.attrs["sform_code"]` (only when > 0) so that a save/load roundtrip can
-    reproduce the original NIfTI header codes.
+    When both `sform_code` and `qform_code` are 0, the header stores no orientation.
+    Following the
+    [NIfTI-1 standard](https://github.com/NIFTI-Imaging/nifti_clib/blob/master/niftilib/nifti1.h)
+    ("method 1"), the voxel-to-world affine is then built from the voxel sizes alone:
+    the first voxel sits at the origin and no axis is rotated or flipped. A warning is
+    emitted. NiBabel's `img.affine`, used by nilearn and other NiBabel-based tools,
+    follows SPM instead: it puts the central voxel at the origin and negates the x axis
+    ([NiBabel's fall-back affine](https://nipy.org/nibabel/nifti_images.html#the-fall-back-header-affine)).
+    World coordinates from ConfUSIus and from those tools therefore differ for such
+    images.
 
     Examples
     --------
+    >>> import nibabel as nib
+    >>> import numpy as np
     >>> import confusius as cf
-    >>> da = cf.io.load_nifti("brain.nii.gz")
+    >>> img = nib.Nifti1Image(np.random.rand(64, 64, 32).astype(np.float32), np.eye(4))
+    >>> da = cf.io.convert_from_nifti(img)
     >>> print(da.dims)
-    ("time", "k", "j", "i")
-    >>> da = cf.io.load_nifti("brain.nii.gz", coordinate_affine="qform")
+    ('k', 'j', 'i')
     """
-    path = check_path(path)
-    if "{chunk}" in str(path):
-        if str(path).count("{chunk}") != 1 or "{chunk}" not in path.name:
-            raise ValueError("Use exactly one {chunk} placeholder, in the filename.")
-        pattern = re.compile(re.escape(path.name).replace(r"\{chunk\}", r"([0-9]+)"))
-        matches = []
-        for candidate in path.parent.iterdir():
-            match = pattern.fullmatch(candidate.name)
-            if match is not None and candidate.is_file():
-                matches.append((int(match[1]), candidate))
-        matches.sort()
-        if not matches:
-            raise FileNotFoundError(f"No NIfTI chunks match {path}.")
-        return stack_poses(
-            [
-                load_nifti(
-                    candidate, chunks=chunks, coordinate_affine=coordinate_affine
-                )
-                for _, candidate in matches
-            ],
-            pose=[index for index, _ in matches],
+    import nibabel as nib
+
+    if not isinstance(img, nib.nifti1.Nifti1Image | nib.nifti2.Nifti2Image):
+        raise TypeError(
+            "img must be a nibabel.Nifti1Image or nibabel.Nifti2Image, got "
+            f"{type(img).__name__}."
         )
-    path = check_path(path, type="file")
 
-    img, extractor = _load_nifti_with_nibabel(path)
-
+    extractor = _NiftiHeaderExtractor(img.header)
     attrs = extractor.to_attrs()
-    attrs.update(_load_nifti_sidecar(path))
+    if sidecar:
+        slice_axis = img.header.get_dim_info()[2]
+        if slice_axis is not None and "SliceTiming" in sidecar:
+            header_direction = _NIFTI_DIM_ORDER[slice_axis]
+            if "SliceEncodingDirection" not in sidecar:
+                sidecar = {**sidecar, "SliceEncodingDirection": header_direction}
+            elif (
+                str(sidecar["SliceEncodingDirection"]).removesuffix("-")
+                != header_direction
+            ):
+                warnings.warn(
+                    f"Sidecar SliceEncodingDirection ({sidecar['SliceEncodingDirection']}) "
+                    f"disagrees with the NIfTI slice axis ({header_direction}). "
+                    "Using the sidecar direction.",
+                    stacklevel=find_stack_level(),
+                )
+        _warn_on_invalid_sidecar(sidecar)
+        attrs.update(from_bids(sidecar))
 
-    # img.dataobj is a nibabel ArrayProxy, which already exposes .shape, .dtype, and
-    # numpy-style __getitem__ slicing (applying any slope/intercept scaling lazily per
-    # chunk). Passing it to da.from_array directly keeps the array lazy; converting it
-    # through np.asanyarray first would force it into a concrete numpy.memmap, which
-    # da.from_array then copies while building the graph.
-    # NIfTI stores data with shape (x, y, z, time) in column-major order. ArrayProxy has
-    # no .T, so we build the Dask array in that native order and transpose afterward
-    # (a metadata-only Dask op) to reach ConfUSIus order (time, k, j, i).
-    from nibabel.arrayproxy import ArrayProxy
-
-    proxy = img.dataobj
-    assert isinstance(proxy, ArrayProxy)
-    dask_arr = da.from_array(
-        proxy,
-        chunks=_reverse_chunk_spec(chunks, proxy.ndim),
-        asarray=False,
-        name=False,
-        meta=np.empty((), dtype=proxy.dtype),
-    ).T
-
-    # NIfTI dim order is (i, j, k, time, ...); ConfUSIus order is the reverse.
-    nifti_dims = _NIFTI_DIM_ORDER[: dask_arr.ndim]
+    nifti_dims = _NIFTI_DIM_ORDER[: img.ndim]
+    # Keep extra axes in file order, ahead of the reversed time and spatial axes.
+    axes = tuple(range(img.ndim))
+    axis_order = axes[4:] + axes[:4][::-1]
+    dask_arr = _build_dask_array_from_nifti_dataobj(img, axis_order, chunks)
 
     # Apply sidecar names to the anonymous extra NIfTI axes (`dim4`, `dim5`, `dim6`) so
     # downstream code sees semantic dim names instead of placeholders. Names colliding
     # with a reserved canonical spatial name (k/j/i/z/y/x) are rejected with a warning.
+    # A no-op when `attrs` carries no sidecar-derived `dim{N}_name` entries.
     nifti_dims, extra_coord_values, extra_coord_attrs = _resolve_nifti_extra_dims(
         nifti_dims, attrs
     )
@@ -1355,6 +1397,12 @@ def load_nifti(
         dims=nifti_dims,
         coordinate_affine=coordinate_affine,
     )
+    # Sidecars saved before 0.11.0 name transforms `world_to_<space>`; remove in
+    # 0.12.0.
+    if "affines" in attrs:
+        attrs["affines"] = rename_legacy_transforms(
+            attrs["affines"], hint="Save the file again to store the new names."
+        )
     # Merge NIfTI-header-derived affines with any pre-existing affines (e.g. loaded
     # from the sidecar) so sidecar entries like `bspline_initialization` are not
     # clobbered by the qform/sform keys coming from the file header.
@@ -1394,15 +1442,13 @@ def load_nifti(
         scalar_time_coord = scalar_temporal_coords.get("time")
         slice_time_coord = scalar_temporal_coords.get("slice_time")
 
-    nifti_name = path.with_suffix("").stem if path.suffix == ".gz" else path.stem
-
     # Build the canonical array in one `create_voxeldata` call, regardless of
     # how many spatial dims are actually present -- it pads any missing k/j/i to a
     # singleton itself, so every loaded array ends up indexed, never a bare
     # DataArray. The singleton-squeeze must happen first, directly on the Dask array
     # and dims bookkeeping, since `create_voxeldata` validates immediately on
     # construction and cannot accept a synthetic singleton `time` axis.
-    create_dims = list(nifti_dims[::-1])
+    create_dims = [nifti_dims[i] for i in axis_order]
     create_data = dask_arr
     if (
         "time" in create_dims
@@ -1411,7 +1457,7 @@ def load_nifti(
         and not has_explicit_time_metadata
     ):
         time_axis = create_dims.index("time")
-        create_data = create_data.squeeze(axis=time_axis)
+        create_data = da.squeeze(create_data, axis=time_axis)
         create_dims.pop(time_axis)
         time_coord = None
 
@@ -1422,9 +1468,19 @@ def load_nifti(
         extra_coords=extra_coords,
         voxel_to_world=voxel_to_world,
         units=units,
+        transforms=attrs.pop("affines", None),
         attrs=attrs,
-        name=nifti_name,
     )
+    # With no explicit name, xarray keeps the Dask array's graph key as the name.
+    data_array.name = None
+    if (nifti_filename := img.get_filename()) is not None:
+        nifti_filename = Path(nifti_filename)
+        data_array.name = (
+            nifti_filename.with_suffix("").stem
+            if nifti_filename.suffix == ".gz"
+            else nifti_filename.stem
+        )
+
     if scalar_time_coord is not None:
         data_array = data_array.assign_coords(time=scalar_time_coord)
     if slice_time_coord is not None:
@@ -1437,6 +1493,166 @@ def load_nifti(
         if isinstance(value, int | float | np.integer | np.floating):
             data_array.attrs[key] = float(convert_time_units(value, "ms", time_unit))
     return data_array
+
+
+def load_nifti(
+    path: str | Path,
+    chunks: int | tuple[int, ...] | str | None = "auto",
+    *,
+    coordinate_affine: Literal["auto", "sform", "qform"] = "auto",
+) -> xr.DataArray:
+    """Load a NIfTI file as a lazy VoxelData array.
+
+    Loads NIfTI files using nibabel's proxy arrays for memory-efficient access, wrapping
+    the data in Dask arrays for chunked, parallel processing. The data is transposed to
+    ConfUSIus conventions with voxel-space dimensions `(time, k, j, i)` and derived
+    world coordinates `z`, `y`, `x`.
+
+    A BIDS-style JSON sidecar file is loaded automatically when present. For files
+    inside a BIDS dataset, matching sidecars are inherited from the dataset root to the
+    recording folder before conversion to ConfUSIus attributes.
+
+    Parameters
+    ----------
+    path : str or pathlib.Path
+        Path to the NIfTI file (`.nii` or `.nii.gz`). A single `{chunk}` placeholder
+        in the filename loads all matching integer chunk indices in numeric order
+        and stacks them with [stack_poses][confusius.multipose.stack_poses]. Chunk
+        indices become integer `pose` labels, even when only one file matches.
+        Each chunk must satisfy `stack_poses`' single-pose input requirements.
+    chunks : int or tuple[int, ...] or str or None, default: "auto"
+        How to chunk the array. Must be one of the following forms.
+
+        - A blocksize like `1000`.
+        - A blockshape like `(1000, 1000)`.
+        - Explicit sizes of all blocks along all dimensions like `((1000, 1000,
+          500), (400, 400))`.
+        - A size in bytes, like `"100 MiB"` which will choose a uniform block-like
+          shape.
+        - The word `"auto"` to group voxels in disk order up to Dask's configured
+          chunk-size target. For 2D and 3D images, chunks contain complete rows
+          or planes when they fit. For 4D through 7D files, each chunk holds at
+          least one complete spatial volume, even when it exceeds the target.
+        - `-1` or `None` as a blocksize indicate the size of the corresponding
+          dimension.
+    coordinate_affine : {"auto", "sform", "qform"}, default: "auto"
+        Header affine to use as the primary coordinate-defining geometry.
+
+        - `"auto"` prefers sform when both sform and qform are valid, and falls
+          back to qform when only qform is valid.
+        - `"sform"` forces the sform to define the in-memory coordinate geometry.
+        - `"qform"` forces the qform to define the in-memory coordinate geometry.
+
+        The non-selected valid header affine is still preserved in
+        `data_array.vd.transforms` as a world-to-world transform.
+
+    Returns
+    -------
+    xarray.DataArray
+        Lazy VoxelData array with voxel-space dimensions in ConfUSIus
+        order (`k`, `j`, `i` plus optional `time`) and world coordinates `z`, `y`,
+        `x`. Data is wrapped
+        in a Dask array for out-of-core computation.
+
+    Raises
+    ------
+    FileNotFoundError
+        If no files match a `{chunk}` filename template.
+    ValueError
+        If `{chunk}` occurs outside the filename or more than once, or the loaded
+        chunks cannot be stacked with `stack_poses`.
+
+    Notes
+    -----
+    In memory, the coordinate-defining geometry uses native voxel dimensions `k`, `j`,
+    `i` and derived world coordinates `z`, `y`, `x`. `coordinate_affine` controls which
+    NIfTI header affine defines that voxel-to-world mapping.
+
+    Gzip-compressed `.nii.gz` files do not support true random access. Repeated lazy
+    partial reads, such as per-frame loops, may decompress the file again for each
+    independent Dask computation. If the file fits in memory, use `.compute()` for
+    ordinary eager processing, or `.persist()` before many downstream Dask operations
+    that should stay chunked and parallel. For larger repeated random-access workloads,
+    prefer Zarr or uncompressed `.nii`.
+
+    World-to-world affines are stored in `da.vd.transforms`, a dict keyed by
+    affine name. Each value is a 4×4 affine in ConfUSIus `(z, y, x)` convention that
+    maps **world coordinates** (as stored in `da.coords`) to world-space
+    coordinates. Apply as `da.vd.transforms["sform"] @ np.array([pz, py,
+    px, 1.0])` to get `[wz, wy, wx, 1]`, where `pz`, `py`, `px` come from
+    `da.coords["z"]`, `da.coords["y"]`, `da.coords["x"]` respectively.
+
+    Unlike the NIfTI affine (which maps voxel *indices* to world space), the
+    `world_to_*` affines are invariant to any slicing or downsampling because they
+    operate on world positions, not grid indices.
+
+    With `coordinate_affine="auto"`, affine selection follows NIfTI conventions:
+
+    - If `sform_code > 0`: sform is used as the primary affine; an identity
+      `"sform"` entry is written. When `qform_code > 0` as well, a
+      `"qform"` entry is also stored as secondary.
+    - Else, if only `qform_code > 0`: qform is used as the primary affine; only an
+      identity `"qform"` entry is written.
+
+    The primary form's identity entry is what keeps that form recoverable after
+    [`set_world_space`][voxeldata.accessors.VoxelDataAccessor.set_world_space] re-anchors the world
+    frame elsewhere: it is re-expressed along with the other entries, so
+    [`save_nifti`][confusius.io.save_nifti] can still write the original header form.
+
+    If both codes are zero, a warning is emitted, coordinates are built from `pixdim`
+    only (origin 0, step = voxel size), and `da.vd.transforms` stays empty.
+
+    Choosing `coordinate_affine="sform"` or `"qform"` *forces* that header affine:
+    unlike `"auto"`, there is no fallback to the other form or to `pixdim` when the
+    requested affine is not valid -- `load_nifti` raises `ValueError` instead.
+
+    Processing-window durations and strides in JSON (including ConfUSIus-prefixed
+    B-mode and axial-velocity durations) are converted from milliseconds to the loaded
+    time coordinate's units. Without a time coordinate or declared time units, seconds
+    are assumed.
+
+    The raw integer form codes are stored as `da.attrs["qform_code"]` and
+    `da.attrs["sform_code"]` (only when > 0) so that a save/load roundtrip can
+    reproduce the original NIfTI header codes.
+
+    Examples
+    --------
+    >>> import confusius as cf
+    >>> da = cf.io.load_nifti("brain.nii.gz")
+    >>> print(da.dims)
+    ('time', 'k', 'j', 'i')
+    >>> da = cf.io.load_nifti("brain.nii.gz", coordinate_affine="qform")
+    """
+    path = check_path(path)
+    if "{chunk}" in str(path):
+        if str(path).count("{chunk}") != 1 or "{chunk}" not in path.name:
+            raise ValueError("Use exactly one {chunk} placeholder, in the filename.")
+        pattern = re.compile(re.escape(path.name).replace(r"\{chunk\}", r"([0-9]+)"))
+        matches = []
+        for candidate in path.parent.iterdir():
+            match = pattern.fullmatch(candidate.name)
+            if match is not None and candidate.is_file():
+                matches.append((int(match[1]), candidate))
+        matches.sort()
+        if not matches:
+            raise FileNotFoundError(f"No NIfTI chunks match {path}.")
+        return stack_poses(
+            [
+                load_nifti(
+                    candidate, chunks=chunks, coordinate_affine=coordinate_affine
+                )
+                for _, candidate in matches
+            ],
+            pose=[index for index, _ in matches],
+        )
+    path = check_path(path, type="file")
+
+    return convert_from_nifti(
+        _load_nifti_with_nibabel(path),
+        chunks,
+        coordinate_affine=coordinate_affine,
+        sidecar=_load_nifti_sidecar(path),
+    )
 
 
 def _infer_repetition_time(
@@ -1487,8 +1703,8 @@ def _infer_frame_acquisition_duration(
     float or None
         Frame acquisition duration in seconds, or `None` when it cannot be inferred.
     """
-    duration = time_attrs.get("volume_acquisition_duration")
-    if isinstance(duration, int | float) and duration > 0:
+    duration = get_positive_duration(time_attrs.get("volume_acquisition_duration"))
+    if duration is not None:
         return float(
             convert_time_units(
                 duration, time_attrs.get("units"), "s", raise_on_unknown=True
@@ -1510,7 +1726,9 @@ def _infer_frame_acquisition_duration(
     return None
 
 
-def _extract_nifti_slice_timing_metadata(data_array: xr.DataArray) -> dict[str, Any]:
+def _extract_nifti_slice_timing_metadata(
+    data_array: xr.DataArray, volume_onsets_seconds: npt.NDArray[np.floating] | None
+) -> dict[str, Any]:
     """Extract BIDS slice timing metadata from a `slice_time` coordinate.
 
     `SliceTiming` is exported from either:
@@ -1526,6 +1744,8 @@ def _extract_nifti_slice_timing_metadata(data_array: xr.DataArray) -> dict[str, 
     ----------
     data_array : xarray.DataArray
         DataArray containing a `slice_time` coordinate with absolute timestamps.
+    volume_onsets_seconds : numpy.ndarray, optional
+        Volume onsets computed from the time coordinate and acquisition duration.
 
     Returns
     -------
@@ -1538,154 +1758,55 @@ def _extract_nifti_slice_timing_metadata(data_array: xr.DataArray) -> dict[str, 
         return {}
 
     slice_time_coord = data_array.coords["slice_time"]
-    if len(slice_time_coord.dims) == 1:
-        spatial_dim = slice_time_coord.dims[0]
-        if spatial_dim not in VOXEL_DIMS:
-            return {}
-
-        if "time" not in data_array.coords:
-            warnings.warn(
-                "Cannot infer onset-relative SliceTiming from a 1D `slice_time` "
-                "coordinate without a `time` coordinate. Omitting BIDS SliceTiming "
-                "export.",
-                stacklevel=find_stack_level(),
-            )
-            return {}
-
-        time_values_seconds = np.atleast_1d(
-            convert_time_units(
-                data_array.coords["time"].values,
-                data_array.coords["time"].attrs.get("units"),
-                "s",
-                raise_on_unknown=True,
-            )
-        )
-        if time_values_seconds.size != 1:
-            warnings.warn(
-                "A 1D `slice_time` coordinate can only be exported when `time` is "
-                "scalar. Use a 2D `(time, spatial_dim)` coordinate for time series "
-                "data. Omitting BIDS SliceTiming export.",
-                stacklevel=find_stack_level(),
-            )
-            return {}
-
-        frame_acquisition_duration = _infer_frame_acquisition_duration(
-            data_array.coords["time"].attrs,
-            time_values_seconds,
-        )
-        time_reference = _get_volume_acquisition_reference(
-            data_array.coords["time"].attrs,
-            coord_name="time",
-        )
-        if frame_acquisition_duration is None:
-            warnings.warn(
-                "Cannot infer frame acquisition duration for a 1D `slice_time` "
-                "coordinate. Omitting BIDS SliceTiming export.",
-                stacklevel=find_stack_level(),
-            )
-            return {}
-
-        volume_onset_seconds = float(
-            convert_time_reference(
-                time_values_seconds,
-                frame_acquisition_duration,
-                from_reference=time_reference,
-                to_reference="start",
-            )[0]
-        )
-        slice_time_seconds = convert_time_units(
-            slice_time_coord.values,
-            slice_time_coord.attrs.get("units"),
-            "s",
-            raise_on_unknown=True,
-        )
-        slice_duration = slice_time_coord.attrs.get("volume_acquisition_duration")
-        slice_reference = slice_time_coord.attrs.get(
-            "volume_acquisition_reference", "start"
-        )
-        if isinstance(slice_duration, int | float) and slice_duration > 0:
-            slice_time_seconds = convert_time_reference(
-                slice_time_seconds,
-                float(slice_duration),
-                from_reference=slice_reference,
-                to_reference="start",
-            )
-
-        return {
-            "SliceTiming": (slice_time_seconds - volume_onset_seconds).tolist(),
-            "SliceEncodingDirection": spatial_dim,
-        }
-
-    if len(slice_time_coord.dims) != 2 or "time" not in slice_time_coord.dims:
-        warnings.warn(
-            "`slice_time` must be either a 2D coordinate with dims `(time, "
-            "spatial_dim)` or a 1D spatial coordinate paired with scalar `time` to "
-            "be exported as BIDS SliceTiming. Omitting SliceTiming export.",
-            stacklevel=find_stack_level(),
-        )
-        return {}
-
+    ndim = slice_time_coord.ndim
     spatial_dims = [dim for dim in slice_time_coord.dims if dim != "time"]
     if len(spatial_dims) != 1 or spatial_dims[0] not in VOXEL_DIMS:
         return {}
-
     if "time" not in data_array.coords:
         warnings.warn(
-            "Cannot infer onset-relative SliceTiming from a 2D `slice_time` "
-            "coordinate without a `time` coordinate. Omitting BIDS SliceTiming export.",
+            "Cannot infer onset-relative SliceTiming without a `time` coordinate.",
             stacklevel=find_stack_level(),
         )
         return {}
-
-    time_values_seconds = convert_time_units(
-        data_array.coords["time"].values,
-        data_array.coords["time"].attrs.get("units"),
-        "s",
-        raise_on_unknown=True,
-    )
-    frame_acquisition_duration = _infer_frame_acquisition_duration(
-        data_array.coords["time"].attrs,
-        time_values_seconds,
-    )
-    time_reference = _get_volume_acquisition_reference(
-        data_array.coords["time"].attrs,
-        coord_name="time",
-    )
-    if frame_acquisition_duration is None:
+    if volume_onsets_seconds is None:
         warnings.warn(
-            "Cannot infer frame acquisition duration for a 2D `slice_time` "
+            f"Cannot infer frame acquisition duration for a {ndim}D `slice_time` "
             "coordinate. Omitting BIDS SliceTiming export.",
             stacklevel=find_stack_level(),
         )
         return {}
+    if ndim == 1:
+        if volume_onsets_seconds.size != 1:
+            warnings.warn(
+                "A 1D `slice_time` coordinate requires a scalar `time` for export.",
+                stacklevel=find_stack_level(),
+            )
+            return {}
+        # Treat a snapshot as a one-volume series for the onset conversion.
+        slice_time_coord = slice_time_coord.expand_dims("time")
 
-    volume_onsets_seconds = convert_time_reference(
-        time_values_seconds,
-        frame_acquisition_duration,
-        from_reference=time_reference,
-        to_reference="start",
+    slice_values = slice_time_coord.values
+    slice_duration = get_positive_duration(
+        slice_time_coord.attrs.get("volume_acquisition_duration")
     )
-    slice_time_seconds = convert_time_units(
-        slice_time_coord.transpose("time", spatial_dims[0]).values,
-        slice_time_coord.attrs.get("units"),
-        "s",
-        raise_on_unknown=True,
-    )
-    slice_duration = slice_time_coord.attrs.get("volume_acquisition_duration")
-    slice_reference = slice_time_coord.attrs.get(
-        "volume_acquisition_reference", "start"
-    )
-    if isinstance(slice_duration, int | float) and slice_duration > 0:
-        slice_time_seconds = convert_time_reference(
-            slice_time_seconds,
-            float(slice_duration),
-            from_reference=slice_reference,
+    if slice_duration is not None:
+        # Apply the reference offset while timestamps and duration share native units.
+        slice_values = convert_time_reference(
+            slice_values,
+            slice_duration,
+            from_reference=slice_time_coord.attrs.get(
+                "volume_acquisition_reference", "start"
+            ),
             to_reference="start",
         )
     slice_time_seconds_coord = xr.DataArray(
-        slice_time_seconds,
-        dims=("time", spatial_dims[0]),
-        attrs={"units": "s"},
+        convert_time_units(
+            slice_values,
+            slice_time_coord.attrs.get("units"),
+            "s",
+            raise_on_unknown=True,
+        ),
+        dims=slice_time_coord.dims,
     )
     try:
         slice_timing, slice_encoding_direction = (
@@ -1841,7 +1962,7 @@ def _prepare_data_for_nifti(
 
     data = np.transpose(data, target_order)
 
-    # save_nifti always canonicalizes data_array via ensure_voxeldata first, which
+    # convert_to_nifti canonicalizes data_array via canonicalize_voxeldata first, which
     # restores any voxel dim fixed away by a prior scalar isel, so k/j/i are always
     # present here.
     has_time_axis = "time" in current_dims or bool(extras)
@@ -1857,10 +1978,8 @@ def _prepare_data_for_nifti(
 def _get_spatial_spacings(data_array: xr.DataArray) -> list[float]:
     """Return signed spatial spacings for NIfTI header serialization.
 
-    `data_array` is always a VoxelData array here: `save_nifti`
-    (the only caller)
-    calls `ensure_voxeldata` before reaching this point, so spacing always comes from the
-    `VoxelToWorldIndex` -- there is no plain-coordinate fallback to consider.
+    `convert_to_nifti` calls `canonicalize_voxeldata` before reaching this point, so
+    spacing always comes from the `VoxelToWorldIndex`.
 
     Parameters
     ----------
@@ -1872,7 +1991,7 @@ def _get_spatial_spacings(data_array: xr.DataArray) -> list[float]:
     list[float]
         Signed spatial spacings for the NIfTI `x`, `y`, and `z` axes.
     """
-    voxel_spacings = get_voxel_to_world_index_spacing(data_array)
+    voxel_spacings = data_array.vd.spacing
     spacings = [voxel_spacings.get(dim) for dim in reversed(VOXEL_DIMS)]
     return [1.0 if spacing is None else float(spacing) for spacing in spacings]
 
@@ -1899,6 +2018,7 @@ def _build_nifti_timing_metadata(
     """
     timing_metadata: dict[str, Any] = {}
     tr_pixdim: float | None = None
+    volume_onsets_seconds = None
 
     if "time" in data_array.coords:
         time_values_raw = data_array.coords["time"].values
@@ -1932,6 +2052,9 @@ def _build_nifti_timing_metadata(
                 to_reference="start",
             )
 
+        if frame_acquisition_duration is not None:
+            volume_onsets_seconds = time_values_seconds
+
         tr_spacing, delay = _infer_repetition_time(time_values_seconds)
         delay_time = (
             tr_spacing - frame_acquisition_duration
@@ -1954,7 +2077,7 @@ def _build_nifti_timing_metadata(
         elif tr_spacing is not None:
             tr_pixdim = tr_spacing
             timing_metadata["RepetitionTime"] = tr_spacing
-            if not np.isclose(delay, 0.0):
+            if delay != 0.0:
                 timing_metadata["DelayAfterTrigger"] = delay
             if (
                 delay_time is not None
@@ -1976,7 +2099,9 @@ def _build_nifti_timing_metadata(
             if frame_acquisition_duration is not None:
                 timing_metadata["FrameAcquisitionDuration"] = frame_acquisition_duration
 
-    timing_metadata.update(_extract_nifti_slice_timing_metadata(data_array))
+    timing_metadata.update(
+        _extract_nifti_slice_timing_metadata(data_array, volume_onsets_seconds)
+    )
 
     return timing_metadata, tr_pixdim
 
@@ -1993,7 +2118,7 @@ def _resolve_nifti_affine_key(
     Parameters
     ----------
     stored_affines : dict[str, Any]
-        Affines stored in `data_array.attrs["affines"]`.
+        Affines stored in `data_array.vd.transforms`.
     form_name : {"qform", "sform"}
         Name of the NIfTI xform field being resolved.
     selected_key : str, optional
@@ -2017,9 +2142,15 @@ def _resolve_nifti_affine_key(
     if affine_key in stored_affines:
         return affine_key
 
+    # Names started with `world_to_` before 0.11.0; remove in 0.12.0.
+    if selected_key is not None and (
+        selected_key.removeprefix("world_to_") in stored_affines
+    ):
+        return strip_legacy_transform_prefix(selected_key)
+
     if selected_key is not None:
         raise ValueError(
-            f"{form_name}={selected_key!r} not found in data_array.attrs['affines']."
+            f"{form_name}={selected_key!r} not found in data_array.vd.transforms."
         )
 
     return None
@@ -2048,7 +2179,7 @@ def _resolve_nifti_xform_code(
         Resolved xform code. Explicit `code` takes precedence, then the corresponding
         `data_array.attrs["<form_name>_code"]` value when present. Otherwise defaults
         to `2` (`NIFTI_XFORM_ALIGNED_ANAT`), since `voxel_to_world` no longer
-        necessarily represents any one specific reference frame (e.g. scanner space)
+        necessarily represents any one specific reference space (e.g. scanner space)
         once transforms such as registration have been applied.
     """
     if code is not None:
@@ -2070,9 +2201,8 @@ def _build_nifti_voxel_to_world_affine(
     replacing each voxel dim's coordinate with `0, 1, ..., dim - 1`. Its own
     validation raises for irregular coordinates, but with a generic message, so
     that case is checked explicitly first for a clear NIfTI-specific error. An
-    empty voxel coordinate needs no such check here: `save_nifti` validates `data_array`
-    via `ensure_voxeldata` before calling this, which already rejects zero-length
-    dimensions.
+    empty voxel coordinate needs no such check here: `convert_to_nifti` calls
+    `canonicalize_voxeldata` first, which already rejects zero-length dimensions.
     """
     voxel_dims = tuple(dim for dim in VOXEL_DIMS if dim in data_array.dims)
     for dim in voxel_dims:
@@ -2085,7 +2215,7 @@ def _build_nifti_voxel_to_world_affine(
                     f"voxel coordinates, but {dim!r} is irregular."
                 )
 
-    confusius_affine = get_voxel_to_world_affine(reindex_voxels(data_array))
+    confusius_affine = reindex_voxels(data_array).vd.voxel_to_world
     return confusius_affine[[2, 1, 0, 3]][:, [2, 1, 0, 3]]
 
 
@@ -2145,7 +2275,7 @@ def _prepare_nifti_xforms(
     Returns
     -------
     stored_affines : dict[str, Any]
-        Affines stored in `data_array.attrs["affines"]`.
+        Affines stored in `data_array.vd.transforms`.
     qform_affine : (4, 4) numpy.ndarray
         Final qform affine to write to the NIfTI header.
     sform_affine : (4, 4) numpy.ndarray or None
@@ -2159,13 +2289,9 @@ def _prepare_nifti_xforms(
         Keys from `stored_affines` that were actually written into the NIfTI header and
         should therefore be omitted from `ConfUSIusAffines` in the sidecar.
     """
-    stored_affines: dict[str, Any] = data_array.attrs.get("affines", {})
+    stored_affines = data_array.vd.transforms
     selected_keys = {"qform": qform, "sform": sform}
     explicit_codes = {"qform": qform_code, "sform": sform_code}
-    default_affine_keys = {
-        "qform": "world_to_qform",
-        "sform": "world_to_sform",
-    }
     resolved_codes: dict[str, int] = {}
     header_affines: dict[str, npt.NDArray[np.floating] | None] = {}
     resolved_keys: dict[str, str | None] = {}
@@ -2176,7 +2302,7 @@ def _prepare_nifti_xforms(
             stored_affines,
             form_name=form_name,
             selected_key=selected_keys[form_name],
-            default_key=default_affine_keys[form_name],
+            default_key=form_name,
         )
         resolved_keys[form_name] = resolved_key
         resolved_code = _resolve_nifti_xform_code(
@@ -2272,7 +2398,7 @@ def _validate_affine_matrix(
     affine_array = np.asarray(affine, dtype=float)
     if affine_array.shape != (4, 4):
         raise ValueError(
-            f"data_array.attrs['affines'][{name!r}] must have shape (4, 4), got "
+            f"data_array.vd.transforms[{name!r}] must have shape (4, 4), got "
             f"{affine_array.shape}."
         )
 
@@ -2294,9 +2420,9 @@ def _build_nifti_sidecar_metadata(
     timing_metadata : dict[str, Any]
         Timing-related metadata returned by `_build_nifti_timing_metadata`.
     stored_affines : dict[str, Any]
-        Affines stored in `data_array.attrs["affines"]`.
+        Affines stored in `data_array.vd.transforms`.
     written_header_affine_keys : set of str
-        Keys from `data_array.attrs["affines"]` that were actually written into the
+        Keys from `data_array.vd.transforms` that were actually written into the
         NIfTI qform and/or sform header fields.
 
     Returns
@@ -2423,11 +2549,6 @@ def _create_nifti_image(
     else:
         nifti_img.header.set_qform(None, code=0)
 
-    if sform_affine is not None:
-        nifti_img.header.set_sform(sform_affine, code=resolved_sform_code)
-    else:
-        nifti_img.header.set_sform(None, code=0)
-
     # When qform is disabled (for example because the coordinate-defining affine
     # contains shear and was promoted to sform), keep the header voxel sizes tied to
     # the coordinate spacing we chose for serialization. Do not do this when qform is
@@ -2437,13 +2558,161 @@ def _create_nifti_image(
             np.abs(spacings[:3]), dtype=np.float32
         )
 
-    space_unit_nib = _CONFUSIUS_TO_NIFTI_SPACE_UNITS.get(
-        get_voxel_to_world_units(data_array)
-    )
+    # Sync img.affine with the final header, including its fallback when both
+    # codes are zero. Otherwise NiBabel may recreate an sform during serialization.
+    nifti_img.set_sform(sform_affine, code=resolved_sform_code)
+
+    space_unit_nib = _CONFUSIUS_TO_NIFTI_SPACE_UNITS.get(data_array.vd.world_units)
     if space_unit_nib is not None:
         nifti_img.header.set_xyzt_units(xyz=space_unit_nib, t="sec")
 
     return nifti_img
+
+
+def convert_to_nifti(
+    data_array: xr.DataArray,
+    nifti_version: NiftiVersion = 1,
+    *,
+    qform: str | None = None,
+    sform: str | None = None,
+    qform_code: int | None = None,
+    sform_code: int | None = None,
+    copy: bool = False,
+) -> tuple["nib.nifti1.Nifti1Image | nib.nifti2.Nifti2Image", dict[str, Any]]:
+    """Convert a VoxelData array to a NiBabel NIfTI image and fUSI-BIDS metadata.
+
+    This is the no-file-I/O counterpart to `save_nifti`: it builds the same NIfTI
+    header geometry, dtype, and pixdim as `save_nifti`, but returns the
+    `nibabel.Nifti1Image`/`nibabel.Nifti2Image` object directly instead of writing a
+    file and a BIDS JSON sidecar. Useful for interoperating with libraries such as
+    `nilearn` that expect NIfTI image objects rather than file paths. The returned
+    metadata carries sidecar-only information such as `SliceTiming` and extra-dimension
+    names. Pass it as `sidecar` to `convert_from_nifti` to preserve that information.
+
+    Parameters
+    ----------
+    data_array : xarray.DataArray
+        VoxelData array to convert.
+    nifti_version : {1, 2}, default: 1
+        NIfTI format version to use. Version 2 is a simple extension to support
+        larger files and arrays with dimension sizes greater than 32,767.
+    qform : str, optional
+        Key in `data_array.vd.transforms` to write into the NIfTI qform. When not
+        provided, `"qform"` is used if present; otherwise qform falls back
+        to the coordinate-defining voxel geometry (`voxel_to_world`) directly.
+
+        If the coordinate-defining affine contains shear, qform writing is disabled
+        because the NIfTI qform cannot represent shear. In that case, the geometry is
+        written to sform instead.
+    sform : str, optional
+        Key in `data_array.vd.transforms` to write into the NIfTI sform. When not
+        provided, `"sform"` is used if present; otherwise sform also falls
+        back to `voxel_to_world` directly (like qform), unless disabled via
+        `sform_code=0` or `attrs["sform_code"] = 0`.
+    qform_code : int, optional
+        NIfTI qform code to write. When provided, takes precedence over
+        `data_array.attrs["qform_code"]`. When not provided, the value from
+        `attrs["qform_code"]` is used if present; otherwise defaults to `2`
+        (`NIFTI_XFORM_ALIGNED_ANAT`).
+    sform_code : int, optional
+        NIfTI sform code to write. When provided, takes precedence over
+        `data_array.attrs["sform_code"]`. When not provided, the value from
+        `attrs["sform_code"]` is used if present; otherwise defaults to `2`
+        (`NIFTI_XFORM_ALIGNED_ANAT`).
+    copy : bool, default: False
+        Whether to copy the data into the returned image. If not copied, the image's
+        data shares memory with a NumPy-backed `data_array`, so editing it in place
+        (e.g. through `img.dataobj` or `img.get_fdata()`) also modifies `data_array`.
+
+    Returns
+    -------
+    img : nibabel.nifti1.Nifti1Image or nibabel.nifti2.Nifti2Image
+        In-memory NIfTI image with spacings, qform/sform, and units written to the
+        header.
+    metadata : dict[str, Any]
+        JSON-serializable sidecar metadata using fUSI-BIDS field names and units.
+
+    Raises
+    ------
+    ValueError
+        If the input is not valid VoxelData, has a `pose` dimension or any other
+        geometry dimension (one affine per label), uses world units
+        that a NIfTI header cannot declare (anything but `"m"`, `"mm"`, or `"um"`),
+        exceeds NIfTI's dimension limit, or requests an invalid affine or transform
+        code.
+
+    Examples
+    --------
+    >>> import confusius as cf
+    >>> import numpy as np
+    >>> da = cf.xarray.create_voxeldata(
+    ...     np.random.rand(10, 1, 32, 64),
+    ...     dims=("time", "k", "j", "i"),
+    ...     dt=0.5,
+    ...     spacing=(0.4, 0.1, 0.1),
+    ... )
+    >>> img, metadata = cf.io.convert_to_nifti(da)
+    """
+    data_array = canonicalize_voxeldata(data_array, allow_pose=False)
+    world_units = data_array.vd.world_units
+    if world_units not in _CONFUSIUS_TO_NIFTI_SPACE_UNITS:
+        # Without a spatial unit in the header, the file would reload as millimeters
+        # with unchanged numbers, silently rescaling the geometry.
+        raise ValueError(
+            f"NIfTI cannot store world units {world_units!r}; supported units are "
+            f"{sorted(_CONFUSIUS_TO_NIFTI_SPACE_UNITS)}. Convert the array with "
+            '.vd.convert_world_units("mm") first.'
+        )
+    data, has_time_axis, extra_dims = _prepare_data_for_nifti(data_array)
+    if copy:
+        # order="K" keeps the transposed view's Fortran layout, which is also NIfTI's
+        # on-disk order, instead of reordering memory into C order.
+        data = data.copy(order="K")
+    spacings = _get_spatial_spacings(data_array)
+    timing_metadata, tr_pixdim = _build_nifti_timing_metadata(data_array)
+    if has_time_axis:
+        spacings.append(tr_pixdim if tr_pixdim is not None else 0.0)
+    for dim_name in extra_dims:
+        spacing = get_coordinate_spacing_info(
+            dim_name, data_array, uniformity_tolerance=1e-2
+        )
+        spacings.append(float(spacing.value) if spacing.value is not None else 1.0)
+
+    (
+        stored_affines,
+        qform_affine,
+        sform_affine,
+        resolved_qform_code,
+        resolved_sform_code,
+        written_header_affine_keys,
+    ) = _prepare_nifti_xforms(
+        data_array,
+        qform=qform,
+        sform=sform,
+        qform_code=qform_code,
+        sform_code=sform_code,
+    )
+    nifti_img = _create_nifti_image(
+        data_array,
+        data,
+        nifti_version=nifti_version,
+        spacings=spacings,
+        qform_affine=qform_affine,
+        sform_affine=sform_affine,
+        resolved_qform_code=resolved_qform_code,
+        resolved_sform_code=resolved_sform_code,
+    )
+    sidecar_attrs = _build_nifti_sidecar_metadata(
+        data_array, timing_metadata, stored_affines, written_header_affine_keys
+    )
+    metadata = to_bids(sidecar_attrs)
+    direction = metadata.get("SliceEncodingDirection")
+    if isinstance(direction, str) and direction.removesuffix("-") in VOXEL_DIMS:
+        nifti_img.header.set_dim_info(
+            slice=_NIFTI_DIM_ORDER.index(direction.removesuffix("-"))
+        )
+    _warn_on_invalid_sidecar(metadata)
+    return nifti_img, metadata
 
 
 def save_nifti(
@@ -2476,16 +2745,16 @@ def save_nifti(
         NIfTI format version to use. Version 2 is a simple extension to support
         larger files and arrays with dimension sizes greater than 32,767.
     qform : str, optional
-        Key in `data_array.attrs["affines"]` to write into the NIfTI qform. When not
-        provided, `"world_to_qform"` is used if present; otherwise qform falls back
+        Key in `data_array.vd.transforms` to write into the NIfTI qform. When not
+        provided, `"qform"` is used if present; otherwise qform falls back
         to the coordinate-defining voxel geometry (`voxel_to_world`) directly.
 
         If the coordinate-defining affine contains shear, qform writing is disabled
         because the NIfTI qform cannot represent shear. In that case, the geometry is
         written to sform instead.
     sform : str, optional
-        Key in `data_array.attrs["affines"]` to write into the NIfTI sform. When not
-        provided, `"world_to_sform"` is used if present; otherwise sform also falls
+        Key in `data_array.vd.transforms` to write into the NIfTI sform. When not
+        provided, `"sform"` is used if present; otherwise sform also falls
         back to `voxel_to_world` directly (like qform), unless disabled via
         `sform_code=0` or `attrs["sform_code"] = 0`.
     qform_code : int, optional
@@ -2505,7 +2774,9 @@ def save_nifti(
         If the array is not valid VoxelData, the output extension is unsupported,
         or a `pose` dimension is present without a `{chunk}` template. Also raised
         if the template does not contain exactly one filename placeholder, has no
-        `pose` dimension, or pose labels are not unique non-negative integers.
+        `pose` dimension, or pose labels are not unique non-negative integers, and
+        for any other geometry dimension (one affine per label), since a NIfTI file
+        stores a single affine.
 
     Notes
     -----
@@ -2516,8 +2787,8 @@ def save_nifti(
     and is converted to milliseconds in JSON, including ConfUSIus-prefixed B-mode and
     axial-velocity integration durations. Missing time units default to seconds.
 
-    A warning is issued if spatial dimensions `(x, y, z)` have inconsistent units, as
-    NIfTI only supports a single spatial unit in the `xyzt_units` header field.
+    The array's world units (`.vd.world_units`) are written to the `xyzt_units` header
+    field.
 
     Examples
     --------
@@ -2530,8 +2801,8 @@ def save_nifti(
     ...     spacing=(0.4, 0.1, 0.1),
     ... )
     >>> cf.io.save_nifti(da, "output.nii.gz")
-    >>> da.attrs["affines"] = {"world_to_template": np.eye(4)}
-    >>> cf.io.save_nifti(da, "output.nii.gz", sform="world_to_template")
+    >>> da = da.vd.assign_transforms(template=np.eye(4))
+    >>> cf.io.save_nifti(da, "output.nii.gz", sform="template")
     """
     path = Path(path)
     chunk_template = "{chunk}" in str(path)
@@ -2539,11 +2810,11 @@ def save_nifti(
         str(path).count("{chunk}") != 1 or "{chunk}" not in path.name
     ):
         raise ValueError("Use exactly one {chunk} placeholder, in the filename.")
-    data_array = ensure_voxeldata(data_array, allow_pose=chunk_template)
     if not path.name.endswith(".nii") and not path.name.endswith(".nii.gz"):
         raise ValueError("Output file must have .nii or .nii.gz extension.")
 
     if chunk_template:
+        data_array = canonicalize_voxeldata(data_array)
         if "pose" not in data_array.dims:
             raise ValueError("A {chunk} filename template requires a 'pose' dimension.")
         pose_labels = data_array.coords["pose"].values
@@ -2552,7 +2823,12 @@ def save_nifti(
             or np.any(pose_labels < 0)
             or np.unique(pose_labels).size != pose_labels.size
         ):
-            raise ValueError("Chunk pose labels must be unique non-negative integers.")
+            raise ValueError(
+                "A {chunk} filename template numbers files by pose label, which "
+                "requires unique non-negative integers, got "
+                f"{pose_labels.tolist()!r}. Relabel the poses with "
+                "`.vd.assign_geometry_coords(pose=[...])` before saving."
+            )
         # Each NIfTI has only one spatial qform/sform and its own timing sidecar.
         for pose in pose_labels:
             save_nifti(
@@ -2566,75 +2842,33 @@ def save_nifti(
             )
         return
 
-    data, has_time_axis, extra_dims = _prepare_data_for_nifti(data_array)
-    spatial_spacings = _get_spatial_spacings(data_array)
-    timing_metadata, tr_pixdim = _build_nifti_timing_metadata(data_array)
-
-    spacings = spatial_spacings.copy()
-    if has_time_axis:
-        temporal_spacing = tr_pixdim if tr_pixdim is not None else 0.0
-        spacings.append(temporal_spacing)
-    for dim_name in extra_dims:
-        spacing = get_coordinate_spacing_info(
-            dim_name, data_array, uniformity_tolerance=1e-2
+    if isinstance(data_array, xr.DataArray) and "pose" in data_array.dims:
+        # The generic validation error does not say how poses can be saved.
+        raise ValueError(
+            "A NIfTI file holds a single pose, but the DataArray has a 'pose' "
+            "dimension. Use a {chunk} placeholder in the filename to save one file "
+            "per pose, or select a single pose first."
         )
-        if spacing.value is not None:
-            spacings.append(float(spacing.value))
-        else:
-            spacings.append(1.0)
 
-    (
-        stored_affines,
-        qform_affine,
-        sform_affine,
-        resolved_qform_code,
-        resolved_sform_code,
-        written_header_affine_keys,
-    ) = _prepare_nifti_xforms(
+    nifti_img, bids_attrs = convert_to_nifti(
         data_array,
+        nifti_version,
         qform=qform,
         sform=sform,
         qform_code=qform_code,
         sform_code=sform_code,
     )
 
-    nifti_img = _create_nifti_image(
-        data_array,
-        data,
-        nifti_version=nifti_version,
-        spacings=spacings,
-        qform_affine=qform_affine,
-        sform_affine=sform_affine,
-        resolved_qform_code=resolved_qform_code,
-        resolved_sform_code=resolved_sform_code,
-    )
-
     nifti_img.to_filename(path)
-
-    sidecar_attrs = _build_nifti_sidecar_metadata(
-        data_array, timing_metadata, stored_affines, written_header_affine_keys
-    )
 
     if path.suffix == ".gz":
         sidecar_path = path.with_suffix("").with_suffix(".json")
     else:
         sidecar_path = path.with_suffix(".json")
 
-    bids_attrs = to_bids(sidecar_attrs)
-
-    if bids_attrs:
-        try:
-            validate_metadata(bids_attrs)
-        except ValidationError as e:
-            warnings.warn(
-                f"fUSI-BIDS validation warning when saving:\n{format_validation_error(e)}",
-                stacklevel=find_stack_level(),
-            )
-        except Exception as e:  # noqa: BLE001
-            warnings.warn(
-                f"fUSI-BIDS validation warning when saving: {e}",
-                stacklevel=find_stack_level(),
-            )
+    parsed = _parse_bids_entities(path)
+    if parsed is not None and "chunk" in parsed[0] and "RepetitionTime" in bids_attrs:
+        bids_attrs.setdefault("DelayAfterTrigger", 0.0)
 
     with open(sidecar_path, "w") as f:
         json.dump(bids_attrs, f, indent=2)

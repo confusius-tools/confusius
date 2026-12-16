@@ -5,12 +5,8 @@ import pytest
 import xarray as xr
 from sklearn.decomposition import PCA as SklearnPCA
 from sklearn.utils.validation import check_is_fitted
+from voxeldata import assign_index
 
-from confusius._utils.geometry import (
-    attach_voxel_to_world_index,
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
-)
 from confusius.decomposition import PCA
 
 
@@ -36,10 +32,10 @@ def _make_mask(
         dims=dims,
         coords={dim: reference.coords[dim] for dim in dims},
     )
-    return attach_voxel_to_world_index(
+    return assign_index(
         mask,
-        get_voxel_to_world_affine(reference),
-        units=get_voxel_to_world_units(reference),
+        reference.vd.voxel_to_world,
+        units=reference.vd.world_units,
     )
 
 
@@ -400,6 +396,23 @@ def test_mask_restricts_features(sample_voxeldata_3dt):
     model = PCA(n_components=3, random_state=0, mask=mask).fit(sample_voxeldata_3dt)
 
     assert model.n_features_in_ == int(mask.values.sum())
+
+
+def test_mask_without_transforms_keeps_data_transforms(sample_voxeldata_3dt):
+    """Reconstructed outputs keep the data's space transforms when the mask has none."""
+    frame = np.eye(4)
+    frame[:3, 3] = [1.0, 2.0, 3.0]
+    data = sample_voxeldata_3dt.vd.assign_transforms(brain=frame)
+    mask = _make_mask(sample_voxeldata_3dt)
+    mask.values[:2, :, :] = True
+    assert mask.vd.transforms == {}
+
+    model = PCA(n_components=3, random_state=0, mask=mask).fit(data)
+    reconstructed = model.inverse_transform(model.transform(data))
+
+    for output in (model.maps_, reconstructed):
+        assert list(output.vd.transforms) == ["brain"]
+        np.testing.assert_allclose(output.vd.transforms["brain"], frame)
 
 
 def test_masked_fit_reconstructs_full_geometry_with_zero_fill(sample_voxeldata_3dt):

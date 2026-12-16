@@ -106,7 +106,7 @@ def detrend(signals: xr.DataArray, order: int = 1) -> xr.DataArray:
 
     >>> imaging_3dt = xr.DataArray(
     ...     np.random.randn(100, 10, 20, 30),
-    ...     dims=["time", "z", "y", "x"]
+    ...     dims=["time", "k", "j", "i"]
     ... )
     >>> detrended_3dt = detrend(imaging_3dt, order=1)
     """

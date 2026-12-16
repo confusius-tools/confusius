@@ -200,8 +200,8 @@ def compute_framewise_displacement(
     affines : list[numpy.ndarray]
         List of affine matrices, one per frame.
     reference : xarray.DataArray
-        Spatial DataArray defining the world grid (spacing and origin derived from
-        its coordinates).
+        Spatial VoxelData array defining the world grid (spacing and origin are
+        read from its voxel-to-world geometry).
     mask : numpy.ndarray, optional
         Boolean mask indicating which voxels to include. If not provided, uses all
         voxels.
@@ -231,14 +231,14 @@ def compute_framewise_displacement(
         Spurious but systematic correlations in functional connectivity MRI networks
         arise from subject motion. Neuroimage 59, 2142-2154
     """
-    from confusius.validation import ensure_voxeldata
+    from confusius.validation import canonicalize_voxeldata
 
     if "time" in reference.dims:
         raise ValueError(
             f"'reference' must not have a time dimension; got dims {reference.dims}."
         )
 
-    reference = ensure_voxeldata(
+    reference = canonicalize_voxeldata(
         reference,
         require_time=False,
         allow_pose=False,
@@ -317,17 +317,18 @@ def create_motion_dataframe(
     pandas.DataFrame
         DataFrame with the following columns:
 
-        - `rot_x, rot_y, rot_z`: Rotation angles around the DataArray's
-          `x`, `y`, and `z` axes, in radians.
-        - `trans_x, trans_y, trans_z`: Translations along the DataArray's
-          `x`, `y`, and `z` axes (mm), even when one spatial axis is singleton.
-        - `mean_fd`: Mean framewise displacement (mm).
-        - `max_fd`: Maximum framewise displacement (mm).
-        - `rms_fd`: RMS framewise displacement (mm).
+        - `rot_x, rot_y, rot_z`: Rotation angles around the world `x`, `y`, and
+          `z` axes, in radians.
+        - `trans_x, trans_y, trans_z`: Translations along the world `x`, `y`, and
+          `z` axes, even when one voxel dimension is singleton.
+        - `mean_fd`: Mean framewise displacement.
+        - `max_fd`: Maximum framewise displacement.
+        - `rms_fd`: RMS framewise displacement.
 
-        Motion columns are reported in named-axis order (`x`, `y`, `z`), even when
-        the input DataArray stores its spatial dimensions in a different order such as
-        `(z, y, x)`.
+        Translations and displacements are in `reference`'s world units, normally
+        millimeters. Motion columns are reported in world-axis order (`x`, `y`,
+        `z`), whereas affines and voxel dimensions follow `(z, y, x)` and
+        `(k, j, i)`.
 
     Raises
     ------
@@ -340,7 +341,7 @@ def create_motion_dataframe(
     """
     import pandas as pd
 
-    from confusius.validation import ensure_voxeldata
+    from confusius.validation import canonicalize_voxeldata
 
     if "time" in reference.dims:
         raise ValueError(
@@ -350,7 +351,7 @@ def create_motion_dataframe(
     # Canonicalize once so a scalar-indexed reference (e.g. `.isel(z=0)`) has its
     # singleton spatial dim restored before compute_framewise_displacement and
     # _get_motion_parameter_columns both consult reference.dims.
-    reference = ensure_voxeldata(
+    reference = canonicalize_voxeldata(
         reference,
         require_time=False,
         allow_pose=False,

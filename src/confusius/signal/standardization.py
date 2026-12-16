@@ -65,7 +65,7 @@ def standardize(
 
     >>> imaging_data = xr.DataArray(
     ...     np.random.randn(100, 10, 20, 30),
-    ...     dims=["time", "z", "y", "x"]
+    ...     dims=["time", "k", "j", "i"]
     ... )
     >>> standardized_3dt = standardize(imaging_data, method="psc")
     >>> # Each voxel is independently standardized across time.

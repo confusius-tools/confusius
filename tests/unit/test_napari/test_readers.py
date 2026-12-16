@@ -17,6 +17,7 @@ import pytest
 import xarray as xr
 from dask.callbacks import Callback
 from napari.layers import Image
+from voxeldata import assign_index
 
 from confusius._napari._io._readers import (
     read_iconeus_raw,
@@ -24,11 +25,7 @@ from confusius._napari._io._readers import (
     read_scan,
     read_zarr,
 )
-from confusius._utils.geometry import (
-    attach_voxel_to_world_index,
-    has_axis_aligned_voxel_to_world_index,
-    has_voxel_to_world_index,
-)
+from confusius._utils.geometry import has_voxel_to_world_index
 from confusius.io.loadsave import save
 from confusius.xarray import create_voxeldata
 
@@ -181,6 +178,29 @@ class TestReadIconeusRawGating:
 class TestReaderLayerData:
     """The ReaderFunction returns physically correct napari LayerData."""
 
+    def test_multivariable_store_gives_one_layer_per_variable(
+        self, tmp_path: Path, sample_voxeldata_3d: xr.DataArray
+    ) -> None:
+        """Every VoxelData variable of a store becomes a layer named after it."""
+        import voxeldata
+
+        path = tmp_path / "pair.zarr"
+        labels = (sample_voxeldata_3d > sample_voxeldata_3d.mean()).astype("int32")
+        voxeldata.save(
+            xr.Dataset({"power": sample_voxeldata_3d, "labels": labels}), path
+        )
+
+        reader = read_zarr(str(path))
+        assert reader is not None
+        layers = reader(str(path))
+
+        assert [(layer[1]["name"], layer[2]) for layer in layers] == [
+            ("pair.zarr [power]", "image"),
+            ("pair.zarr [labels]", "labels"),
+        ]
+        npt.assert_array_equal(layers[0][0], sample_voxeldata_3d.values)
+        npt.assert_array_equal(layers[1][0], labels.values)
+
     def test_3d_scale_and_translate(self, zarr_3d_path: Path) -> None:
         """3D scale matches fusi.spacing; translate matches fusi.origin; layer type is image."""
         reader = read_zarr(str(zarr_3d_path))
@@ -254,7 +274,7 @@ class TestReaderLayerData:
                 ),
             },
         )
-        da = attach_voxel_to_world_index(
+        da = assign_index(
             da,
             np.array(
                 [
@@ -308,8 +328,8 @@ class TestReaderLayerData:
         assert has_voxel_to_world_index(kwargs["metadata"]["xarray"])
         # The displayed layer is actually resampled onto an axis-aligned grid, unlike
         # the sheared source data.
-        assert not has_axis_aligned_voxel_to_world_index(sample_voxeldata_3d_oblique)
-        assert has_axis_aligned_voxel_to_world_index(kwargs["metadata"]["xarray"])
+        assert not sample_voxeldata_3d_oblique.vd.is_axis_aligned
+        assert kwargs["metadata"]["xarray"].vd.is_axis_aligned
         assert kwargs["metadata"]["source_xarray"].dims == ("k", "j", "i")
         npt.assert_allclose(kwargs["translate"], [10.0, 20.0, 30.0], rtol=1e-5)
 
@@ -322,7 +342,7 @@ class TestReaderLayerData:
             dims=["k", "j", "i"],
             coords={"k": [0, 1], "j": [0, 1, 2], "i": [0, 1, 2, 3]},
         )
-        data = attach_voxel_to_world_index(
+        data = assign_index(
             data,
             np.diag([0.4, 0.3, 0.25, 1.0]),
         )
@@ -361,7 +381,7 @@ class TestReaderLayerData:
             },
             attrs={"cmap": "viridis"},
         )
-        da = attach_voxel_to_world_index(da, np.diag([0.1, 1.0, 0.05, 1.0]))
+        da = assign_index(da, np.diag([0.1, 1.0, 0.05, 1.0]))
         path = tmp_path / "colored.zarr"
         save(da, path)
 
@@ -391,7 +411,7 @@ class TestReaderLayerData:
             },
             attrs={"cmap": "<matplotlib.colors.ListedColormap object at 0x0>"},
         )
-        da = attach_voxel_to_world_index(da, np.diag([0.1, 1.0, 0.05, 1.0]))
+        da = assign_index(da, np.diag([0.1, 1.0, 0.05, 1.0]))
         path = tmp_path / "invalid_cmap.zarr"
         save(da, path)
 

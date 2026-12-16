@@ -64,15 +64,19 @@ data = cf.load(pwd_path)
 data
 
 # %% [markdown]
-# ConfUSIus also registers a [`.fusi`][confusius.xarray.FUSIAccessor] accessor on every
-# DataArray, which exposes fUSI-specific helpers and methods. For example, we can
-# inspect the sampling step along each dimension. Note that for this recording, the
-# temporal step isn't defined because the time coordinate isn't regularly sampled. See
-# the [Working with Xarray](../../../user-guide/xarray.md) guide for a broader overview
-# of the accessor.
+# Two accessors are available on every DataArray. Geometry lives on the
+# [`.vd`][voxeldata.accessors.VoxelDataAccessor] accessor, while ConfUSIus's
+# [`.fusi`][confusius.xarray.FUSIAccessor] accessor exposes fUSI-specific helpers such
+# as scaling and plotting. For example,
+# [`.vd.spacing`][voxeldata.accessors.VoxelDataAccessor.spacing] gives the physical
+# voxel spacing along `k`, `j`, and `i`, and
+# [`.vd.dt`][voxeldata.accessors.VoxelDataAccessor.dt] the time step. Note that for this
+# recording, [`.vd.dt`][voxeldata.accessors.VoxelDataAccessor.dt] is `None` because the
+# time coordinate isn't regularly sampled. See the [Working with
+# Xarray](../../../user-guide/xarray.md) guide for a broader overview of the accessors.
 
 # %%
-data.fusi.spacing
+data.vd.spacing, data.vd.dt
 
 # %% [markdown]
 # ## Lazy loading and when to compute
@@ -108,12 +112,14 @@ first_50_volumes
 # physical units (e.g., millimeters) rather than in terms of array indices, which may
 # not be as intuitive to interpret.
 #
-# !!! warning "World-coordinate `.sel` requires an axis-aligned recording"
-#     `.sel` works because this recording's voxel-to-world affine is axis-aligned (no
-#     rotation or shear), so a range of `y`/`x` values maps onto a rectangular block of
-#     `j`/`i` indices. When the affine is oblique, a range of world coordinates no
-#     longer picks out an axis-aligned block of voxels, so `.sel` cannot be used for ROI
-#     selection. Instead, index into `k`/`j`/`i` directly or resample the recording.
+# !!! warning "World-coordinate ranges require an axis-aligned recording"
+#     [`.sel`][xarray.DataArray.sel] works because this recording's voxel-to-world
+#     affine is axis-aligned (no rotation or shear), so a range of `y`/`x` values maps
+#     onto a rectangular block of `j`/`i` indices. When the affine is oblique, a range
+#     of world coordinates no longer picks out a block of voxels, so
+#     [`.sel`][xarray.DataArray.sel] cannot select a range: only point lookups giving
+#     `z`, `y`, and `x` together work. To select a block, index into `k`/`j`/`i`
+#     directly or resample the recording.
 
 # %%
 roi = data.sel(y=slice(3.5, 7.5), x=slice(-2.0, 2.0))
@@ -127,8 +133,8 @@ roi
 # `("k", "j", "i")` rather than integer axis indices, which makes the intent much
 # clearer than the NumPy-style `axis=(...)` equivalent. Note that the underlying array
 # dimensions are the voxel-space `k`/`j`/`i` axes; the world `z`/`y`/`x` coordinates
-# attached to them are what makes coordinate-based `.sel` calls like the ROI selection
-# above possible.
+# attached to them are what makes coordinate-based [`.sel`][xarray.DataArray.sel] calls
+# like the ROI selection above possible.
 
 # %%
 roi_trace = roi.mean(("k", "j", "i"))
@@ -158,15 +164,18 @@ _ = ax.legend(loc="upper right")
 # ## Compute and plot the mean power Doppler volume
 #
 # This recording has a single brain slice, so averaging over time leaves a 2D image. We
-# convert it to decibel-scale and display it using ConfUSIus's
-# [`plot_volume`][confusius.plotting.plot_volume] and
-# [`.fusi.scale`][confusius.xarray.FUSIScaleAccessor] accessors.
+# convert it to decibel-scale with the
+# [`.fusi.scale`][confusius.xarray.FUSIScaleAccessor] accessor and display it with
+# [`plot_volume`][confusius.plotting.plot_volume].
 
 # %% tags=["thumbnail"]
 mean_db = data.mean("time").fusi.scale.db()
 
 plotter = cf.plotting.plot_volume(
-    mean_db, cmap="gray", cbar_label="Power Doppler (dB)", bg_color=bg_color,
+    mean_db,
+    cmap="gray",
+    cbar_label="Power Doppler (dB)",
+    bg_color=bg_color,
 )
 
 # %% [markdown]
@@ -186,11 +195,11 @@ plotter = mean_db_masked.fusi.plot.volume(
 # %% [markdown]
 # ## Save a processed result
 #
-# ConfUSIus can also save DataArrays back to disk through the
-# [`.fusi.save`][confusius.xarray.FUSIAccessor.save] method. For example, we can save
-# the masked mean image as a NIfTI file.
+# [`confusius.save`][confusius.save] writes DataArrays back to disk. For example, we
+# can save the masked mean image as a NIfTI file.
 
 # %%
-mean_db_masked.fusi.save(
-    "sub-CR022_ses-20201011_task-spontaneous_acq-slice03_desc-maskedmean_pwd.nii.gz"
+cf.save(
+    mean_db_masked,
+    "sub-CR022_ses-20201011_task-spontaneous_acq-slice03_desc-maskedmean_pwd.nii.gz",
 )

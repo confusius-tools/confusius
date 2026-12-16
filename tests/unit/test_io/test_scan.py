@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from confusius._utils.geometry import get_voxel_to_world_affine
 from confusius.io.scan import (
     CONFUSIUS_TO_ICONEUS_AXES,
     ICONEUS_LAB_CORONAL_ROTATION,
@@ -199,7 +198,7 @@ class TestLoadScan2D:
         assert da.coords["z"].dims == ("k", "j", "i")
         assert da.coords["y"].dims == ("k", "j", "i")
         assert da.coords["x"].dims == ("k", "j", "i")
-        assert get_voxel_to_world_affine(da).shape == (4, 4)
+        assert da.vd.voxel_to_world.shape == (4, 4)
         t = _probe_to_lab_single_translation()
         np.testing.assert_allclose(
             _world_coord_1d(da, "x"),
@@ -233,9 +232,9 @@ class TestLoadScan2D:
             + t[0],
             rtol=1e-10,
         )
-        np.testing.assert_array_equal(da.attrs["affines"]["world_to_lab"], np.eye(4))
+        np.testing.assert_array_equal(da.vd.transforms["lab"], np.eye(4))
         np.testing.assert_allclose(
-            da.attrs["affines"]["world_to_probe"],
+            da.vd.transforms["probe"],
             np.linalg.inv(_build_probe_to_lab(_PROBE_TO_LAB_SINGLE)),
             rtol=1e-10,
         )
@@ -345,7 +344,7 @@ class TestLoadScan2D:
 
     def test_probe_to_lab_shape(self, scan_2d: xr.DataArray) -> None:
         """The primary voxel-to-world affine has shape (4, 4) for 2Dscan."""
-        assert get_voxel_to_world_affine(scan_2d).shape == (4, 4)
+        assert scan_2d.vd.voxel_to_world.shape == (4, 4)
 
     def test_data_values_preserved(self, scan_2d_path: Path) -> None:
         """Data values are unchanged after transpose (no silent modification)."""
@@ -423,7 +422,7 @@ class TestLoadScan3D:
 
     def test_probe_to_lab_shape(self, scan_3d: xr.DataArray) -> None:
         """The primary voxel-to-world affine has shape (npose, 4, 4) for 3Dscan."""
-        assert get_voxel_to_world_affine(scan_3d).shape == (_NPOSE, 4, 4)
+        assert scan_3d.vd.voxel_to_world.shape == (_NPOSE, 4, 4)
 
     def test_data_values_preserved(self, scan_3d_path: Path) -> None:
         """Data values are unchanged after squeeze + transpose."""
@@ -516,7 +515,7 @@ class TestLoadScan4D:
 
     def test_probe_to_lab_shape(self, scan_4d: xr.DataArray) -> None:
         """The primary voxel-to-world affine has shape (npose, 4, 4) for 4Dscan."""
-        assert get_voxel_to_world_affine(scan_4d).shape == (_NPOSE, 4, 4)
+        assert scan_4d.vd.voxel_to_world.shape == (_NPOSE, 4, 4)
 
     def test_data_values_preserved(self, scan_4d_path: Path) -> None:
         """Data values are unchanged after squeeze + transpose."""
@@ -693,16 +692,14 @@ class TestLoadScanFoldsWorldToLab:
     ) -> None:
         """The loaded 2Dscan's primary affine equals probe_to_lab @ local affine."""
         probe_to_lab = _build_probe_to_lab(_PROBE_TO_LAB_ROTATED)
-        local_affine = np.linalg.inv(probe_to_lab) @ get_voxel_to_world_affine(
-            scan_2d_rotated
-        )
+        local_affine = np.linalg.inv(probe_to_lab) @ scan_2d_rotated.vd.voxel_to_world
         np.testing.assert_allclose(
-            get_voxel_to_world_affine(scan_2d_rotated),
+            scan_2d_rotated.vd.voxel_to_world,
             probe_to_lab @ local_affine,
             rtol=1e-10,
         )
         np.testing.assert_allclose(
-            scan_2d_rotated.attrs["affines"]["world_to_probe"],
+            scan_2d_rotated.vd.transforms["probe"],
             np.linalg.inv(probe_to_lab),
             rtol=1e-10,
         )
@@ -712,7 +709,7 @@ class TestLoadScanFoldsWorldToLab:
     ) -> None:
         """The loaded 3Dscan's primary affine is a per-pose stack, one per probe_to_lab."""
         probe_to_lab = _build_probe_to_lab(_PROBE_TO_LAB_MULTI)
-        primary = get_voxel_to_world_affine(scan_3d)
+        primary = scan_3d.vd.voxel_to_world
         assert primary.shape == (_NPOSE, 4, 4)
         # Every pose shares the same local (pre-fold) affine: recovering it from
         # each pose slice via its own probe_to_lab must agree.
@@ -720,7 +717,7 @@ class TestLoadScanFoldsWorldToLab:
         for i in range(1, _NPOSE):
             np.testing.assert_allclose(local_affines[i], local_affines[0], rtol=1e-8)
         np.testing.assert_allclose(
-            scan_3d.attrs["affines"]["world_to_probe"],
+            scan_3d.vd.transforms["probe"],
             np.linalg.inv(probe_to_lab[0]),
             rtol=1e-10,
         )
@@ -729,7 +726,7 @@ class TestLoadScanFoldsWorldToLab:
         self, scan_2d: xr.DataArray
     ) -> None:
         """The rotated world axes of a typical coronal file follow the voxel grid."""
-        affine = get_voxel_to_world_affine(scan_2d)
+        affine = scan_2d.vd.voxel_to_world
         np.testing.assert_allclose(
             affine[:3, :3], np.diag(np.diag(affine[:3, :3])), atol=1e-12
         )
@@ -761,7 +758,7 @@ class TestLoadScanFoldsWorldToLab:
         da = load_scan(path)
         local = _build_voxel_to_probe(_VOXELS_TO_PROBE)
         np.testing.assert_allclose(
-            get_voxel_to_world_affine(da)[:3, :3],
+            da.vd.voxel_to_world[:3, :3],
             ICONEUS_LAB_CORONAL_ROTATION[:3, :3] @ local[:3, :3],
             atol=1e-12,
         )
@@ -775,8 +772,7 @@ class TestLoadScanFoldsWorldToLab:
         )
         raw_probe_to_lab[:3, 3] *= 1e3
         np.testing.assert_allclose(
-            np.linalg.inv(ICONEUS_LAB_CORONAL_ROTATION)
-            @ get_voxel_to_world_affine(scan_2d),
+            np.linalg.inv(ICONEUS_LAB_CORONAL_ROTATION) @ scan_2d.vd.voxel_to_world,
             raw_probe_to_lab @ _build_voxel_to_probe(_VOXELS_TO_PROBE),
             rtol=1e-10,
         )
@@ -821,11 +817,7 @@ class TestLoadScanWithBPS:
         """Brain coordinates of a voxel do not depend on the lab-side coronal rotation."""
         da = load_scan(scan_2d_path, bps_path=bps_path)
         voxel = np.array([0.0, 3.0, 5.0, 1.0])
-        brain = (
-            da.attrs["affines"]["world_to_brain"]
-            @ get_voxel_to_world_affine(da)
-            @ voxel
-        )
+        brain = da.vd.transforms["brain"] @ da.vd.voxel_to_world @ voxel
         # Everything below is in raw ConfUSIus-ordered Iconeus lab space, no constant.
         raw_probe_to_lab = (
             CONFUSIUS_TO_ICONEUS_AXES.T
@@ -855,7 +847,7 @@ class TestLoadScanWithBPS:
         """2Dscan world_to_brain matches the expected affine from fixture metadata."""
         da = load_scan(scan_2d_path, bps_path=bps_path)
         expected = self._expected_world_to_brain(brain_to_lab)
-        result = np.asarray(da.attrs["affines"]["world_to_brain"])
+        result = np.asarray(da.vd.transforms["brain"])
         np.testing.assert_allclose(result, expected, rtol=1e-10, atol=1e-12)
 
     @pytest.mark.parametrize("scan_path", ["scan_3d_path", "scan_4d_path"])
@@ -875,7 +867,7 @@ class TestLoadScanWithBPS:
         """
         da = load_scan(request.getfixturevalue(scan_path), bps_path=bps_path)
         expected = self._expected_world_to_brain(brain_to_lab)
-        result = np.asarray(da.attrs["affines"]["world_to_brain"])
+        result = np.asarray(da.vd.transforms["brain"])
         assert result.shape == (4, 4)
         np.testing.assert_allclose(result, expected, rtol=1e-10, atol=1e-12)
 

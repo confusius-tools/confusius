@@ -6,6 +6,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
 from scipy.spatial.transform import Rotation
 
+from confusius import create_voxeldata
 from confusius.registration.motion import (
     _validate_affines,
     compute_framewise_displacement,
@@ -106,6 +107,19 @@ class TestExtractMotionParameters:
         assert params.shape == (1, 6)
         assert_allclose(params[0, :3], [0.0, 0.0, 0.0], atol=1e-6)
         assert_allclose(params[0, 3:], [1.0, 2.0, 3.0], atol=1e-6)
+
+    def test_rotation_angles_match_voxeldata_rotate_convention(self):
+        """Angles recovered from a `.vd.rotate` affine equal the angles applied."""
+        angles = np.deg2rad([30.0, 20.0, 10.0])
+        volume = create_voxeldata(
+            np.zeros((2, 3, 4)), dims=("k", "j", "i"), voxel_to_world=np.eye(4)
+        )
+        rotated = volume.vd.rotate(angles, "zyx", degrees=False, center=(0, 0, 0))
+
+        params = extract_motion_parameters([rotated.vd.voxel_to_world])
+
+        assert_allclose(params[0, :3], angles, atol=1e-12)
+        assert_allclose(params[0, 3:], 0.0, atol=1e-12)
 
     def test_3d_identity_gives_zeros(self):
         """3D identity affine extracts all-zero parameters."""

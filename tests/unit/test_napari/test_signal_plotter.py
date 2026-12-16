@@ -777,6 +777,35 @@ class TestTsvExport:
         ]
         assert plotter._export_button.isEnabled()
 
+    def test_first_column_named_after_non_time_xaxis_dim(self, plotter, tmp_path):
+        """The x-axis column is named after the plotted dimension, not `time`.
+
+        Regression test: the first column was always named `time`.
+        """
+        data = np.arange(3 * 2 * 3 * 4, dtype=float).reshape(3, 2, 3, 4)
+        da = xr.DataArray(
+            data,
+            dims=("component", "k", "j", "i"),
+            coords={"component": ["a", "b", "c"]},
+        )
+        layer = _Layer(data, metadata={"xarray": da})
+        layer.name = "signal"
+
+        plotter.set_xaxis_dim("component")
+        plotter._current_layer = layer
+        plotter._cursor_pos = np.array([0, 1, 2, 3])
+        plotter._update_plot()
+
+        out_path = tmp_path / "components.tsv"
+        plotter._write_current_plot_delimited(out_path, delimiter="\t")
+
+        rows = [line.split("\t") for line in out_path.read_text().splitlines()]
+        assert rows[0] == ["component", "signal"]
+        assert [row[0] for row in rows[1:]] == ["a", "b", "c"]
+        assert [row[1] for row in rows[1:]] == [
+            format_export_value(value) for value in data[:, 1, 2, 3]
+        ]
+
     def test_writes_csv_when_requested(self, plotter, tmp_path):
         from confusius._napari._export import ExportSignal
 

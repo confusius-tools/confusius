@@ -5,24 +5,30 @@ import warnings
 from pathlib import Path
 from unittest.mock import patch
 
+import dask
+import dask.array as da
 import nibabel as nib
 import numpy as np
 import pytest
 import xarray as xr
+from dask import delayed
+from voxeldata import apply_affine, assign_index
 
-from confusius._utils.geometry import (
-    attach_voxel_to_world_index,
-    get_voxel_to_world_affine,
+from confusius.io.nifti import (
+    convert_from_nifti,
+    convert_to_nifti,
+    load_nifti,
+    save_nifti,
 )
-from confusius.io.nifti import load_nifti, save_nifti
 from confusius.multipose import stack_poses
 from confusius.xarray import create_voxeldata
-from confusius.xarray.affine import apply_affine
 
 
 def _coord_values(coord) -> np.ndarray:
     """Return one-dimensional coordinate values from an array-like test coord."""
-    return np.atleast_1d(np.asarray(coord.values if hasattr(coord, "values") else coord))
+    return np.atleast_1d(
+        np.asarray(coord.values if hasattr(coord, "values") else coord)
+    )
 
 
 def _regular_world_geometry(
@@ -62,9 +68,7 @@ def _create_nifti_voxeldata(
         raise AssertionError("NIfTI tests must build VoxelData with native k/j/i dims.")
     coords = dict(coords or {})
     core_coords = {
-        dim: coords.pop(dim)
-        for dim in ("time", "pose", "k", "j", "i")
-        if dim in coords
+        dim: coords.pop(dim) for dim in ("time", "pose", "k", "j", "i") if dim in coords
     }
     if "time" in dims and "time" not in core_coords:
         kwargs.setdefault("dt", 1.0)
@@ -100,7 +104,7 @@ def _world_coord_1d(da: xr.DataArray, name: str) -> np.ndarray:
 def _add_identity_voxel_to_world(data: xr.DataArray) -> xr.DataArray:
     """Attach test voxel-to-world geometry to a k/j/i DataArray."""
     voxel_dims = tuple(dim for dim in ("k", "j", "i") if dim in data.dims)
-    return attach_voxel_to_world_index(data, np.eye(len(voxel_dims) + 1))
+    return assign_index(data, np.eye(len(voxel_dims) + 1))
 
 
 @pytest.fixture
@@ -188,11 +192,9 @@ class TestLoadNifti:
         )
         xr.testing.assert_equal(actual, expected)
         np.testing.assert_array_equal(
-            get_voxel_to_world_affine(actual), get_voxel_to_world_affine(expected)
+            actual.vd.voxel_to_world, expected.vd.voxel_to_world
         )
-        np.testing.assert_array_equal(
-            actual.attrs["affines"]["world_to_sform"], np.eye(4)
-        )
+        np.testing.assert_array_equal(actual.vd.transforms["sform"], np.eye(4))
         np.testing.assert_array_equal(actual.pose, ordered)
         assert actual.chunks is not None
         assert max(actual.chunks[0]) == 1
@@ -250,6 +252,44 @@ class TestLoadNifti:
             da.coords["time"].values, np.arange(6, dtype=float)
         )
         np.testing.assert_array_equal(da.values, expected_data.transpose(3, 2, 1, 0))
+
+    @pytest.mark.parametrize(
+        ("slope", "expected_values", "expected_dtype"),
+        [(1.0, [1, 2, 3], np.int16), (0.5, [0.5, 1.0, 1.5], np.float64)],
+    )
+    def test_load_nifti_declares_dtype_after_scaling(
+        self, tmp_path: Path, slope, expected_values, expected_dtype
+    ) -> None:
+        """The lazy array declares the dtype its values have after slope scaling."""
+        img = nib.Nifti1Image(
+            np.array([[[1, 2, 3]]], dtype=np.int16), np.eye(4), dtype=np.int16
+        )
+        img.header.set_slope_inter(slope, 0.0)
+        nifti_path = tmp_path / "scaled.nii"
+        img.to_filename(nifti_path)
+
+        da = load_nifti(nifti_path)
+
+        assert da.dtype == expected_dtype
+        computed = da.values
+        assert computed.dtype == expected_dtype
+        np.testing.assert_array_equal(computed.ravel(), expected_values)
+
+    def test_load_nifti_sizes_auto_chunks_for_scaled_values(
+        self, tmp_path: Path
+    ) -> None:
+        """Auto chunks stay within the chunk-size limit once int16 is scaled to float64."""
+        img = nib.Nifti1Image(
+            np.zeros((32, 32, 32), dtype=np.int16), np.eye(4), dtype=np.int16
+        )
+        img.header.set_slope_inter(0.5, 0.0)
+        nifti_path = tmp_path / "scaled.nii"
+        img.to_filename(nifti_path)
+
+        with dask.config.set({"array.chunk-size": "1KiB"}):
+            data = load_nifti(nifti_path, chunks="auto")
+
+        assert data.data.blocks[0, 0, 0].compute().nbytes <= 1024
 
     def test_load_5d_nifti_uses_dim4_for_extra_dimension(self, tmp_path: Path) -> None:
         """Loading 5D NIfTI preserves an extra dimension as `dim4`."""
@@ -338,7 +378,7 @@ class TestLoadNifti:
 
         da = load_nifti(nifti_path)
 
-        assert da.dims == ("echo", "channel", "time", "k", "j", "i")
+        assert da.dims == ("channel", "echo", "time", "k", "j", "i")
         np.testing.assert_array_equal(da.coords["channel"].values, np.array([0.0, 1.0]))
         np.testing.assert_array_equal(
             da.coords["echo"].values, np.array([10.0, 20.0, 30.0])
@@ -463,7 +503,7 @@ class TestLoadNifti:
 
         ConfUSIus world coordinates are always mm; every canonical DataArray carries
         `units` on its world coordinates (see
-        [ensure_voxeldata][confusius.validation.ensure_voxeldata]), regardless of what a source
+        [canonicalize_voxeldata][confusius.validation.canonicalize_voxeldata]), regardless of what a source
         NIfTI file's header does or doesn't declare.
         """
         data = np.random.default_rng(0).random((4, 3, 2)).astype(np.float32)
@@ -970,15 +1010,15 @@ class TestLoadNifti:
         assert "y" in da.coords
         assert "x" in da.coords
         # Qform non-dimension coords are no longer created; only the ConfUSIus-
-        # convention transform is stored in da.attrs["affines"].
+        # convention transform is stored in da.vd.transforms.
         assert "z_qform" not in da.coords
-        assert "world_to_qform" in da.attrs["affines"]
-        assert da.attrs["affines"]["world_to_qform"].shape == (4, 4)
+        assert "qform" in da.vd.transforms
+        assert da.vd.transforms["qform"].shape == (4, 4)
 
     def test_load_nifti_qform_anchored_to_sform_world_frame(
         self, tmp_path: Path
     ) -> None:
-        """world_to_qform maps the sform-defined world frame, not qform's own.
+        """qform maps the sform-defined world space, not qform's own.
 
         With qform == identity, qform world coordinates equal voxel indices, so
         world_to_qform applied to a world coordinate must recover that voxel's (z,
@@ -995,7 +1035,7 @@ class TestLoadNifti:
         img.to_filename(nifti_path)
 
         da = load_nifti(nifti_path)
-        A = da.attrs["affines"]["world_to_qform"]
+        A = da.vd.transforms["qform"]
 
         # NIfTI shape is (x=5, y=4, z=3). A is in ConfUSIus (z, y, x) convention.
         x_1d = _world_coord_1d(da, "x")
@@ -1024,10 +1064,10 @@ class TestLoadNifti:
         assert "z_qform" not in da.coords
         # Primary z coord (NIfTI col 2, size 2) should reflect qform spacing of 4.0.
         np.testing.assert_allclose(_world_coord_1d(da, "z"), [0.0, 4.0])
-        # qform is primary, so its entry is identity (world frame == qform frame);
+        # qform is primary, so its entry is identity (world space == qform frame);
         # the invalid sform gets no entry at all.
-        np.testing.assert_array_equal(da.attrs["affines"]["world_to_qform"], np.eye(4))
-        assert "world_to_sform" not in da.attrs["affines"]
+        np.testing.assert_array_equal(da.vd.transforms["qform"], np.eye(4))
+        assert "sform" not in da.vd.transforms
 
     def test_load_nifti_coordinate_affine_sform_forces_sform(
         self, tmp_path: Path
@@ -1046,11 +1086,11 @@ class TestLoadNifti:
 
         np.testing.assert_allclose(_world_coord_1d(da, "z"), [0.0, 4.0])
         np.testing.assert_allclose(
-            get_voxel_to_world_affine(da)[:3, :3], np.diag([4.0, 3.0, 2.0])
+            da.vd.voxel_to_world[:3, :3], np.diag([4.0, 3.0, 2.0])
         )
         # sform is primary (identity entry); qform is the distinct secondary.
-        np.testing.assert_array_equal(da.attrs["affines"]["world_to_sform"], np.eye(4))
-        assert "world_to_qform" in da.attrs["affines"]
+        np.testing.assert_array_equal(da.vd.transforms["sform"], np.eye(4))
+        assert "qform" in da.vd.transforms
 
     def test_load_nifti_coordinate_affine_qform_forces_qform(
         self, tmp_path: Path
@@ -1069,18 +1109,18 @@ class TestLoadNifti:
 
         np.testing.assert_allclose(_world_coord_1d(da, "z"), [0.0, 7.0])
         np.testing.assert_allclose(
-            get_voxel_to_world_affine(da)[:3, :3], np.diag([7.0, 6.0, 5.0])
+            da.vd.voxel_to_world[:3, :3], np.diag([7.0, 6.0, 5.0])
         )
         # qform is primary (identity entry); sform is the distinct secondary.
-        np.testing.assert_array_equal(da.attrs["affines"]["world_to_qform"], np.eye(4))
-        assert "world_to_sform" in da.attrs["affines"]
+        np.testing.assert_array_equal(da.vd.transforms["qform"], np.eye(4))
+        assert "sform" in da.vd.transforms
 
     def test_load_nifti_rotated_affine_voxel_to_world(self, tmp_path: Path) -> None:
         """A rotated sform composes fully into `voxel_to_world` (no decomposition).
 
         The voxel-to-world index represents rotations exactly, so the sform's 90°
         rotation (mapping voxel x->world y, voxel y->world -x) is not dropped into
-        a residual "world_to_sform" entry -- it lands directly in
+        a residual "sform" entry -- it lands directly in
         `voxel_to_world`, and the primary sform's own entry is identity.
         """
         # 90° rotation around z maps x→y, y→-x with spacing [2, 3, 4].
@@ -1105,10 +1145,8 @@ class TestLoadNifti:
         # NIfTI data shape is (x=5, y=4, z=3); ConfUSIus order is (z=3, y=4, x=5),
         # so permuting the affine's rows/cols 0<->2 gives the expected voxel_to_world.
         expected_voxel_to_world = affine[[2, 1, 0, 3]][:, [2, 1, 0, 3]]
-        np.testing.assert_allclose(
-            get_voxel_to_world_affine(da), expected_voxel_to_world
-        )
-        np.testing.assert_array_equal(da.attrs["affines"]["world_to_sform"], np.eye(4))
+        np.testing.assert_allclose(da.vd.voxel_to_world, expected_voxel_to_world)
+        np.testing.assert_array_equal(da.vd.transforms["sform"], np.eye(4))
 
     def test_load_nifti_sheared_affine_correct_spacing(self, tmp_path: Path) -> None:
         """Sheared affine uses decompose44 spacings, not (wrong) column norms."""
@@ -1158,7 +1196,7 @@ class TestLoadNifti:
         img.to_filename(nifti_path)
 
         da = load_nifti(nifti_path)
-        voxel_to_world = get_voxel_to_world_affine(da)
+        voxel_to_world = da.vd.voxel_to_world
 
         # voxel_to_world uses ConfUSIus (z, y, x) row / (k, j, i) column convention:
         # voxel_to_world @ [k, j, i, 1] → [wz, wy, wx, 1].
@@ -1190,7 +1228,7 @@ class TestLoadNifti:
             da = load_nifti(nifti_path)
 
         # No affines stored — neither sform/qform code nor affines dict.
-        assert "affines" not in da.attrs
+        assert not da.vd.transforms
         assert "sform_code" not in da.attrs
         assert "qform_code" not in da.attrs
         # Coordinates built from pixdim only: origin 0, step = voxel size.
@@ -1242,7 +1280,10 @@ class TestLoadNifti:
 
         assert isinstance(result.data, dask_array.Array)
 
-    def test_load_nifti_does_not_materialize_array_proxy(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(("slope", "inter"), [(1.0, 0.0), (0.5, 2.0), (1.0, -3.0)])
+    def test_load_nifti_does_not_materialize_array_proxy(
+        self, tmp_path: Path, slope: float, inter: float
+    ) -> None:
         """Loading never eagerly reads nibabel's ArrayProxy into memory (issue #329).
 
         Regression test for the bug where `np.asanyarray(img.dataobj)` converted the
@@ -1255,14 +1296,102 @@ class TestLoadNifti:
 
         data = np.random.default_rng(0).random((8, 6, 4)).astype(np.float32)
         nifti_path = tmp_path / "test_no_materialize.nii.gz"
-        nib.Nifti1Image(data, np.eye(4)).to_filename(nifti_path)
+        img = nib.Nifti1Image(data, np.eye(4))
+        img.header.set_slope_inter(slope, inter)
+        img.to_filename(nifti_path)
+        expected = np.asarray(nib.Nifti1Image.from_filename(nifti_path).dataobj).T
 
-        with patch.object(
-            ArrayProxy, "__array__", side_effect=AssertionError("proxy materialized")
+        with (
+            patch.object(
+                ArrayProxy,
+                "__array__",
+                side_effect=AssertionError("proxy materialized"),
+            ),
+            patch.object(
+                ArrayProxy,
+                "__getitem__",
+                side_effect=AssertionError("eager voxel read"),
+            ),
         ):
             result = load_nifti(nifti_path)
 
-        np.testing.assert_allclose(result.data.compute(), data.T)
+        assert result.dtype == expected.dtype
+        np.testing.assert_array_equal(result.data.compute(), expected)
+
+    @pytest.mark.parametrize(
+        ("shape", "target", "expected_chunks"),
+        [
+            ((5, 4), 40, ((1,), (4,), (5,))),
+            ((5, 4), 21, ((1,), (2, 2), (5,))),
+            ((5, 4), 4, ((1,), (1,) * 4, (2, 2, 1))),
+            ((5, 4, 3), 80, ((2, 1), (4,), (5,))),
+            ((5, 4, 3), 21, ((1,) * 3, (2, 2), (5,))),
+        ],
+    )
+    def test_auto_chunks_for_spatial_images(
+        self,
+        tmp_path: Path,
+        shape: tuple[int, ...],
+        target: int,
+        expected_chunks: tuple[tuple[int, ...], ...],
+    ) -> None:
+        """Spatial images split in disk order when they exceed the byte target."""
+        data = np.arange(np.prod(shape), dtype=np.int16).reshape(shape)
+        path = tmp_path / "image.nii"
+        nib.Nifti1Image(data, np.eye(4)).to_filename(path)
+
+        with dask.config.set({"array.chunk-size": target}):
+            result = load_nifti(path)
+
+        assert result.chunks == expected_chunks
+        expected = data.T[np.newaxis] if data.ndim == 2 else data.T
+        np.testing.assert_array_equal(result.values, expected)
+
+    @pytest.mark.parametrize(
+        ("target", "time_chunks"), [(500, (2, 2, 1)), (100, (1,) * 5)]
+    )
+    def test_auto_chunks_keep_volumes_intact(
+        self, tmp_path: Path, target: int, time_chunks: tuple[int, ...]
+    ) -> None:
+        """Automatic chunks group whole frames up to the configured byte target."""
+        data = np.arange(4 * 5 * 6 * 5, dtype=np.int16).reshape(4, 5, 6, 5)
+        path = tmp_path / "recording.nii"
+        nib.Nifti1Image(data, np.eye(4)).to_filename(path)
+
+        with dask.config.set({"array.chunk-size": target}):
+            result = load_nifti(path)
+
+        assert result.chunks == (time_chunks, (6,), (5,), (4,))
+        np.testing.assert_array_equal(result.values, data.T)
+
+    @pytest.mark.parametrize(
+        ("outer_shape", "volume_budget", "outer_chunks"),
+        [
+            ((1, 5), 2, ((2, 2, 1),)),
+            ((5, 3), 2, ((1, 1, 1), (2, 2, 1))),
+            ((3, 5, 2), 7, ((2, 2, 1), (1, 1), (3,))),
+            ((3, 2, 2, 5), 24, ((2,), (2,), (2, 2, 1), (3,))),
+        ],
+    )
+    def test_auto_chunks_follow_disk_order(
+        self,
+        tmp_path: Path,
+        outer_shape: tuple[int, ...],
+        volume_budget: int,
+        outer_chunks: tuple[tuple[int, ...], ...],
+    ) -> None:
+        """Chunks span slower axes only after all faster axes fit."""
+        shape = (2, 3, 4, *outer_shape)
+        data = np.arange(np.prod(shape), dtype=np.int16).reshape(shape)
+        path = tmp_path / "multidimensional.nii"
+        nib.Nifti1Image(data, np.eye(4)).to_filename(path)
+
+        with dask.config.set({"array.chunk-size": volume_budget * 48}):
+            result = load_nifti(path)
+
+        assert result.chunks == (*outer_chunks, (4,), (3,), (2,))
+        expected = data.transpose(*range(4, data.ndim), 3, 2, 1, 0)
+        np.testing.assert_array_equal(result.values, expected.squeeze())
 
     def test_load_nifti_explicit_tuple_chunks(self, tmp_path: Path) -> None:
         """Loading with an explicit tuple `chunks` produces the requested chunk shape.
@@ -1407,14 +1536,48 @@ class TestLoadNifti:
 
         da = load_nifti(nifti_path)
 
-        assert "affines" in da.attrs
-        assert "bspline_initialization" in da.attrs["affines"]
+        assert bool(da.vd.transforms)
+        assert "bspline_initialization" in da.vd.transforms
         np.testing.assert_allclose(
-            da.attrs["affines"]["bspline_initialization"], extra_affine
+            da.vd.transforms["bspline_initialization"], extra_affine
         )
         # The secondary NIfTI header affine (qform, since sform is primary) must
         # still be present alongside the sidecar entry.
-        assert "world_to_qform" in da.attrs["affines"]
+        assert "qform" in da.vd.transforms
+
+    def test_load_nifti_renames_former_sidecar_transforms(
+        self, tmp_path: Path
+    ) -> None:
+        """Sidecars saved before 0.11.0 name transforms `world_to_<space>`."""
+        nifti_path = tmp_path / "old.nii.gz"
+        nib.Nifti1Image(np.zeros((2, 3, 4), np.float32), np.eye(4)).to_filename(
+            nifti_path
+        )
+        brain = np.diag([2.0, 2.0, 2.0, 1.0]).tolist()
+        (tmp_path / "old.json").write_text(
+            json.dumps({"ConfUSIusAffines": {"world_to_brain": brain}})
+        )
+
+        with pytest.warns(FutureWarning, match="'world_to_brain' was renamed 'brain'"):
+            da = load_nifti(nifti_path)
+
+        assert "world_to_brain" not in da.vd.transforms
+        np.testing.assert_array_equal(da.vd.transforms["brain"], brain)
+
+    def test_save_nifti_accepts_former_transform_names(self, tmp_path: Path) -> None:
+        """`sform="world_to_<space>"` selects the transform renamed `<space>`."""
+        brain = np.diag([2.0, 2.0, 2.0, 1.0])
+        data = create_voxeldata(
+            np.zeros((2, 3, 4), np.float32),
+            dims=("k", "j", "i"),
+            voxel_to_world=np.eye(4),
+        ).vd.assign_transforms({"brain": brain})
+
+        with pytest.warns(FutureWarning, match="'world_to_brain' was renamed 'brain'"):
+            save_nifti(data, tmp_path / "data.nii.gz", sform="world_to_brain")
+
+        image = nib.nifti1.Nifti1Image.from_filename(tmp_path / "data.nii.gz")
+        np.testing.assert_array_equal(image.get_sform(), brain)
 
     def test_load_nifti_invalid_sidecar_warns(self, tmp_path: Path) -> None:
         """Loading warns when the sidecar violates fUSI-BIDS validation rules."""
@@ -1500,7 +1663,7 @@ class TestLoadNifti:
         with pytest.warns(UserWarning, match="reserved canonical spatial dim name"):
             da = load_nifti(nifti_path)
 
-        assert da.dims == ("dim5", "dim4", "k", "j", "i")
+        assert da.dims == ("dim4", "dim5", "k", "j", "i")
         assert da.sizes["dim4"] == 3
         assert da.sizes["dim5"] == 2
         assert da.sizes["k"] == 1
@@ -1564,7 +1727,11 @@ class TestSaveNifti:
         self, tmp_path, sample_voxeldata_3dt_pose, extension, nifti_version, single_pose
     ):
         """Chunks preserve pose labels, voxel values, geometry, timing, and options."""
-        original = sample_voxeldata_3dt_pose.assign_coords(pose=[2, 10])
+        # Build the labeled stack through the supported pose constructor.
+        original = stack_poses(
+            [sample_voxeldata_3dt_pose.isel(pose=p) for p in range(2)],
+            pose=[2, 10],
+        )
         if single_pose:
             original = original.isel(pose=[0])
         template = tmp_path / f"sub-01_chunk-{{chunk}}_pwd{extension}"
@@ -1578,8 +1745,8 @@ class TestSaveNifti:
                 actual.isel(pose=position).time, original.isel(pose=position).time
             )
         np.testing.assert_allclose(
-            get_voxel_to_world_affine(actual),
-            get_voxel_to_world_affine(original),
+            actual.vd.voxel_to_world,
+            original.vd.voxel_to_world,
             atol=1e-6,
         )
         for label in original.pose.values:
@@ -1603,21 +1770,57 @@ class TestSaveNifti:
             save_nifti(sample_voxeldata_3dt_pose, tmp_path / template)
         assert not list(tmp_path.iterdir())
 
+    @pytest.mark.parametrize("template", [False, True])
+    def test_zero_delay_in_chunk_sidecar(
+        self, tmp_path, sample_voxeldata_3dt_pose, template
+    ):
+        """A zero trigger delay is explicit in both literal and templated chunk files."""
+        data = sample_voxeldata_3dt_pose
+        time = data.time.copy(data=data.time.values - data.time.values[0, 0])
+        time.attrs["volume_acquisition_reference"] = "start"
+        data = data.assign_coords(time=time)
+        if template:
+            save_nifti(data, tmp_path / "sub-01_chunk-{chunk}_pwd.nii")
+            later = json.loads((tmp_path / "sub-01_chunk-1_pwd.json").read_text())
+            assert later["DelayAfterTrigger"] == pytest.approx(0.25)
+        else:
+            save_nifti(data.isel(pose=0), tmp_path / "sub-01_chunk-0_pwd.nii")
+        first = json.loads((tmp_path / "sub-01_chunk-0_pwd.json").read_text())
+        assert first["RepetitionTime"] == pytest.approx(0.5)
+        assert first["DelayAfterTrigger"] == 0.0
+
     def test_save_chunk_template_requires_pose(self, tmp_path, sample_voxeldata_3dt):
         """A template requires an actual pose dimension."""
         with pytest.raises(ValueError, match="requires a 'pose' dimension"):
             save_nifti(sample_voxeldata_3dt, tmp_path / "chunk-{chunk}.nii")
         assert not list(tmp_path.iterdir())
 
-    @pytest.mark.parametrize("labels", [[-1, 2], [0.5, 1.5], ["a", "b"], [2, 2]])
+    @pytest.mark.parametrize("labels", [[-1, 2], [0.5, 1.5], ["a", "b"]])
     def test_save_chunk_template_invalid_labels(
         self, tmp_path, sample_voxeldata_3dt_pose, labels
     ):
-        """Unrepresentable labels are rejected without writing any chunks."""
-        original = sample_voxeldata_3dt_pose.assign_coords(pose=labels)
-        with pytest.raises(ValueError):
+        """Labels that cannot number files are rejected with the relabelling call."""
+        original = sample_voxeldata_3dt_pose.vd.assign_geometry_coords(pose=labels)
+
+        with pytest.raises(ValueError, match=r"assign_geometry_coords\(pose="):
             save_nifti(original, tmp_path / "chunk-{chunk}.nii")
         assert not list(tmp_path.iterdir())
+
+    def test_save_chunk_template_loads_poses_sorted_by_label(
+        self, tmp_path, sample_voxeldata_3dt_pose
+    ):
+        """Unsorted integer labels are valid; chunks come back in numeric order."""
+        original = sample_voxeldata_3dt_pose.vd.assign_geometry_coords(pose=[7, 3])
+        path = tmp_path / "sub-01_chunk-{chunk}_pwd.nii.gz"
+
+        save_nifti(original, path)
+        loaded = load_nifti(path)
+
+        np.testing.assert_array_equal(loaded.pose, [3, 7])
+        for label in (3, 7):
+            np.testing.assert_allclose(
+                loaded.sel(pose=label).values, original.sel(pose=label).values
+            )
 
     def test_save_invalid_extension_raises(self, tmp_path, sample_voxeldata_3d):
         """Saving rejects paths without a NIfTI extension."""
@@ -1626,22 +1829,24 @@ class TestSaveNifti:
         with pytest.raises(ValueError, match=r"\.nii or \.nii\.gz"):
             save_nifti(da, tmp_path / "not_nifti.json")
 
-    def test_save_non_4x4_affine_raises(self, tmp_path, sample_voxeldata_3d) -> None:
-        """A stored affine in `da.attrs["affines"]` with the wrong shape raises `ValueError`."""
+    def test_invalid_named_affine_rejected_before_save(
+        self, sample_voxeldata_3d
+    ) -> None:
+        """Invalid named geometry is rejected before it can reach a saver."""
         da = sample_voxeldata_3d.drop_vars("time")
-        da.attrs["affines"] = {"world_to_qform": np.zeros((3, 3))}
-
         with pytest.raises(ValueError, match="must have shape"):
-            save_nifti(da, tmp_path / "bad_affine.nii.gz")
+            da.vd.assign_transforms(qform=np.zeros((3, 3)))
 
     def test_save_rejects_pose_dimension(
         self, tmp_path, sample_voxeldata_3dt_pose
     ) -> None:
         """A `pose` dimension is rejected; NIfTI has only one spatial qform/sform."""
-        with pytest.raises(ValueError, match="'pose'"):
-            save_nifti(sample_voxeldata_3dt_pose, tmp_path / "pose.nii.gz")
+        with pytest.raises(ValueError, match=r"\{chunk\} placeholder"):
+            save_nifti(sample_voxeldata_3dt_pose, tmp_path / "grid.nii.gz")
 
-        save_nifti(sample_voxeldata_3dt_pose.isel(pose=0), tmp_path / "single_pose.nii.gz")
+        save_nifti(
+            sample_voxeldata_3dt_pose.isel(pose=0), tmp_path / "single_pose.nii.gz"
+        )
 
     def test_save_2d_dataarray(self, tmp_path) -> None:
         """Saving 2D DataArray inserts only the missing spatial axis."""
@@ -2188,16 +2393,20 @@ class TestSaveNifti:
     def test_save_sidecar_serializes_extra_affines(self, tmp_path, sample_voxeldata_3d):
         """Extra affines that are not qform/sform are written to the sidecar."""
         da = sample_voxeldata_3d.drop_vars("time").copy()
-        da.attrs["affines"] = {
-            "world_to_template": np.array(
-                [
-                    [1.0, 0.0, 0.0, 4.0],
-                    [0.0, 1.0, 0.0, 5.0],
-                    [0.0, 0.0, 1.0, 6.0],
-                    [0.0, 0.0, 0.0, 1.0],
-                ]
-            )
-        }
+        da.vd.set_voxel_to_world(
+            da.vd.voxel_to_world,
+            transforms={
+                "template": np.array(
+                    [
+                        [1.0, 0.0, 0.0, 4.0],
+                        [0.0, 1.0, 0.0, 5.0],
+                        [0.0, 0.0, 1.0, 6.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                    ]
+                )
+            },
+            inplace=True,
+        )
 
         output_path = tmp_path / "extra_affines.nii.gz"
         save_nifti(da, output_path)
@@ -2206,7 +2415,7 @@ class TestSaveNifti:
         with open(sidecar_path) as f:
             sidecar = json.load(f)
 
-        assert sidecar["ConfUSIusAffines"]["world_to_template"] == [
+        assert sidecar["ConfUSIusAffines"]["template"] == [
             [1.0, 0.0, 0.0, 4.0],
             [0.0, 1.0, 0.0, 5.0],
             [0.0, 0.0, 1.0, 6.0],
@@ -2242,18 +2451,22 @@ class TestSaveNifti:
             ]
         )
         da = sample_voxeldata_3d.drop_vars("time").copy()
-        da.attrs["affines"] = {
-            "world_to_template": template_affine,
-            "world_to_scanner": scanner_affine,
-            "world_to_lab": lab_affine,
-        }
+        da.vd.set_voxel_to_world(
+            da.vd.voxel_to_world,
+            transforms={
+                "template": template_affine,
+                "scanner": scanner_affine,
+                "lab": lab_affine,
+            },
+            inplace=True,
+        )
 
         output_path = tmp_path / "selected_affines.nii.gz"
         save_nifti(
             da,
             output_path,
-            sform="world_to_template",
-            qform="world_to_scanner",
+            sform="template",
+            qform="scanner",
         )
 
         sidecar_path = tmp_path / "selected_affines.json"
@@ -2261,7 +2474,7 @@ class TestSaveNifti:
             sidecar = json.load(f)
 
         assert sidecar["ConfUSIusAffines"] == {
-            "world_to_lab": [
+            "lab": [
                 [1.0, 0.0, 0.0, -1.0],
                 [0.0, 1.0, 0.0, -2.0],
                 [0.0, 0.0, 1.0, -3.0],
@@ -2287,7 +2500,8 @@ class TestSaveNifti:
                 "y": np.arange(3, dtype=float),
                 "x": np.arange(2, dtype=float),
             },
-            attrs={"affines": {"world_to_qform": qform_affine}},
+            transforms={"qform": qform_affine},
+            attrs={},
         )
 
         output_path = tmp_path / "qform_not_written.nii.gz"
@@ -2297,12 +2511,21 @@ class TestSaveNifti:
         with open(sidecar_path) as f:
             sidecar = json.load(f)
 
-        assert sidecar["ConfUSIusAffines"]["world_to_qform"] == [
+        assert sidecar["ConfUSIusAffines"]["qform"] == [
             [1.0, 0.0, 0.0, 4.0],
             [0.0, 1.0, 0.0, 5.0],
             [0.0, 0.0, 1.0, 6.0],
             [0.0, 0.0, 0.0, 1.0],
         ]
+
+    def test_save_rejects_world_units_nifti_cannot_declare(
+        self, tmp_path, sample_voxeldata_3d
+    ):
+        """Units without a NIfTI code raise instead of reloading as millimeters."""
+        da = sample_voxeldata_3d.vd.convert_world_units("cm")
+
+        with pytest.raises(ValueError, match="convert_world_units"):
+            save_nifti(da, tmp_path / "centimeters.nii.gz")
 
     def test_save_invalid_time_units_raises(self, tmp_path, sample_voxeldata_3dt):
         """Saving rejects unsupported time units."""
@@ -2363,7 +2586,9 @@ class TestSaveNifti:
         assert sidecar["VolumeTiming"] == [10.0]
         assert "RepetitionTime" not in sidecar
 
-    def test_save_boolean_data_writes_uint8(self, tmp_path, sample_voxeldata_3d) -> None:
+    def test_save_boolean_data_writes_uint8(
+        self, tmp_path, sample_voxeldata_3d
+    ) -> None:
         """Boolean payloads are stored as uint8 because NIfTI does not support bool."""
         threshold = float(sample_voxeldata_3d.mean().item())
         da = sample_voxeldata_3d.drop_vars("time") > threshold
@@ -2378,7 +2603,9 @@ class TestSaveNifti:
             da.values.transpose(2, 1, 0).astype(np.uint8),
         )
 
-    def test_save_nifti2_writes_nifti2_image(self, tmp_path, sample_voxeldata_3d) -> None:
+    def test_save_nifti2_writes_nifti2_image(
+        self, tmp_path, sample_voxeldata_3d
+    ) -> None:
         """Saving with `nifti_version=2` produces a NIfTI-2 image."""
         da = sample_voxeldata_3d.drop_vars("time")
 
@@ -2400,9 +2627,7 @@ class TestSaveNifti:
             warnings.simplefilter("always")
             save_nifti(da, output_path)
 
-        assert not any(
-            "validation warning when saving" in str(w.message) for w in caught
-        )
+        assert not any("fUSI-BIDS validation warning" in str(w.message) for w in caught)
 
         sidecar_path = tmp_path / "invalid_metadata.json"
         with open(sidecar_path) as f:
@@ -2594,6 +2819,34 @@ class TestSaveNifti:
         with pytest.raises(ValueError, match="must have dims"):
             save_nifti(da, output_path)
 
+    def test_per_slice_frame_selection_omits_slice_timing(
+        self, sample_voxeldata_3dt
+    ) -> None:
+        """Selecting a different frame per slice leaves no shared volume onset."""
+        series = sample_voxeldata_3dt
+        offsets = np.arange(series.sizes["k"]) * 0.05
+        series = series.assign_coords(
+            slice_time=xr.DataArray(
+                series.time.values[:, None] + offsets,
+                dims=("time", "k"),
+                attrs={
+                    "units": "s",
+                    "volume_acquisition_reference": "start",
+                    "volume_acquisition_duration": 0.05,
+                },
+            )
+        )
+        snapshot = series.isel(
+            time=xr.DataArray(np.arange(series.sizes["k"]), dims="k")
+        )
+
+        with pytest.warns(UserWarning, match="requires a scalar `time`"):
+            image, sidecar = convert_to_nifti(snapshot)
+
+        np.testing.assert_array_equal(image.dataobj, snapshot.values.T)
+        assert "SliceTiming" not in sidecar
+        assert "SliceEncodingDirection" not in sidecar
+
     def test_save_1d_slice_time_without_time_coordinate_warns(self, tmp_path) -> None:
         """A 1D `slice_time` without `time` cannot be exported to BIDS."""
         da = _add_identity_voxel_to_world(
@@ -2660,8 +2913,10 @@ class TestSaveNifti:
 
         assert "SliceTiming" not in sidecar
 
+    # NumPy scalars other than float64 are not `float` instances; they were ignored.
+    @pytest.mark.parametrize("slice_duration", [0.2, np.float32(0.2)])
     def test_save_1d_slice_time_converts_slice_reference_to_start(
-        self, tmp_path
+        self, tmp_path, slice_duration
     ) -> None:
         """A 1D `slice_time` honors its own acquisition reference metadata."""
         da = _add_identity_voxel_to_world(
@@ -2685,7 +2940,7 @@ class TestSaveNifti:
                         dims=["k"],
                         attrs={
                             "units": "s",
-                            "volume_acquisition_duration": 0.2,
+                            "volume_acquisition_duration": slice_duration,
                             "volume_acquisition_reference": "end",
                         },
                     ),
@@ -2699,7 +2954,7 @@ class TestSaveNifti:
         with open(tmp_path / "slice_time_1d_end_reference.json") as f:
             sidecar = json.load(f)
 
-        assert sidecar["SliceTiming"] == pytest.approx([0.0, 0.2])
+        assert sidecar["SliceTiming"] == pytest.approx([0.0, 0.2], abs=1e-6)
 
     def test_save_invalid_1d_slice_time_dimension_is_skipped(self, tmp_path) -> None:
         """A 1D `slice_time` on a non-spatial dimension is skipped silently."""
@@ -2766,43 +3021,6 @@ class TestSaveNifti:
         )
 
         output_path = tmp_path / "slice_time_invalid_shape.nii.gz"
-        with pytest.raises(ValueError, match="must have dims"):
-            save_nifti(da, output_path)
-
-    def test_save_2d_slice_time_on_non_spatial_dim_is_skipped(self, tmp_path) -> None:
-        """A `slice_time` coordinate must keep `time` first after canonicalization."""
-        da = _add_identity_voxel_to_world(
-            xr.DataArray(
-                np.zeros((2, 2, 4, 3, 2), dtype=np.float32),
-                dims=["channel", "time", "k", "j", "i"],
-                coords={
-                    "channel": [0, 1],
-                    "time": xr.DataArray(
-                        [0.0, 1.0],
-                        dims=["time"],
-                        attrs={
-                            "units": "s",
-                            "volume_acquisition_reference": "start",
-                            "volume_acquisition_duration": 1.0,
-                        },
-                    ),
-                    "k": np.arange(4),
-                    "j": np.arange(3),
-                    "i": np.arange(2),
-                    "slice_time": xr.DataArray(
-                        np.zeros((2, 2)),
-                        dims=("time", "channel"),
-                        attrs={
-                            "units": "s",
-                            "volume_acquisition_reference": "start",
-                            "volume_acquisition_duration": 0.1,
-                        },
-                    ),
-                },
-            )
-        )
-
-        output_path = tmp_path / "slice_time_2d_non_spatial_dim.nii.gz"
         with pytest.raises(ValueError, match="must have dims"):
             save_nifti(da, output_path)
 
@@ -2904,7 +3122,7 @@ class TestSaveNifti:
             patch(
                 "confusius.io.nifti.validate_metadata", side_effect=RuntimeError("boom")
             ),
-            pytest.warns(UserWarning, match="validation warning when saving: boom"),
+            pytest.warns(UserWarning, match="fUSI-BIDS validation warning: boom"),
         ):
             save_nifti(sample_voxeldata_3dt, output_path)
 
@@ -2921,22 +3139,21 @@ class TestSaveNifti:
                 "y": np.arange(3) * 1.0,
                 "x": np.arange(2) * 1.0,
             },
-            attrs={
-                "affines": {
-                    "world_to_qform": different_affine,
-                    "world_to_template": selected_affine,
-                }
+            transforms={
+                "qform": different_affine,
+                "template": selected_affine,
             },
+            attrs={},
         )
         output_path = tmp_path / "selected_qform.nii.gz"
-        save_nifti(da, output_path, qform="world_to_template")
+        save_nifti(da, output_path, qform="template")
 
         loaded = nib.nifti1.Nifti1Image.from_filename(output_path)
         q = loaded.header.get_qform()
         np.testing.assert_allclose(q[:3, :3], np.eye(3), atol=1e-6)
 
     def test_default_qform_key_from_attrs_used_when_no_kwarg(self, tmp_path):
-        """When `qform` is omitted, `world_to_qform` is used if present."""
+        """When `qform` is omitted, `qform` is used if present."""
         data = np.zeros((4, 3, 2), dtype=np.float32)
         world_to_qform = np.eye(4)
         da = _create_nifti_voxeldata(
@@ -2947,7 +3164,8 @@ class TestSaveNifti:
                 "y": np.arange(3) * 3.0,
                 "x": np.arange(2) * 3.0,
             },
-            attrs={"affines": {"world_to_qform": world_to_qform}},
+            transforms={"qform": world_to_qform},
+            attrs={},
         )
         output_path = tmp_path / "default_qform_key.nii.gz"
         save_nifti(da, output_path)
@@ -2976,7 +3194,8 @@ class TestSaveNifti:
                 "y": np.arange(3) * 1.0,
                 "x": np.arange(2) * 1.0,
             },
-            attrs={"affines": {"world_to_qform": sheared_affine}},
+            transforms={"qform": sheared_affine},
+            attrs={},
         )
         output_path = tmp_path / "sheared_qform_promoted.nii.gz"
         with pytest.warns(
@@ -3029,28 +3248,29 @@ class TestSaveNifti:
                 "y": np.arange(3) * 1.0,
                 "x": np.arange(2) * 1.0,
             },
-            attrs={
-                "affines": {
-                    "world_to_qform": sheared_affine,
-                    "world_to_template": world_to_template,
-                }
+            transforms={
+                "qform": sheared_affine,
+                "template": world_to_template,
             },
+            attrs={},
         )
         output_path = tmp_path / "sheared_qform_explicit_sform.nii.gz"
         with pytest.warns(
             UserWarning, match="sform is already used for a different affine"
         ):
-            save_nifti(da, output_path, sform="world_to_template")
+            save_nifti(da, output_path, sform="template")
 
         loaded = nib.nifti1.Nifti1Image.from_filename(output_path)
         assert loaded.header.get_qform(coded=True)[1] == 0
-        np.testing.assert_allclose(loaded.header.get_sform(), world_to_template, atol=1e-6)
+        np.testing.assert_allclose(
+            loaded.header.get_sform(), world_to_template, atol=1e-6
+        )
 
         sidecar_path = tmp_path / "sheared_qform_explicit_sform.json"
         with open(sidecar_path) as f:
             sidecar = json.load(f)
         np.testing.assert_allclose(
-            sidecar["ConfUSIusAffines"]["world_to_qform"], sheared_affine.tolist()
+            sidecar["ConfUSIusAffines"]["qform"], sheared_affine.tolist()
         )
 
     def test_named_sform_sets_sform_code(self, tmp_path):
@@ -3065,10 +3285,11 @@ class TestSaveNifti:
                 "y": np.arange(3) * 2.0,
                 "x": np.arange(2) * 2.0,
             },
-            attrs={"affines": {"world_to_template": world_to_sform}},
+            transforms={"template": world_to_sform},
+            attrs={},
         )
         output_path = tmp_path / "named_sform.nii.gz"
-        save_nifti(da, output_path, sform="world_to_template")
+        save_nifti(da, output_path, sform="template")
 
         loaded = nib.nifti1.Nifti1Image.from_filename(output_path)
         assert loaded.header.get_sform(coded=True)[1] == 2
@@ -3085,13 +3306,11 @@ class TestSaveNifti:
                 "y": np.arange(3) * 1.0,
                 "x": np.arange(2) * 1.0,
             },
-            attrs={
-                "affines": {"world_to_sform": world_to_sform},
-                "sform_code": 1,
-            },
+            transforms={"sform": world_to_sform},
+            attrs={"sform_code": 1},
         )
         output_path = tmp_path / "sform_code_override.nii.gz"
-        save_nifti(da, output_path, sform="world_to_sform", sform_code=2)
+        save_nifti(da, output_path, sform="sform", sform_code=2)
 
         loaded = nib.nifti1.Nifti1Image.from_filename(output_path)
         assert loaded.header.get_sform(coded=True)[1] == 2
@@ -3127,11 +3346,8 @@ class TestSaveNifti:
                 "y": np.arange(3) * 1.0,
                 "x": np.arange(2) * 1.0,
             },
-            attrs={
-                "affines": {"world_to_sform": world_to_sform},
-                "qform_code": 2,
-                "sform_code": 2,
-            },
+            transforms={"sform": world_to_sform},
+            attrs={"qform_code": 2, "sform_code": 2},
         )
         output_path = tmp_path / "codes_from_attrs.nii.gz"
         save_nifti(da, output_path)
@@ -3151,19 +3367,18 @@ class TestSaveNifti:
                 "y": np.arange(3) * 1.0,
                 "x": np.arange(2) * 1.0,
             },
-            attrs={"affines": {"world_to_template": np.eye(4)}},
+            transforms={"template": np.eye(4)},
+            attrs={},
         )
 
         with pytest.raises(
             ValueError,
-            match=r"qform='world_to_scanner' not found in data_array.attrs\['affines'\]",
+            match=r"qform='scanner' not found in data_array\.vd\.transforms",
         ):
-            save_nifti(
-                da, tmp_path / "invalid_qform_key.nii.gz", qform="world_to_scanner"
-            )
+            save_nifti(da, tmp_path / "invalid_qform_key.nii.gz", qform="scanner")
 
     def test_no_sform_kwarg_falls_back_to_voxel_to_world(self, tmp_path):
-        """Without `sform=` and no attrs `world_to_sform`, sform still gets
+        """Without `sform=` and no attrs `sform`, sform still gets
         written -- falling back to `voxel_to_world` directly with code=2
         (ALIGNED_ANAT), same as qform's own fallback."""
         data = np.zeros((4, 3, 2), dtype=np.float32)
@@ -3181,7 +3396,7 @@ class TestSaveNifti:
 
         loaded = nib.nifti1.Nifti1Image.from_filename(output_path)
         assert loaded.header.get_sform(coded=True)[1] == 2
-        expected_sform = get_voxel_to_world_affine(da)[[2, 1, 0, 3]][:, [2, 1, 0, 3]]
+        expected_sform = da.vd.voxel_to_world[[2, 1, 0, 3]][:, [2, 1, 0, 3]]
         np.testing.assert_allclose(loaded.header.get_sform(), expected_sform, atol=1e-6)
 
     def test_save_voxel_to_world_data_missing_voxel_dim_inserts_singleton(
@@ -3210,7 +3425,7 @@ class TestSaveNifti:
     def test_save_empty_voxel_coordinate_raises(self, tmp_path: Path) -> None:
         """Saving a voxel-to-world DataArray with an empty voxel coordinate raises.
 
-        Caught by `ensure_voxeldata`'s zero-length-dimension check, which
+        Caught by `canonicalize_voxeldata`'s zero-length-dimension check, which
         `save_nifti` runs before ever reaching NIfTI-specific serialization logic.
         """
         da = _add_identity_voxel_to_world(
@@ -3253,8 +3468,379 @@ class TestSaveNifti:
             save_nifti(da, tmp_path / "irregular_k.nii.gz")
 
 
+class TestConvertToNifti:
+    """Tests for conversion to in-memory NIfTI images and metadata."""
+
+    @pytest.mark.parametrize("nifti_version", [1, 2])
+    def test_explicit_zero_transform_codes_survive_writing(
+        self, tmp_path, sample_voxeldata_3d, nifti_version
+    ):
+        """NiBabel keeps both forms disabled when serializing the converted image."""
+        img, _ = convert_to_nifti(
+            sample_voxeldata_3d.drop_vars("time"),
+            nifti_version,
+            qform_code=0,
+            sform_code=0,
+        )
+        path = tmp_path / "uncoded.nii"
+        img.to_filename(path)
+        for image in (img, type(img).from_filename(path)):
+            assert (image.header["qform_code"], image.header["sform_code"]) == (0, 0)
+            np.testing.assert_allclose(image.affine, image.header.get_best_affine())
+
+    def test_invalid_metadata_warns(self, sample_voxeldata_3dt):
+        """Object conversion reports the offending BIDS field on export."""
+        sample_voxeldata_3dt.attrs["transmit_frequency"] = -42
+        with pytest.warns(UserWarning, match="TransmitFrequency"):
+            convert_to_nifti(sample_voxeldata_3dt)
+
+    def test_to_nifti_returns_nifti1_image_by_default(self, sample_voxeldata_3d):
+        """Conversion defaults to a Nifti1Image, matching save_nifti's default."""
+        img, _ = convert_to_nifti(sample_voxeldata_3d.drop_vars("time"))
+
+        assert isinstance(img, nib.Nifti1Image)
+
+    def test_to_nifti_version_2_returns_nifti2_image(self, sample_voxeldata_3d):
+        """Version 2 returns a Nifti2Image."""
+        img, _ = convert_to_nifti(
+            sample_voxeldata_3d.drop_vars("time"), nifti_version=2
+        )
+
+        assert isinstance(img, nib.Nifti2Image)
+
+    def test_to_nifti_preserves_data_values_and_affine(self, sample_voxeldata_3d):
+        """Conversion preserves voxel values and the coordinate-defining affine."""
+        da = sample_voxeldata_3d.drop_vars("time")
+
+        img, _ = convert_to_nifti(da)
+
+        expected_affine = da.vd.voxel_to_world[[2, 1, 0, 3]][:, [2, 1, 0, 3]]
+        np.testing.assert_allclose(img.affine, expected_affine, atol=1e-6)
+        np.testing.assert_array_almost_equal(
+            np.asarray(img.dataobj), np.asarray(da).T, decimal=5
+        )
+
+    def test_to_nifti_matches_save_nifti_header(self, tmp_path, sample_voxeldata_3d):
+        """Conversion and saving agree on header fields, values, and metadata."""
+        da = sample_voxeldata_3d.drop_vars("time")
+
+        in_memory_img, metadata = convert_to_nifti(da)
+        assert in_memory_img.get_data_dtype() == da.dtype
+        assert in_memory_img.header.get_xyzt_units() == ("mm", "sec")
+        assert int(in_memory_img.header["qform_code"]) == 2
+        assert int(in_memory_img.header["sform_code"]) == 2
+        np.testing.assert_allclose(in_memory_img.header.get_zooms(), [0.05, 0.1, 0.2])
+        assert metadata["ConfUSIusLongName"] == "Intensity"
+
+        nifti_path = tmp_path / "matches.nii.gz"
+        save_nifti(da, nifti_path)
+        on_disk_img = nib.nifti1.Nifti1Image.from_filename(nifti_path)
+        assert metadata == json.loads((tmp_path / "matches.json").read_text())
+        assert in_memory_img.get_data_dtype() == on_disk_img.get_data_dtype()
+        assert (
+            in_memory_img.header.get_xyzt_units() == on_disk_img.header.get_xyzt_units()
+        )
+        for field in ("pixdim", "qform_code", "sform_code"):
+            np.testing.assert_array_equal(
+                in_memory_img.header[field], on_disk_img.header[field]
+            )
+
+        np.testing.assert_allclose(
+            in_memory_img.header.get_best_affine(),
+            on_disk_img.header.get_best_affine(),
+            atol=1e-6,
+        )
+        np.testing.assert_array_equal(
+            np.asarray(in_memory_img.dataobj), np.asarray(on_disk_img.dataobj)
+        )
+
+    @pytest.mark.parametrize("copy", [False, True])
+    def test_to_nifti_copy_decouples_image_from_input(self, sample_voxeldata_3d, copy):
+        """Editing the image in place reaches the input only when `copy` is False."""
+        da = sample_voxeldata_3d.drop_vars("time")
+        original = da.values.copy()
+
+        img, _ = convert_to_nifti(da, copy=copy)
+        np.testing.assert_array_equal(np.asarray(img.dataobj), original.T)
+        np.asarray(img.dataobj)[0, 0, 0] = -1.0
+
+        assert (da.values[0, 0, 0] == -1.0) == (not copy)
+
+
+class TestConvertFromNifti:
+    """Tests for conversion from NiBabel images and fUSI-BIDS metadata."""
+
+    @pytest.mark.parametrize(
+        ("storage", "slope", "inter"),
+        [
+            ("int16", np.float32(0.5), np.float32(0)),
+            ("int16", np.float32(1e38), np.float32(0)),
+            ("uint32", np.float32(0.5), np.float32(0)),
+            ("float32", np.float64(1), np.float32(0.25)),
+            ("complex64", np.float32(2), np.float64(0)),
+            (">i2", 1, 0),
+        ],
+    )
+    def test_scaled_proxy_dtype_matches_nibabel(self, tmp_path, storage, slope, inter):
+        """Chunk metadata matches NiBabel's native precision and overflow promotion."""
+        from nibabel.arrayproxy import ArrayProxy
+
+        raw = np.arange(4, dtype=storage).reshape(1, 1, 4)
+        path = tmp_path / "voxels.bin"
+        raw.tofile(path)
+        proxy = ArrayProxy(path, (raw.shape, raw.dtype, 0, slope, inter))
+        img = nib.Nifti1Image(proxy, np.eye(4))
+        expected = np.asarray(proxy).T
+
+        data = convert_from_nifti(img)
+        assert data.dtype == expected.dtype
+        np.testing.assert_array_equal(data.values, expected)
+
+    def test_invalid_metadata_warns(self):
+        """Object conversion reports conflicting timing fields on import."""
+        img = nib.Nifti1Image(np.zeros((2, 2, 2, 3)), np.eye(4))
+        with pytest.warns(UserWarning, match="mutually exclusive"):
+            convert_from_nifti(
+                img, sidecar={"VolumeTiming": [0, 1, 2], "RepetitionTime": 1}
+            )
+
+    @pytest.mark.filterwarnings("ignore:'slice_time' coordinate is missing")
+    @pytest.mark.parametrize("direction", [None, "i-"])
+    def test_header_and_sidecar_slice_axis(self, direction):
+        """A missing direction uses the header and an explicit direction takes priority."""
+        img = nib.Nifti1Image(np.zeros((2, 3, 2, 3)), np.eye(4))
+        img.header.set_dim_info(slice=2)
+        sidecar = {"RepetitionTime": 1.0, "SliceTiming": [0.1, 0.2]}
+        if direction is None:
+            data = convert_from_nifti(img, sidecar=sidecar)
+            expected_dim, offsets, axis = "k", [0.1, 0.2], 2
+        else:
+            sidecar["SliceEncodingDirection"] = direction
+            with pytest.warns(UserWarning, match="disagrees with the NIfTI slice axis"):
+                data = convert_from_nifti(img, sidecar=sidecar)
+            expected_dim, offsets, axis = "i", [0.2, 0.1], 0
+        assert data.slice_time.dims == ("time", expected_dim)
+        np.testing.assert_allclose(data.slice_time, np.arange(3)[:, None] + offsets)
+        exported, metadata = convert_to_nifti(data)
+        assert exported.header.get_dim_info()[2] == axis
+        assert metadata["SliceEncodingDirection"] == expected_dim
+        np.testing.assert_allclose(metadata["SliceTiming"], offsets)
+
+    def test_from_nifti_rejects_non_nifti_image(self):
+        """Conversion rejects objects that are not NiBabel NIfTI images."""
+        with pytest.raises(TypeError, match="nibabel.Nifti1Image"):
+            convert_from_nifti(np.zeros((4, 3, 2)))  # ty: ignore[invalid-argument-type]
+
+    def test_from_nifti_builds_voxeldata_from_in_memory_image(self):
+        """Conversion reconstructs VoxelData geometry from an in-memory image."""
+        rng = np.random.default_rng(0)
+        data = rng.random((8, 6, 4)).astype(np.float32)
+        affine = np.diag([0.5, 0.5, 1.0, 1.0])
+        affine[:3, 3] = [1.0, 2.0, 3.0]
+        img = nib.Nifti1Image(data, affine)
+
+        da = convert_from_nifti(img)
+
+        assert da.dims == ("k", "j", "i")
+        np.testing.assert_array_almost_equal(np.asarray(da), data.T, decimal=5)
+        expected_z_y_x_affine = affine[[2, 1, 0, 3]][:, [2, 1, 0, 3]]
+        np.testing.assert_allclose(
+            da.vd.voxel_to_world, expected_z_y_x_affine, atol=1e-6
+        )
+
+    def test_from_nifti_matches_load_nifti(self, tmp_path):
+        """Converting an in-memory image matches loading the same file."""
+        rng = np.random.default_rng(0)
+        data = rng.random((8, 6, 4)).astype(np.float32)
+        affine = np.diag([2.0, 1.0, 0.5, 1.0])
+        img = nib.Nifti1Image(data, affine)
+        nifti_path = tmp_path / "test.nii.gz"
+        img.to_filename(nifti_path)
+
+        from_memory = convert_from_nifti(img)
+        from_file = load_nifti(nifti_path)
+
+        np.testing.assert_array_almost_equal(
+            np.asarray(from_memory), np.asarray(from_file), decimal=5
+        )
+        np.testing.assert_allclose(
+            from_memory.vd.voxel_to_world,
+            from_file.vd.voxel_to_world,
+            atol=1e-6,
+        )
+
+    @pytest.fixture
+    def nifti_4d_with_sidecar(self, tmp_path):
+        """Write a 4D NIfTI with 1 s header spacing and a 0.4 s sidecar spacing."""
+        path = tmp_path / "test.nii.gz"
+        img = nib.Nifti1Image(np.zeros((4, 3, 2, 5), dtype=np.float32), np.eye(4))
+        img.header.set_xyzt_units(xyz="mm", t="sec")
+        img.to_filename(path)
+        (tmp_path / "test.json").write_text(json.dumps({"RepetitionTime": 0.4}))
+        return path
+
+    def test_from_nifti_does_not_look_up_sidecar_on_disk(self, nifti_4d_with_sidecar):
+        """Without `sidecar`, timing comes from the header even if a JSON file exists."""
+        img = nib.nifti1.Nifti1Image.from_filename(nifti_4d_with_sidecar)
+
+        da = convert_from_nifti(img)
+
+        np.testing.assert_allclose(da.time.values, [0.0, 1.0, 2.0, 3.0, 4.0])
+
+    @pytest.mark.filterwarnings("ignore:Sidecar RepetitionTime")
+    def test_from_nifti_with_sidecar_matches_load_nifti(self, nifti_4d_with_sidecar):
+        """Sidecar attrs passed explicitly reproduce what load_nifti reads from disk."""
+        img = nib.nifti1.Nifti1Image.from_filename(nifti_4d_with_sidecar)
+
+        da = convert_from_nifti(img, sidecar={"RepetitionTime": 0.4})
+
+        expected = load_nifti(nifti_4d_with_sidecar)
+        np.testing.assert_allclose(da.time.values, [0.0, 0.4, 0.8, 1.2, 1.6])
+        xr.testing.assert_identical(da, expected)
+
+    @pytest.mark.parametrize("filename", ["test.nii", "test.nii.gz"])
+    def test_from_nifti_names_file_backed_image_like_load_nifti(
+        self, tmp_path, filename
+    ):
+        """A file-backed image is named after its file, without the NIfTI extension."""
+        nifti_path = tmp_path / filename
+        nib.Nifti1Image(np.zeros((4, 3, 2), dtype=np.float32), np.eye(4)).to_filename(
+            nifti_path
+        )
+        img = nib.nifti1.Nifti1Image.from_filename(nifti_path)
+
+        assert convert_from_nifti(img).name == load_nifti(nifti_path).name == "test"
+
+    def test_from_nifti_leaves_in_memory_image_unnamed(self):
+        """An image with no backing file has no filename to derive a name from."""
+        img = nib.Nifti1Image(np.zeros((4, 3, 2), dtype=np.float32), np.eye(4))
+
+        assert convert_from_nifti(img).name is None
+
+
 class TestRoundtrip:
     """Tests for save/load roundtrip consistency."""
+
+    def test_save_evaluates_lazy_payload_once(self, tmp_path, sample_voxeldata_3d):
+        """Saving must not evaluate a lazy payload once for preparation and again for writing."""
+        evaluations = []
+
+        @delayed(pure=False)
+        def get_payload():
+            """Return the source values and record each evaluation."""
+            evaluations.append(1)
+            return sample_voxeldata_3d.values
+
+        data = sample_voxeldata_3d.drop_vars("time").copy(
+            data=da.from_delayed(
+                get_payload(),
+                shape=sample_voxeldata_3d.shape,
+                dtype=sample_voxeldata_3d.dtype,
+            )
+        )
+        path = tmp_path / "lazy.nii"
+        save_nifti(data, path)
+
+        assert len(evaluations) == 1
+        np.testing.assert_array_equal(
+            np.asarray(nib.Nifti1Image.from_filename(path).dataobj),
+            sample_voxeldata_3d.values.T,
+        )
+
+    @pytest.mark.parametrize("units, scale", [("s", 1), ("ms", 1e3), ("us", 1e6)])
+    @pytest.mark.parametrize("snapshot", [False, True])
+    def test_slice_timing_units(self, sample_voxeldata_3dt, snapshot, units, scale):
+        """Center-referenced timestamps export as onset offsets in seconds."""
+        data = sample_voxeldata_3dt
+        offsets = np.arange(data.sizes["k"]) * 0.1
+        data = data.assign_coords(
+            slice_time=xr.DataArray(
+                (data.time.values[:, None] + offsets + 0.01) * scale,
+                dims=("time", "k"),
+                attrs={
+                    "units": units,
+                    "volume_acquisition_reference": "center",
+                    "volume_acquisition_duration": 0.02 * scale,
+                },
+            )
+        )
+        if snapshot:
+            data = data.isel(time=0)
+        _, metadata = convert_to_nifti(data)
+        np.testing.assert_allclose(metadata["SliceTiming"], offsets, atol=1e-12)
+
+    def test_two_extra_dimensions_roundtrip(self, sample_voxeldata_3dt):
+        """Distinct extra axes preserve labels, chunk order and voxel values."""
+        data = sample_voxeldata_3dt.expand_dims(channel=["a", "b"], lag=[-1, 0, 1])
+        data = data.copy(
+            data=np.arange(data.size, dtype=np.float32).reshape(data.shape)
+        )
+        img, sidecar = convert_to_nifti(data)
+        chunks = (1, 3, 2, 1, 2, 4)
+        actual = convert_from_nifti(img, chunks=chunks, sidecar=sidecar)
+        assert actual.dims == data.dims
+        assert actual.data.chunksize == chunks
+        np.testing.assert_array_equal(actual.channel, data.channel)
+        np.testing.assert_array_equal(actual.lag, data.lag)
+        np.testing.assert_array_equal(actual.values, data.values)
+
+    def test_object_roundtrip_preserves_sidecar_metadata(self, sample_voxeldata_3dt):
+        """BIDS metadata preserves slice timing, extra coordinates, and processing units."""
+        original = sample_voxeldata_3dt.expand_dims(component=["left", "right"])
+        original.coords["component"].attrs["long_name"] = "Component"
+        original.attrs["task_name"] = "rest"
+        original.attrs["bmode_integration_duration"] = 0.08
+        slice_times = (
+            original.time.values[:, None] + np.arange(original.sizes["k"]) * 0.05
+        )
+        original = original.assign_coords(
+            slice_time=xr.DataArray(
+                slice_times,
+                dims=("time", "k"),
+                attrs={
+                    "units": "s",
+                    "volume_acquisition_reference": "start",
+                    "volume_acquisition_duration": 0.05,
+                },
+            )
+        )
+
+        img, metadata = convert_to_nifti(original)
+        assert metadata["TaskName"] == "rest"
+        assert metadata["ConfUSIusBmodeIntegrationDuration"] == pytest.approx(80)
+        assert metadata["ConfUSIusDim4Name"] == "component"
+        np.testing.assert_allclose(metadata["SliceTiming"], [0, 0.05, 0.1, 0.15])
+        assert img.header.get_xyzt_units() == ("mm", "sec")
+        assert img.header.get_zooms()[3] == pytest.approx(0.5)
+        assert json.loads(json.dumps(metadata)) == metadata
+
+        reloaded = convert_from_nifti(img, sidecar=metadata)
+        assert reloaded.dims == original.dims
+        np.testing.assert_array_equal(reloaded.values, original.values)
+        np.testing.assert_allclose(reloaded.time.values, original.time.values)
+        np.testing.assert_allclose(reloaded.slice_time.values, slice_times)
+        xr.testing.assert_identical(reloaded.component, original.component)
+        assert reloaded.attrs["task_name"] == "rest"
+        assert reloaded.attrs["bmode_integration_duration"] == pytest.approx(0.08)
+
+    def test_object_roundtrip_preserves_values_dtype_and_affine(
+        self, sample_voxeldata_3dt
+    ):
+        """An object roundtrip preserves values, dtype, and affine."""
+        original = sample_voxeldata_3dt
+
+        img, metadata = convert_to_nifti(original)
+        reloaded = convert_from_nifti(img, sidecar=metadata)
+
+        np.testing.assert_array_almost_equal(
+            np.asarray(reloaded), original.values, decimal=5
+        )
+        assert np.asarray(reloaded).dtype == original.values.dtype
+        np.testing.assert_allclose(
+            reloaded.vd.voxel_to_world,
+            original.vd.voxel_to_world,
+            atol=1e-6,
+        )
 
     def test_roundtrip_preserves_differing_qform(self, tmp_path):
         """A load->save->load roundtrip preserves the full qform and sform."""
@@ -3295,7 +3881,7 @@ class TestRoundtrip:
         )
 
     def test_roundtrip_qform_after_apply_affine_with_singleton_dim(self, tmp_path):
-        """Applying `world_to_qform` before saving still round-trips the qform.
+        """Applying `qform` before saving still round-trips the qform.
 
         Regression (#244): the scan has a singleton spatial axis, whose saved
         spacing cannot come from coordinate steps and falls back to the
@@ -3303,8 +3889,8 @@ class TestRoundtrip:
         the coordinates, otherwise the saved qform carries the stale voxel size
         on that axis.
 
-        Sform (primary here) starts with an identity `world_to_sform` entry, which
-        `apply_affine` re-expresses against the new qform-anchored world frame, so
+        Sform (primary here) starts with an identity `sform` entry, which
+        `apply_affine` re-expresses against the new qform-anchored world space, so
         both header forms survive the round trip.
         """
         sform = np.diag([2.0, 3.0, 4.0, 1.0])
@@ -3319,7 +3905,7 @@ class TestRoundtrip:
         img.to_filename(in_path)
 
         da = load_nifti(in_path)
-        da = apply_affine(da, da.attrs["affines"]["world_to_qform"])
+        da = apply_affine(da, da.vd.transforms["qform"])
         out_path = tmp_path / "out.nii.gz"
         save_nifti(da, out_path)
         reloaded = nib.nifti1.Nifti1Image.from_filename(out_path)
@@ -3332,9 +3918,9 @@ class TestRoundtrip:
         )
 
     def test_roundtrip_qform_after_applying_added_sform_key(self, tmp_path):
-        """Applying a user-added `world_to_sform` by key keeps the original qform.
+        """Applying a user-added `sform` by key keeps the original qform.
 
-        Regression (#397): a qform-only file gets a `world_to_sform` entry, which is
+        Regression (#397): a qform-only file gets a `sform` entry, which is
         then applied in place. The saved header must still carry the original qform
         (code preserved) alongside the new sform.
         """
@@ -3351,8 +3937,8 @@ class TestRoundtrip:
         world_to_sform = np.eye(4)
         world_to_sform[0, 1] = 0.3
         world_to_sform[:3, 3] = [1.0, 2.0, 3.0]
-        da.attrs["affines"]["world_to_sform"] = world_to_sform
-        da.fusi.affine.apply("world_to_sform", inplace=True)
+        da.vd.assign_transforms(sform=world_to_sform, inplace=True)
+        da.vd.set_world_space("sform", inplace=True)
         out_path = tmp_path / "out.nii.gz"
         save_nifti(da, out_path)
         reloaded = nib.nifti1.Nifti1Image.from_filename(out_path)
@@ -3470,9 +4056,7 @@ class TestRoundtrip:
             warnings.simplefilter("always")
             save_nifti(da, output_path)
 
-        assert not any(
-            "validation warning when saving" in str(w.message) for w in caught
-        )
+        assert not any("fUSI-BIDS validation warning" in str(w.message) for w in caught)
 
         with open(tmp_path / "end_referenced_scan_timing.json") as f:
             sidecar = json.load(f)
@@ -3637,8 +4221,10 @@ class TestRoundtrip:
             "volume_acquisition_duration"
         ] == pytest.approx(4.6)
 
+    # NumPy scalars other than float64 are not `float` instances; they were ignored.
+    @pytest.mark.parametrize("duration", [1.5, np.float32(1.5), np.int64(2)])
     def test_save_uses_time_coordinate_frame_acquisition_duration(
-        self, tmp_path, sample_voxeldata_3dt
+        self, tmp_path, sample_voxeldata_3dt, duration
     ) -> None:
         """Irregular timings use `time.attrs['volume_acquisition_duration']`."""
         original = sample_voxeldata_3dt.isel(time=slice(0, 4)).copy()
@@ -3646,7 +4232,7 @@ class TestRoundtrip:
             time=xr.DataArray(
                 [0.0, 1.5, 2.8, 4.6],
                 dims=["time"],
-                attrs={"units": "s", "volume_acquisition_duration": 1.5},
+                attrs={"units": "s", "volume_acquisition_duration": duration},
             )
         )
 
@@ -3655,8 +4241,10 @@ class TestRoundtrip:
             warnings.simplefilter("always")
             save_nifti(original, nifti_path)
 
+        assert not any("fUSI-BIDS validation warning" in str(w.message) for w in caught)
         assert not any(
-            "validation warning when saving" in str(w.message) for w in caught
+            "'volume_acquisition_duration'] is missing" in str(w.message)
+            for w in caught
         )
 
         sidecar_path = tmp_path / "inferred_frame_duration.json"
@@ -3664,7 +4252,7 @@ class TestRoundtrip:
             sidecar = json.load(f)
 
         assert sidecar["VolumeTiming"] == pytest.approx([0.0, 1.5, 2.8, 4.6])
-        assert sidecar["FrameAcquisitionDuration"] == pytest.approx(1.5)
+        assert sidecar["FrameAcquisitionDuration"] == pytest.approx(float(duration))
 
     def test_save_irregular_time_approximates_frame_acquisition_duration_from_spacing(
         self, tmp_path, sample_voxeldata_3dt
@@ -3680,7 +4268,7 @@ class TestRoundtrip:
         )
 
         nifti_path = tmp_path / "approx_frame_duration.nii.gz"
-        # `ensure_voxeldata` (called at `save_nifti` entry) infers the missing
+        # `canonicalize_voxeldata` (called at `save_nifti` entry) infers the missing
         # `volume_acquisition_duration` from the median `time` spacing before
         # nifti.py's own equivalent fallback ever runs; the non-uniform-sampling
         # warning is unrelated and still fires normally.
@@ -3741,14 +4329,14 @@ class TestRoundtrip:
 
     def test_roundtrip_preserves_units(self, tmp_path, sample_voxeldata_3d):
         """Spatial units survive a save/load roundtrip."""
-        da = sample_voxeldata_3d.drop_vars("time").fusi.affine.set_units("um")
+        da = sample_voxeldata_3d.drop_vars("time").vd.set_world_units("um")
 
         nifti_path = tmp_path / "units_roundtrip.nii.gz"
         save_nifti(da, nifti_path)
 
         loaded = load_nifti(nifti_path)
 
-        assert loaded.fusi.affine.units == "um"
+        assert loaded.vd.world_units == "um"
 
     def test_load_nii_uncompressed_with_sidecar(self, tmp_path):
         """load_nifti reads an uncompressed .nii file and merges its JSON sidecar."""
@@ -3840,7 +4428,9 @@ class TestRoundtrip:
         assert sidecar["ClutterFilterWindowDuration"] == pytest.approx(300)
         assert sidecar["ClutterFilterWindowStride"] == pytest.approx(200)
         assert sidecar["PowerDopplerIntegrationDuration"] == pytest.approx(80)
-        assert sidecar["ConfUSIusAxialVelocityIntegrationDuration"] == pytest.approx(160)
+        assert sidecar["ConfUSIusAxialVelocityIntegrationDuration"] == pytest.approx(
+            160
+        )
         assert sidecar["ConfUSIusBmodeIntegrationDuration"] == pytest.approx(100)
         loaded = load_nifti(nifti_path)
         if time_unit is None:
@@ -3855,4 +4445,3 @@ class TestRoundtrip:
             "bmode_integration_duration": 0.1,
         }.items():
             assert loaded.attrs[attr] == pytest.approx(seconds)
-

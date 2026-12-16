@@ -17,7 +17,9 @@
 # The public S3 bucket contains two prefixes, `datasets/` and `templates/`, with
 # immutable releases under `<identifier>/<version>/`. The `last_versions.conf`
 # catalog lists the latest published versions; each release's `manifest.json`
-# records its file paths, sizes, and SHA-256 checksums.
+# records its file paths, sizes, and SHA-256 checksums. The
+# [online explorer](https://confusius-datasets.s3.amazonaws.com/index.html) shows
+# this layout in your browser.
 #
 # Fetchers resolve the latest published release on the first download, then reuse
 # the cached version. Pass `refresh=True` to check for a newer release without
@@ -101,7 +103,7 @@ print("Release:", bids_root.name, "\nVoxel dimensions:", dict(image.sizes))
 # [two-session registration](../registration/register_volume_same_subject.md).
 
 # %% tags=["thumbnail"]
-image_qform = image.fusi.affine.apply(image.attrs["affines"]["world_to_qform"])
+image_qform = image.vd.set_world_space("qform")
 plotter = image_qform.fusi.scale.db().fusi.plot.volume(
     cmap="gray",
     cbar_label="Power Doppler (dB)",

@@ -2,7 +2,7 @@
 
 import xarray as xr
 
-from confusius._utils.geometry import get_voxel_to_world_spatial_dims
+from confusius._dims import VOXEL_DIMS
 from confusius.validation.voxeldata import validate_voxeldata
 
 
@@ -42,7 +42,7 @@ def validate_bspline(da: xr.DataArray) -> None:
         allow_pose=False,
         allow_extra_dims=True,
     )
-    spatial_dims = get_voxel_to_world_spatial_dims(da)
+    spatial_dims = tuple(dim for dim in VOXEL_DIMS if dim in da.dims)
     if da.sizes["component"] != len(spatial_dims):
         raise ValueError(
             "B-spline transform DataArray component count must match its spatial "
@@ -81,7 +81,7 @@ def validate_displacement_field(da: xr.DataArray) -> None:
         allow_pose=False,
         allow_extra_dims=True,
     )
-    spatial_dims = get_voxel_to_world_spatial_dims(da)
+    spatial_dims = tuple(dim for dim in VOXEL_DIMS if dim in da.dims)
     if da.sizes["component"] != len(spatial_dims):
         raise ValueError(
             "Displacement field DataArray component count must match its spatial "

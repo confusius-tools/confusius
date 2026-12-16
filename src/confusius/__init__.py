@@ -11,7 +11,6 @@ __all__ = [
     "datasets",
     "decoding",
     "decomposition",
-    "extract",
     "glm",
     "io",
     "iq",
@@ -41,6 +40,7 @@ _SUBMODULES = {
     "datasets",
     "decoding",
     "decomposition",
+    # Deprecated: removed in 0.12.0.
     "extract",
     "glm",
     "io",
@@ -91,7 +91,6 @@ if TYPE_CHECKING:
         datasets,
         decoding,
         decomposition,
-        extract,
         glm,
         io,
         iq,

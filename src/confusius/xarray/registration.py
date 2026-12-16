@@ -25,8 +25,8 @@ class FUSIRegistrationAccessor:
 
     Examples
     --------
-    >>> import xarray as xr
-    >>> data = xr.open_zarr("output.zarr")["power_doppler"]
+    >>> import confusius as cf
+    >>> data = cf.load("output.zarr", variable="power_doppler")
     >>> registered = data.fusi.register.volumewise(reference_time=0)
     """
 
@@ -161,8 +161,7 @@ class FUSIRegistrationAccessor:
         -------
         registered : xarray.DataArray
             Registered volume. When `resample=True`, resampled onto the
-            fixed grid; otherwise the original moving volume with registration
-            metadata added.
+            fixed grid; otherwise the moving volume, unchanged.
         affine : (N+1, N+1) numpy.ndarray or xarray.DataArray or None
             Estimated registration transform.  For linear transforms, a
             homogeneous affine matrix.  For `transform="bspline"`, a DataArray
@@ -324,7 +323,10 @@ class FUSIRegistrationAccessor:
         Returns
         -------
         xarray.DataArray
-            Registered data with same coordinates and attributes.
+            Registered data with the same coordinates as the input, its
+            attributes, and motion metadata added in `attrs["reference_time"]`
+            and `attrs["motion_params"]`. See
+            [`register_volumewise`][confusius.registration.register_volumewise].
 
         Examples
         --------

@@ -301,28 +301,23 @@ def test_fetch_entity_filters_keep_unlabelled_derivatives(
     downloaded = _downloaded_paths(mock_retrieve, tmp_path / _BIDS_ROOT / "1.0.0")
     assert (
         "derivatives/allenccf_align/sub-CR020/ses-20191122/fusi/"
-        "sub-CR020_ses-20191122_space-fusi_desc-allenccf_dseg.nii.gz"
-        in downloaded
+        "sub-CR020_ses-20191122_space-fusi_desc-allenccf_dseg.nii.gz" in downloaded
     )
     assert (
         "derivatives/allenccf_align/sub-CR020/ses-20191121/fusi/"
-        "sub-CR020_ses-20191121_space-fusi_desc-allenccf_dseg.nii.gz"
-        not in downloaded
+        "sub-CR020_ses-20191121_space-fusi_desc-allenccf_dseg.nii.gz" not in downloaded
     )
     assert (
         "derivatives/allenccf_align/sub-OTHER/ses-20191122/fusi/"
-        "sub-OTHER_ses-20191122_space-fusi_desc-allenccf_dseg.nii.gz"
-        not in downloaded
+        "sub-OTHER_ses-20191122_space-fusi_desc-allenccf_dseg.nii.gz" not in downloaded
     )
     assert (
         "sub-CR020/ses-20191122/fusi/"
-        "sub-CR020_ses-20191122_task-spontaneous_acq-slice03_pwd.nii.gz"
-        in downloaded
+        "sub-CR020_ses-20191122_task-spontaneous_acq-slice03_pwd.nii.gz" in downloaded
     )
     assert (
         "sub-CR020/ses-20191122/fusi/"
-        "sub-CR020_ses-20191122_task-kalatsky_acq-slice01_pwd.nii.gz"
-        not in downloaded
+        "sub-CR020_ses-20191122_task-kalatsky_acq-slice01_pwd.nii.gz" not in downloaded
     )
 
 

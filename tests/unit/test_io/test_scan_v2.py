@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from confusius._utils.geometry import get_voxel_to_world_affine
 from confusius.bids import FUSI_BIDS_FIELDS, from_bids, to_bids
 from confusius.io.scan import (
     _SCAN_V2_OFFSETS,
@@ -211,13 +210,13 @@ def _write_scan_v2(
 
     translations = np.zeros((npose, 3), dtype="<f8")
     rotations = np.zeros((npose, 3), dtype="<f8")
-    for pose in range(npose):
+    for grid in range(npose):
         # The fixture's pose uses the raw coronal lab rotation; only the acquisition
         # block adds a translation.
-        rotations[pose] = _POSE[3:]
+        rotations[grid] = _POSE[3:]
         if acquisition:
-            translations[pose] = _POSE[:3]
-            translations[pose, 1] += pose * 0.001
+            translations[grid] = _POSE[:3]
+            translations[grid, 1] += grid * 0.001
     if corrupt_acquisition == "pose":
         translations[0, 0] = 5.0
     header += translations.tobytes()
@@ -306,10 +305,10 @@ def _expected_confusius(raw: np.ndarray) -> np.ndarray:
     numpy.ndarray
         Payload in VoxelData dimension order.
     """
-    swapped = np.transpose(raw, [5, 3, 4, 1, 2, 0])
+    swapped = np.transpose(raw, [5, 4, 3, 1, 2, 0])
     if swapped.shape[0] == 1:
         swapped = swapped.squeeze(axis=0)
-    pose_axis = 2 if swapped.ndim == 6 else 1
+    pose_axis = 1 if swapped.ndim == 6 else 0
     if swapped.shape[pose_axis] == 1:
         swapped = swapped.squeeze(axis=pose_axis)
     return swapped
@@ -496,7 +495,7 @@ class TestLoadScanV2:
         from coordinate steps -- it must come from the voxel-to-world affine
         itself, matching the `y_voxel_m` header field.
         """
-        affine = get_voxel_to_world_affine(scan_v2)
+        affine = scan_v2.vd.voxel_to_world
         spacing_z = np.linalg.norm(affine[:3, 0])
         np.testing.assert_allclose(spacing_z, _DY_M * 1e3)
 
@@ -532,12 +531,10 @@ class TestLoadScanV2:
 
     def test_affines_for_untranslated_pose(self, scan_v2: xr.DataArray) -> None:
         """A typical coronal pose with no translation gives identity world_to_lab/probe."""
-        assert set(scan_v2.attrs["affines"]) == {"world_to_lab", "world_to_probe"}
-        np.testing.assert_array_equal(
-            scan_v2.attrs["affines"]["world_to_lab"], np.eye(4)
-        )
+        assert set(scan_v2.vd.transforms) == {"lab", "probe"}
+        np.testing.assert_array_equal(scan_v2.vd.transforms["lab"], np.eye(4))
         np.testing.assert_allclose(
-            scan_v2.attrs["affines"]["world_to_probe"], np.eye(4), atol=1e-12
+            scan_v2.vd.transforms["probe"], np.eye(4), atol=1e-12
         )
 
     def test_scan_format_attr(self, scan_v2: xr.DataArray) -> None:
@@ -576,9 +573,9 @@ class TestLoadScanV2Multipose:
     def test_loads_with_pose_affines(self, scan_v2_multipose_path: Path) -> None:
         """Multi-pose v2 files carry a pose dim and one affine per pose."""
         da = load_scan(scan_v2_multipose_path)
-        assert da.dims == ("time", "pose", "k", "j", "i")
-        assert da.shape == (_N_TIME, 2, 2, _SIZE_Z, _SIZE_X)
-        assert get_voxel_to_world_affine(da).shape == (2, 4, 4)
+        assert da.dims == ("pose", "time", "k", "j", "i")
+        assert da.shape == (2, _N_TIME, 2, _SIZE_Z, _SIZE_X)
+        assert da.vd.voxel_to_world.shape == (2, 4, 4)
 
     def test_static_multipose_has_no_time_dim(self, tmp_path: Path) -> None:
         """A single-time multi-pose v2 file loads as static 3Dscan data."""
@@ -734,7 +731,7 @@ class TestLoadScanV2Acquisition:
 
         ConfUSIus world coordinates for SCAN data are lab space, so probe_to_lab is
         folded into the primary voxel-to-world affine at construction and only its
-        inverse is exposed, as `world_to_probe`. This reconstructs the known local
+        inverse is exposed, as `probe`. This reconstructs the known local
         (pre-fold) affine from the fixture's own voxel-size/depth-origin constants and
         checks probe_to_lab @ local == the loaded primary affine.
         """
@@ -759,19 +756,19 @@ class TestLoadScanV2Acquisition:
         ]
 
         np.testing.assert_allclose(
-            get_voxel_to_world_affine(scan_v2_acq),
+            scan_v2_acq.vd.voxel_to_world,
             probe_to_lab @ local_affine,
             atol=1e-9,
         )
         # The fixture's pose is the typical coronal rotation, so the rotated world axes
         # align with the voxel grid.
         np.testing.assert_allclose(
-            get_voxel_to_world_affine(scan_v2_acq)[:3, :3],
+            scan_v2_acq.vd.voxel_to_world[:3, :3],
             local_affine[:3, :3],
             atol=1e-9,
         )
         np.testing.assert_allclose(
-            scan_v2_acq.attrs["affines"]["world_to_probe"],
+            scan_v2_acq.vd.transforms["probe"],
             np.linalg.inv(probe_to_lab),
             atol=1e-9,
         )
@@ -807,9 +804,7 @@ class TestLoadScanV2WithBPS:
         """
         da = load_scan(scan_v2_acq_path, bps_path=bps_path)
         expected = np.linalg.inv(load_bps(bps_path))
-        np.testing.assert_allclose(
-            da.attrs["affines"]["world_to_brain"], expected, atol=1e-12
-        )
+        np.testing.assert_allclose(da.vd.transforms["brain"], expected, atol=1e-12)
 
     def test_implausible_pose_rejected_before_bps(
         self, tmp_path: Path, bps_path: Path

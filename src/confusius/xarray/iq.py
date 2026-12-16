@@ -25,9 +25,8 @@ class FUSIIQAccessor:
 
     Examples
     --------
-    >>> import xarray as xr
-    >>> ds = xr.open_zarr("iq_data.zarr")
-    >>> iq = ds["iq"]
+    >>> import confusius as cf
+    >>> iq = cf.load("iq_data.zarr")
     >>> pwd = iq.fusi.iq.process_to_power_doppler(low_cutoff=40)
     """
 
@@ -36,6 +35,7 @@ class FUSIIQAccessor:
 
     def process_to_power_doppler(
         self,
+        *,
         clutter_window_width: int | None = None,
         clutter_window_stride: int | None = None,
         filter_method: Literal[
@@ -45,6 +45,8 @@ class FUSIIQAccessor:
         low_cutoff: float | None = None,
         high_cutoff: float | None = None,
         butterworth_order: int = 4,
+        butterworth_padtype: str | None = "odd",
+        butterworth_padlen: int | None = None,
         doppler_window_width: int | None = None,
         doppler_window_stride: int | None = None,
     ) -> xr.DataArray:
@@ -75,8 +77,8 @@ class FUSIIQAccessor:
         clutter_mask : (k, j, i) xarray.DataArray, optional
             Boolean mask to define clutter regions. Only used by SVD-based clutter
             filters to compute clutter vectors from masked voxels. If not provided,
-            all voxels are used. The mask spatial dimensions and coordinates must
-            match the IQ data.
+            all voxels are used. The mask must be on the same voxel grid as the IQ
+            data.
         low_cutoff : int or float, optional
             Low cutoff for clutter filtering. Interpretation depends on `filter_method`.
             If not provided, uses method-specific defaults.
@@ -86,6 +88,11 @@ class FUSIIQAccessor:
         butterworth_order : int, default: 4
             Order of Butterworth filter. Effective order is doubled due to
             forward-backward filtering.
+        butterworth_padtype : {"odd", "even", "constant", None}, default: "odd"
+            Butterworth padding extension type. Pass `None` to disable padding.
+        butterworth_padlen : int, optional
+            Butterworth padding length in samples. If not provided, uses SciPy's
+            default. Ignored when padding is disabled.
         doppler_window_width : int, optional
             Width of the sliding temporal window for power Doppler integration, in
             volumes. If not provided, equals `clutter_window_width`.
@@ -103,9 +110,8 @@ class FUSIIQAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> ds = xr.open_zarr("iq_data.zarr")
-        >>> iq = ds["iq"]
+        >>> import confusius as cf
+        >>> iq = cf.load("iq_data.zarr")
         >>> pwd = iq.fusi.iq.process_to_power_doppler(
         ...     clutter_window_width=50,
         ...     doppler_window_width=25,
@@ -121,12 +127,15 @@ class FUSIIQAccessor:
             low_cutoff=low_cutoff,
             high_cutoff=high_cutoff,
             butterworth_order=butterworth_order,
+            butterworth_padtype=butterworth_padtype,
+            butterworth_padlen=butterworth_padlen,
             doppler_window_width=doppler_window_width,
             doppler_window_stride=doppler_window_stride,
         )
 
     def process_to_axial_velocity(
         self,
+        *,
         clutter_window_width: int | None = None,
         clutter_window_stride: int | None = None,
         filter_method: Literal[
@@ -136,10 +145,12 @@ class FUSIIQAccessor:
         low_cutoff: float | None = None,
         high_cutoff: float | None = None,
         butterworth_order: int = 4,
+        butterworth_padtype: str | None = "odd",
+        butterworth_padlen: int | None = None,
         velocity_window_width: int | None = None,
         velocity_window_stride: int | None = None,
         lag: int = 1,
-        spatial_kernel: int | tuple[int, int, int] | list[int] = 3,
+        spatial_kernel: int | tuple[int, int, int] | list[int] = 1,
     ) -> xr.DataArray:
         """Process beamformed IQ into axial velocity volumes.
 
@@ -168,8 +179,8 @@ class FUSIIQAccessor:
         clutter_mask : (k, j, i) xarray.DataArray, optional
             Boolean mask to define clutter regions. Only used by SVD-based clutter
             filters to compute clutter vectors from masked voxels. If not provided,
-            all voxels are used. The mask spatial dimensions and coordinates must
-            match the IQ data.
+            all voxels are used. The mask must be on the same voxel grid as the IQ
+            data.
         low_cutoff : int or float, optional
             Low cutoff for clutter filtering. Interpretation depends on `filter_method`.
             If not provided, uses method-specific defaults.
@@ -179,6 +190,11 @@ class FUSIIQAccessor:
         butterworth_order : int, default: 4
             Order of Butterworth filter. Effective order is doubled due to
             forward-backward filtering.
+        butterworth_padtype : {"odd", "even", "constant", None}, default: "odd"
+            Butterworth padding extension type. Pass `None` to disable padding.
+        butterworth_padlen : int, optional
+            Butterworth padding length in samples. If not provided, uses SciPy's
+            default. Ignored when padding is disabled.
         velocity_window_width : int, optional
             Width of the sliding temporal window for velocity estimation, in volumes.
             If not provided, equals `clutter_window_width`.
@@ -187,12 +203,13 @@ class FUSIIQAccessor:
             If not provided, equals `velocity_window_width`.
         lag : int, default: 1
             Temporal lag in volumes for autocorrelation computation. Must be positive.
-        spatial_kernel : int or tuple[int, int, int] or list[int], default: 3
+        spatial_kernel : int or tuple[int, int, int] or list[int], default: 1
             Size of the median filter kernel applied spatially to denoise. A scalar
             uses the same kernel size on all spatial axes; a length-3 sequence
-            specifies `(k, j, i)` sizes directly. Values must be positive. Any even
-            sizes are rounded up to the next odd size. If all sizes are `1`, no
-            spatial filtering is applied.
+            specifies `(k, j, i)` sizes directly. Values must be positive. Sizes are
+            clipped to the volume, and even sizes are rounded up to the next odd
+            size, or down when that would exceed the volume. If all sizes are `1`,
+            no spatial filtering is applied.
 
         Returns
         -------
@@ -204,9 +221,8 @@ class FUSIIQAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> ds = xr.open_zarr("iq_data.zarr")
-        >>> iq = ds["iq"]
+        >>> import confusius as cf
+        >>> iq = cf.load("iq_data.zarr")
         >>> velocity = iq.fusi.iq.process_to_axial_velocity(
         ...     clutter_window_width=50,
         ...     velocity_window_width=25,
@@ -221,6 +237,8 @@ class FUSIIQAccessor:
             low_cutoff=low_cutoff,
             high_cutoff=high_cutoff,
             butterworth_order=butterworth_order,
+            butterworth_padtype=butterworth_padtype,
+            butterworth_padlen=butterworth_padlen,
             velocity_window_width=velocity_window_width,
             velocity_window_stride=velocity_window_stride,
             lag=lag,
@@ -229,6 +247,7 @@ class FUSIIQAccessor:
 
     def process_to_bmode(
         self,
+        *,
         bmode_window_width: int | None = None,
         bmode_window_stride: int | None = None,
     ) -> xr.DataArray:
@@ -257,9 +276,8 @@ class FUSIIQAccessor:
 
         Examples
         --------
-        >>> import xarray as xr
-        >>> ds = xr.open_zarr("iq_data.zarr")
-        >>> iq = ds["iq"]
+        >>> import confusius as cf
+        >>> iq = cf.load("iq_data.zarr")
         >>> bmode = iq.fusi.iq.process_to_bmode(bmode_window_width=50)
         """
         return process_iq_to_bmode(

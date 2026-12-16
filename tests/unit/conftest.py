@@ -12,12 +12,8 @@ import numpy.typing as npt
 import pytest
 import xarray as xr
 from brainglobe_atlasapi.structure_class import StructuresDict
+from voxeldata import assign_index
 
-from confusius._utils.geometry import (
-    attach_voxel_to_world_index,
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
-)
 from confusius.io.scan import load_scan
 from confusius.xarray import create_voxeldata
 
@@ -676,7 +672,7 @@ def sample_voxeldata_3dt_pose(sample_voxeldata_3dt):
     poses -- the real shape for multi-pose recordings per the VoxelData model, see
     docs/user-guide/multipose.md.
     """
-    base_affine = get_voxel_to_world_affine(sample_voxeldata_3dt)
+    base_affine = sample_voxeldata_3dt.vd.voxel_to_world
     pose_affine = base_affine.copy()
     pose_affine[:3, 3] += [0.4, 0.0, 0.0]
     base_time = sample_voxeldata_3dt.coords["time"].values
@@ -721,6 +717,38 @@ def sample_voxeldata_3d_oblique():
 
 
 @pytest.fixture
+def sample_named_geometry_voxeldata(sample_voxeldata_3d_oblique):
+    """Return small multi-channel, multi-pose data with per-pose space transforms.
+
+    Parameters
+    ----------
+    sample_voxeldata_3d_oblique : xarray.DataArray
+        Shared sheared spatial geometry used as the base.
+
+    Returns
+    -------
+    xarray.DataArray
+        Distinct signal samples, affine translations, and space transforms.
+    """
+    shape = (2, 3, 2, *sample_voxeldata_3d_oblique.shape)
+    geometry = np.broadcast_to(
+        sample_voxeldata_3d_oblique.vd.voxel_to_world, (2, 4, 4)
+    ).copy()
+    frames = np.broadcast_to(np.eye(4), (2, 4, 4)).copy()
+    geometry[..., 0, 3] += np.arange(2)
+    frames[..., 1, 3] = np.arange(2) * 2
+    return create_voxeldata(
+        np.arange(np.prod(shape), dtype=float).reshape(shape),
+        dims=("channel", "time", "pose", "k", "j", "i"),
+        extra_coords={"channel": [10, 30]},
+        pose=[11, 41],
+        time=[0.0, 1.0, 2.0],
+        voxel_to_world=geometry,
+        transforms={"lab": frames},
+    )
+
+
+@pytest.fixture
 def sample_voxeldata_3d_irregular_voxels():
     """Small axis-aligned (k, j, i) volume with irregularly spaced voxel indices.
 
@@ -736,7 +764,7 @@ def sample_voxeldata_3d_irregular_voxels():
         dims=("k", "j", "i"),
         coords={"k": [0, 2], "j": [0, 1, 3], "i": [0, 2, 3, 7]},
     )
-    return attach_voxel_to_world_index(data, np.diag([10.0, 2.0, 3.0, 1.0]))
+    return assign_index(data, np.diag([10.0, 2.0, 3.0, 1.0]))
 
 
 @pytest.fixture
@@ -756,7 +784,7 @@ def sample_voxeldata_3d_nonmonotonic_voxels():
         dims=("k", "j", "i"),
         coords={"k": [0, 1], "j": [0, 3, 1], "i": [0, 1, 2, 3]},
     )
-    return attach_voxel_to_world_index(data, np.diag([10.0, 2.0, 3.0, 1.0]))
+    return assign_index(data, np.diag([10.0, 2.0, 3.0, 1.0]))
 
 
 @pytest.fixture
@@ -827,13 +855,15 @@ def make_iconeus_raw_files(tmp_path: Path):
             f.create_dataset("F7", data=_encrypt_hraw([[-10.0], [0.0], [10.0]], 7))
             f.create_dataset(
                 "F8",
-                data=_encrypt_hraw([[lateral_spacing], [elevation_spacing], [axial_spacing]], 8),
+                data=_encrypt_hraw(
+                    [[lateral_spacing], [elevation_spacing], [axial_spacing]], 8
+                ),
             )
             f.create_dataset(
                 "F9",
-                data=_encrypt_hraw([size_x, size_y, size_z, n_compound, n_frames], 9).reshape(
-                    -1, 1
-                ),
+                data=_encrypt_hraw(
+                    [size_x, size_y, size_z, n_compound, n_frames], 9
+                ).reshape(-1, 1),
             )
             f.create_dataset("F10", data=_encrypt_hraw([[float(compound)]], 10))
             f.create_dataset("F11", data=_encrypt_hraw([[float(n_blocks)]], 11))
@@ -937,10 +967,10 @@ def make_sample_voxeldata_mask(sample_voxeldata_3dt):
                 if "time" not in coord.dims
             },
         )
-        return attach_voxel_to_world_index(
+        return assign_index(
             mask,
-            get_voxel_to_world_affine(sample_voxeldata_3dt),
-            units=get_voxel_to_world_units(sample_voxeldata_3dt),
+            sample_voxeldata_3dt.vd.voxel_to_world,
+            units=sample_voxeldata_3dt.vd.world_units,
         )
 
     return _make
