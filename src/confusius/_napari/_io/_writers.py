@@ -15,7 +15,7 @@ layer properties (`scale`, `translate`, `axis_labels`, `units`).
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
@@ -132,6 +132,46 @@ def _convert_layer_to_voxeldata(data: Any, meta: dict[str, Any]) -> xr.DataArray
     )
 
 
+def resample_layer_values(
+    data: Any,
+    display: xr.DataArray,
+    source: xr.DataArray,
+    interpolation: Literal["linear", "nearest"],
+) -> np.ndarray:
+    """Map napari layer data from its displayed grid onto its source grid.
+
+    Parameters
+    ----------
+    data : array-like
+        Layer data, on the grid of `display`.
+    display : xarray.DataArray
+        DataArray on the grid the layer displays: `source` itself, or `source`
+        resampled onto an axis-aligned grid when its geometry is oblique.
+    source : xarray.DataArray
+        DataArray on the grid to map `data` onto.
+    interpolation : {"linear", "nearest"}
+        Interpolation used when the grids differ: `"nearest"` keeps label values
+        intact, `"linear"` suits intensities.
+
+    Returns
+    -------
+    numpy.ndarray
+        `data` on the grid of `source`, unchanged when both grids are the same.
+    """
+    from confusius.registration.resampling import resample_like
+
+    values = np.asarray(data)
+    if display.xindexes["z"].equals(source.xindexes["z"]):
+        return values
+    return resample_like(
+        display.copy(data=values),
+        source,
+        np.eye(4),
+        interpolation=interpolation,
+        fill_value=0,
+    ).values
+
+
 def _restore_edited_labels(
     data: Any, display: xr.DataArray, source: xr.DataArray
 ) -> xr.DataArray:
@@ -154,8 +194,6 @@ def _restore_edited_labels(
         the painted labels in the dtype of `source`, resampled onto its grid with
         nearest-neighbor interpolation when the displayed grid differs.
     """
-    from confusius.registration.resampling import resample_like
-
     painted = np.asarray(data)
     if painted.shape != display.shape:
         return source
@@ -165,16 +203,7 @@ def _restore_edited_labels(
     # which avoids a needless resampling round trip.
     if np.array_equal(painted, np.asarray(display.values).astype(painted.dtype)):
         return source
-    if display.xindexes["z"].equals(source.xindexes["z"]):
-        values = painted
-    else:
-        values = resample_like(
-            display.copy(data=painted),
-            source,
-            np.eye(4),
-            interpolation="nearest",
-            fill_value=0,
-        ).values
+    values = resample_layer_values(painted, display, source, interpolation="nearest")
     if source.dtype == bool:
         return source.copy(data=values != 0)
     return source.copy(data=values.astype(source.dtype))
