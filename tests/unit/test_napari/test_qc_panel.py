@@ -100,7 +100,7 @@ def test_compute_stores_dvars_and_adds_spatial_maps(
 
     # Recomputing after the layer's data changed (as registration does) updates the
     # stored trace instead of adding a second one.
-    viewer.layers["pwd"].metadata["xarray"] = sample_voxeldata_3dt * 2
+    viewer.layers["pwd"].metadata["displayed_xarray"] = sample_voxeldata_3dt * 2
     _compute(panel, qtbot, dvars=True)
 
     [recomputed] = store.stored_signals()

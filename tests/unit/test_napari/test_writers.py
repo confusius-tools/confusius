@@ -112,12 +112,12 @@ class TestWriteLayerWithDataArray:
     def test_layer_without_source_saves_its_displayed_dataarray(
         self, sample_voxeldata_3d: xr.DataArray
     ) -> None:
-        """A layer whose metadata holds only `xarray` saves that DataArray."""
+        """A layer whose metadata holds only the displayed array saves it."""
         # Layers given metadata by user code may carry only the displayed array; it
         # wins over the layer data and state.
         da = get_layer_voxeldata(
             np.zeros(sample_voxeldata_3d.shape),
-            {"scale": [9.0, 9.0, 9.0], "metadata": {"xarray": sample_voxeldata_3d}},
+            {"scale": [9.0, 9.0, 9.0], "metadata": {"displayed_xarray": sample_voxeldata_3d}},
         )
 
         xr.testing.assert_identical(da, sample_voxeldata_3d)
@@ -315,7 +315,7 @@ class TestWriteEditedLabels:
     ) -> None:
         """Labels painted on the display grid map back to their nearest source voxels."""
         data, meta, _ = convert_dataarray_to_layer_data(rotated_labels, "labels")[0]
-        display_grid = meta["metadata"]["xarray"].vd.voxel_to_world
+        display_grid = meta["metadata"]["displayed_xarray"].vd.voxel_to_world
         painted = (
             np.random.default_rng(1)
             .integers(4, 9, size=np.shape(data))

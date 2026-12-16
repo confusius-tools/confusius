@@ -266,9 +266,9 @@ class TestRefreshLayers:
         volume = create_voxeldata(
             np.zeros((4, 6, 8)), dims=("k", "j", "i"), spacing=(1.0, 1.0, 1.0)
         )
-        viewer.add_image(volume.values, name="vol", metadata={"xarray": volume})
+        viewer.add_image(volume.values, name="vol", metadata={"displayed_xarray": volume})
         labels = volume.astype(np.int32)
-        viewer.add_labels(labels.values, name="atlas", metadata={"xarray": labels})
+        viewer.add_labels(labels.values, name="atlas", metadata={"displayed_xarray": labels})
 
         registration_panel._refresh_layers()
 
@@ -566,8 +566,8 @@ class TestRunRegistration:
             spacing=(0.5, 0.4, 0.25),
             origin=(10.0, 20.0, 30.0),
         )
-        viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
-        viewer.add_image(fixed.values, name="fixed", metadata={"xarray": fixed})
+        viewer.add_image(moving.values, name="moving", metadata={"displayed_xarray": moving})
+        viewer.add_image(fixed.values, name="fixed", metadata={"displayed_xarray": fixed})
         registration_panel._moving_combo.setCurrentText("moving")
         registration_panel._fixed_combo.setCurrentText("fixed")
 
@@ -751,7 +751,7 @@ class TestRunRegistration:
             origin=(1.0, 2.0, 3.0),
             direction=direction,
         )
-        viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
+        viewer.add_image(moving.values, name="moving", metadata={"displayed_xarray": moving})
         registration_panel._moving_combo.setCurrentText("moving")
 
         registration_panel._new_moving_mask_btn.click()
@@ -778,7 +778,7 @@ class TestRunRegistration:
             spacing=(0.3, 0.2, 0.1),
             origin=(1.0, 2.0, 3.0),
         ).vd.rotate(180, "z")
-        viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
+        viewer.add_image(moving.values, name="moving", metadata={"displayed_xarray": moving})
         registration_panel._moving_combo.setCurrentText("moving")
 
         registration_panel._new_moving_mask_btn.click()
@@ -827,8 +827,8 @@ class TestRunRegistration:
             diagnostics=_make_diagnostics(),
         )
 
-        viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
-        viewer.add_image(fixed.values, name="fixed", metadata={"xarray": fixed})
+        viewer.add_image(moving.values, name="moving", metadata={"displayed_xarray": moving})
+        viewer.add_image(fixed.values, name="fixed", metadata={"displayed_xarray": fixed})
         viewer.add_image(
             fixed.values,
             name="Previous registered",
@@ -874,9 +874,9 @@ class TestRunRegistration:
             spacing=(0.3, 0.2, 0.1),
         )
         moving_layer = viewer.add_image(
-            moving.values, name="moving", metadata={"xarray": moving}
+            moving.values, name="moving", metadata={"displayed_xarray": moving}
         )
-        viewer.add_image(fixed.values, name="fixed", metadata={"xarray": fixed})
+        viewer.add_image(fixed.values, name="fixed", metadata={"displayed_xarray": fixed})
         registration_panel._moving_combo.setCurrentText("moving")
         registration_panel._fixed_combo.setCurrentText("fixed")
 
@@ -928,7 +928,7 @@ class TestRunRegistration:
                 time=np.arange(2),
                 spacing=(0.3, 0.2, 0.1),
             )
-            viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
+            viewer.add_image(moving.values, name="moving", metadata={"displayed_xarray": moving})
             registration_panel._time_series_radio.setChecked(True)
             registration_panel._moving_combo.setCurrentText("moving")
         else:
@@ -996,8 +996,8 @@ class TestRunRegistration:
             dims=("k", "j", "i"),
             spacing=(0.3, 0.2, 0.1),
         )
-        viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
-        viewer.add_image(fixed.values, name="target", metadata={"xarray": fixed})
+        viewer.add_image(moving.values, name="moving", metadata={"displayed_xarray": moving})
+        viewer.add_image(fixed.values, name="target", metadata={"displayed_xarray": fixed})
         registration_panel._time_series_radio.setChecked(True)
         registration_panel._moving_combo.setCurrentText("moving")
         registration_panel._fixed_layer_radio.setChecked(True)
@@ -1029,10 +1029,10 @@ class TestRunRegistration:
         )
         moving = fixed.copy(data=np.roll(fixed.values, 1, axis=-1))
         moving_layer = real_viewer.add_image(
-            moving.values, name="moving", metadata={"xarray": moving}
+            moving.values, name="moving", metadata={"displayed_xarray": moving}
         )
         fixed_layer = real_viewer.add_image(
-            fixed.values, name="fixed", metadata={"xarray": fixed}
+            fixed.values, name="fixed", metadata={"displayed_xarray": fixed}
         )
         moving_layer.gamma = 0.4
         fixed_layer.gamma = 0.6
@@ -1051,7 +1051,7 @@ class TestRunRegistration:
         assert result_layer.name == "Registered (translation)"
         assert result_layer.metadata["registration_status"] == "completed"
         assert (
-            result_layer.metadata["xarray"].attrs["registration_operation"]
+            result_layer.metadata["displayed_xarray"].attrs["registration_operation"]
             == "register_volume"
         )
         affine = get_affine_transform_from_payload(
@@ -1090,7 +1090,7 @@ class TestRunRegistration:
             time=np.arange(3.0),
             spacing=(0.1, 0.1, 0.1),
         )
-        viewer.add_image(moving.values, name="series", metadata={"xarray": moving})
+        viewer.add_image(moving.values, name="series", metadata={"displayed_xarray": moving})
         registration_panel._time_series_radio.setChecked(True)
         registration_panel._moving_combo.setCurrentText("series")
         registration_panel._transform_combo.setCurrentText("translation")
@@ -1116,12 +1116,12 @@ class TestRunRegistration:
         viewer.add_image(
             sample_voxeldata_3d.values,
             name="moving",
-            metadata={"xarray": sample_voxeldata_3d},
+            metadata={"displayed_xarray": sample_voxeldata_3d},
         )
         viewer.add_image(
             sample_voxeldata_3d.values,
             name="fixed",
-            metadata={"xarray": sample_voxeldata_3d},
+            metadata={"displayed_xarray": sample_voxeldata_3d},
         )
         registration_panel._fixed_combo.setCurrentText("fixed")
 
@@ -1165,12 +1165,12 @@ class TestValidation:
         viewer.add_image(
             sample_voxeldata_3dt.values,
             name="moving",
-            metadata={"xarray": sample_voxeldata_3dt},
+            metadata={"displayed_xarray": sample_voxeldata_3dt},
         )
         viewer.add_image(
             sample_voxeldata_3d.values,
             name="target",
-            metadata={"xarray": sample_voxeldata_3d},
+            metadata={"displayed_xarray": sample_voxeldata_3d},
         )
         registration_panel._time_series_radio.setChecked(True)
         registration_panel._moving_combo.setCurrentText("moving")
@@ -1190,12 +1190,12 @@ class TestValidation:
         viewer.add_image(
             sample_voxeldata_3dt.values,
             name="moving",
-            metadata={"xarray": sample_voxeldata_3dt},
+            metadata={"displayed_xarray": sample_voxeldata_3dt},
         )
         viewer.add_image(
             sample_voxeldata_3dt.values,
             name="other series",
-            metadata={"xarray": sample_voxeldata_3dt},
+            metadata={"displayed_xarray": sample_voxeldata_3dt},
         )
         registration_panel._time_series_radio.setChecked(True)
         registration_panel._moving_combo.setCurrentText("moving")
@@ -1224,8 +1224,8 @@ class TestValidation:
         fixed = sample_voxeldata_3dt.copy(
             data=np.ones(sample_voxeldata_3dt.shape, dtype=np.float32)
         )
-        viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
-        viewer.add_image(fixed.values, name="fixed", metadata={"xarray": fixed})
+        viewer.add_image(moving.values, name="moving", metadata={"displayed_xarray": moving})
+        viewer.add_image(fixed.values, name="fixed", metadata={"displayed_xarray": fixed})
         registration_panel._moving_combo.setCurrentText("moving")
         registration_panel._fixed_combo.setCurrentText("fixed")
 
@@ -1346,7 +1346,7 @@ class TestTransforms:
         viewer.add_image(
             moving.values,
             name="Registered (bspline)",
-            metadata={"xarray": moving, "confusius_transform": payload},
+            metadata={"displayed_xarray": moving, "confusius_transform": payload},
         )
 
         transform_items = [
@@ -1380,11 +1380,11 @@ class TestTransforms:
             metric="correlation",
             diagnostics=_make_diagnostics(),
         )
-        viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
+        viewer.add_image(moving.values, name="moving", metadata={"displayed_xarray": moving})
         viewer.add_image(
             moving.values,
             name="Registered (bspline)",
-            metadata={"xarray": moving, "confusius_transform": payload},
+            metadata={"displayed_xarray": moving, "confusius_transform": payload},
         )
         registration_panel._transform_source_combo.setCurrentText(
             "moving → fixed (bspline)"
@@ -1414,7 +1414,7 @@ class TestTransforms:
         ((_, used_transform),) = resample_calls
         xr.testing.assert_identical(used_transform, transform)
         layer = viewer.layers["moving → fixed"]
-        result = layer.metadata["xarray"]
+        result = layer.metadata["displayed_xarray"]
         np.testing.assert_array_equal(result.values, expected.values)
         np.testing.assert_allclose(result.coords["y"], expected.coords["y"])
         np.testing.assert_allclose(result.coords["x"], expected.coords["x"])
@@ -1441,11 +1441,11 @@ class TestTransforms:
             metric="correlation",
             diagnostics=_make_diagnostics(),
         )
-        viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
+        viewer.add_image(moving.values, name="moving", metadata={"displayed_xarray": moving})
         viewer.add_image(
             target.values,
             name="Registered",
-            metadata={"xarray": target, "confusius_transform": payload},
+            metadata={"displayed_xarray": target, "confusius_transform": payload},
         )
         registration_panel._transform_source_combo.setCurrentText(
             "moving → target (affine)"
@@ -1460,7 +1460,7 @@ class TestTransforms:
             assert layer.blending == "additive"
             np.testing.assert_allclose(layer.scale, (0.4, 0.3, 0.3))
             assert tuple(str(u) for u in layer.units) == ("millimeter",) * 3
-            result = layer.metadata["xarray"]
+            result = layer.metadata["displayed_xarray"]
             assert result.coords["y"].attrs["units"] == "mm"
 
     def test_apply_inverse_transform_uses_inverse_affine_and_input_grid(
@@ -1502,12 +1502,12 @@ class TestTransforms:
             metric="correlation",
             diagnostics=_make_diagnostics(),
         )
-        viewer.add_image(source.values, name="source", metadata={"xarray": source})
-        viewer.add_image(target.values, name="target", metadata={"xarray": target})
+        viewer.add_image(source.values, name="source", metadata={"displayed_xarray": source})
+        viewer.add_image(target.values, name="target", metadata={"displayed_xarray": target})
         viewer.add_image(
             target.values,
             name="Registered",
-            metadata={"xarray": target, "confusius_transform": payload},
+            metadata={"displayed_xarray": target, "confusius_transform": payload},
         )
         registration_panel._transform_source_combo.setCurrentText(
             "source → target (affine)"
@@ -1517,7 +1517,7 @@ class TestTransforms:
         registration_panel._apply_inverse_transform_btn.click()
 
         layer = viewer.layers["target → source"]
-        result = layer.metadata["xarray"]
+        result = layer.metadata["displayed_xarray"]
         np.testing.assert_allclose(result.values, source.values, atol=1e-6)
         assert tuple(result.dims) == tuple(source.dims)
         np.testing.assert_allclose(result.coords["y"], source.coords["y"])
@@ -1550,12 +1550,12 @@ class TestTransforms:
             metric="correlation",
             diagnostics=_make_diagnostics(),
         )
-        viewer.add_image(source.values, name="source", metadata={"xarray": source})
-        viewer.add_image(target.values, name="target", metadata={"xarray": target})
+        viewer.add_image(source.values, name="source", metadata={"displayed_xarray": source})
+        viewer.add_image(target.values, name="target", metadata={"displayed_xarray": target})
         viewer.add_image(
             target.values,
             name="Registered",
-            metadata={"xarray": target, "confusius_transform": payload},
+            metadata={"displayed_xarray": target, "confusius_transform": payload},
         )
         registration_panel._transform_source_combo.setCurrentText(
             "source → target (bspline)"
@@ -1641,7 +1641,7 @@ class TestTransforms:
         }
 
         layer = viewer.layers["target → source"]
-        result = layer.metadata["xarray"]
+        result = layer.metadata["displayed_xarray"]
         np.testing.assert_array_equal(result.values, expected.values)
         assert layer.metadata["transform_source"] == "source → target (bspline)"
         assert layer.metadata["registration_operation"] == "apply_inverse_transform"
@@ -1663,7 +1663,7 @@ class TestVolumewiseProgress:
         moving_layer = viewer.add_image(
             moving.values,
             name="series",
-            metadata={"xarray": moving},
+            metadata={"displayed_xarray": moving},
         )
         progress = setup_volumewise_progress(
             registration_panel,
@@ -1851,7 +1851,7 @@ class TestFinishedCallbacks:
         moving_layer = viewer.add_image(
             moving.values,
             name="series",
-            metadata={"xarray": moving},
+            metadata={"displayed_xarray": moving},
         )
         setup_volumewise_progress(
             registration_panel,
@@ -1887,7 +1887,7 @@ class TestFinishedCallbacks:
         )
         assert "registration_status" not in layer.metadata
         assert (
-            layer.metadata["xarray"].attrs["registration_operation"]
+            layer.metadata["displayed_xarray"].attrs["registration_operation"]
             == "register_volumewise"
         )
         # Saving the layer writes `source_xarray`, so it must not be the preview.

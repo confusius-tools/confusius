@@ -301,7 +301,7 @@ def test_irregular_time_warning_shows_once_on_video_canvas(
     viewer, panel, add_video, irregular, video_first
 ):
     """An irregular recording time axis is flagged once, whichever comes first."""
-    scan = viewer.layers[0].metadata["xarray"]
+    scan = viewer.layers[0].metadata["displayed_xarray"]
     times = scan.time.values.copy()
     if irregular:
         times[5:] += 1.0
@@ -607,7 +607,7 @@ def test_play_buttons_stay_shared_after_main_sliders_are_rebuilt(
     add_video(_FakeVideo(n_frames=450))
     main_dims = viewer.window._qt_viewer.dims
     video_dims = panel._video_viewer.qt_viewer.dims
-    scan = viewer.layers[0].metadata["xarray"]
+    scan = viewer.layers[0].metadata["displayed_xarray"]
     viewer.layers.clear()
     plot_napari(scan, viewer=viewer, show_colorbar=False, show_scale_bar=False)
 
@@ -661,7 +661,7 @@ def test_frame_step_rebuilds_all_videos_and_keeps_time(viewer, panel, add_video)
 def test_time_sync_converts_main_time_units(
     viewer, panel, add_video, units, factor, video_first
 ):
-    scan = viewer.layers[0].metadata["xarray"]
+    scan = viewer.layers[0].metadata["displayed_xarray"]
     scan = scan.assign_coords(time=scan.time * factor)
     scan.time.attrs["units"] = units
     viewer.layers.clear()
