@@ -268,7 +268,7 @@ Current development version for the next ConfUSIus release.
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - The signal plot shows the x-axis cursor by default, so traces show the current
   slider position without enabling **Show x-axis cursor** first
-  ([#600](https://github.com/confusius-tools/confusius/issues/600)).
+  ([#650](https://github.com/confusius-tools/confusius/pull/650)).
 
 ## 0.10.0
 
