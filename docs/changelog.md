@@ -271,7 +271,7 @@ Current development version for the next ConfUSIus release.
   UI writes the painted integer label map on the background's spatial grid. It wrote
   the background image instead: as `float32` for a 3D background, and as the whole
   time series for a `(time, k, j, i)` one
-  ([#645](https://github.com/confusius-tools/confusius/issues/645)).
+  ([#652](https://github.com/confusius-tools/confusius/pull/652)).
 
 ## 0.10.0
 
