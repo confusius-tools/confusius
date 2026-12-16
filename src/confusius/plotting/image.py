@@ -3642,7 +3642,8 @@ def _prepare_carpet_data(
     vmax : float, optional
         Upper colormap bound. Computed from data when `None`.
     decimation_threshold : int or None, default: 800
-        Downsample time axis when the number of frames exceeds this value.
+        Downsample time axis when the number of frames exceeds this value, keeping the
+        signed value of largest magnitude in each block of frames.
 
     Returns
     -------
@@ -3692,7 +3693,25 @@ def _prepare_carpet_data(
             np.ceil(np.log2(np.ceil(n_timepoints / decimation_threshold)))
         )
         decimation_factor = 2**n_decimations
-        signals = signals[::decimation_factor, :]
+        # Keep the signed value of largest magnitude in each block so that one-frame
+        # events (e.g. motion spikes) stay visible, unlike with striding. The trailing
+        # block is zero-padded, which never beats a real value's magnitude.
+        starts = np.arange(0, n_timepoints, decimation_factor)
+        n_pad = len(starts) * decimation_factor - n_timepoints
+        blocks = np.pad(np.asarray(signals), ((0, n_pad), (0, 0))).reshape(
+            len(starts), decimation_factor, -1
+        )
+        peak_index = np.abs(blocks).argmax(axis=1)[:, None, :]
+        block_peaks = np.take_along_axis(blocks, peak_index, axis=1)[:, 0, :]
+        # Center each block on its mean time so it spans the frames it summarizes.
+        block_sizes = np.diff(np.append(starts, n_timepoints))
+        block_times = (
+            signals["time"]
+            .isel(time=starts)
+            .copy(data=np.add.reduceat(signals["time"].values, starts) / block_sizes)
+        )
+        signals = signals.isel(time=starts).copy(data=block_peaks)
+        signals = signals.assign_coords(time=block_times)
 
     return {
         "signals": signals,
@@ -3851,8 +3870,9 @@ def plot_carpet(
         Maximum value for colormap. If not provided, uses `mean + 2*std`.
     decimation_threshold : int or None, default: 800
         If the number of timepoints exceeds this value, data is downsampled
-        along the time axis to improve plotting performance. Set to `None` to
-        disable downsampling.
+        along the time axis to improve plotting performance: each block of frames is
+        reduced to its signed value of largest magnitude, so one-frame events such as
+        motion spikes stay visible. Set to `None` to disable downsampling.
     figsize : tuple[float, float], default: (10, 5)
         Figure size in inches `(width, height)`.
     title : str, optional

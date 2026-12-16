@@ -208,6 +208,10 @@ Current development version for the next ConfUSIus release.
   such as from a single timestamp, instead of reporting that the `time` coordinate
   lacks `volume_acquisition_duration`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- [`plot_carpet`][confusius.plotting.plot_carpet] keeps one-frame events such as
+  motion spikes visible when it downsamples long recordings: each block of frames
+  shows its value of largest magnitude instead of only its first frame
+  ([#631](https://github.com/confusius-tools/confusius/issues/631)).
 
 ### :books: Documentation
 
