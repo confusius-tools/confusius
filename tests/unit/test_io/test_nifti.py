@@ -1761,16 +1761,13 @@ class TestSaveNifti:
         )
 
     @pytest.mark.parametrize(
-        ("values", "reference", "onsets"),
-        [
-            ([0.0, 1.5, 2.8, 4.6], "start", [0.0, 1.5, 2.8, 4.6]),
-            ([1.0, 2.5, 3.8, 5.6], "end", [0.6, 2.1, 3.4, 5.2]),
-        ],
+        ("values", "reference"),
+        [([0.0, 1.5, 2.8, 4.6], "start"), ([1.0, 2.5, 3.8, 5.6], "end")],
     )
     # NumPy scalars other than float64 are not `float` instances; they were ignored.
-    @pytest.mark.parametrize("duration", [0.4, np.float32(0.4)])
+    @pytest.mark.parametrize("duration", [0.4, np.float32(0.4), np.int64(1)])
     def test_save_writes_irregular_timing_as_volume_timing(
-        self, tmp_path, sample_voxeldata_3dt, values, reference, onsets, duration
+        self, tmp_path, sample_voxeldata_3dt, values, reference, duration
     ) -> None:
         """Irregular timestamps go to `VolumeTiming` as onsets, with a zero `pixdim[4]`."""
         data = sample_voxeldata_3dt.isel(time=slice(4)).assign_coords(
@@ -1794,13 +1791,16 @@ class TestSaveNifti:
             "VolumeTiming",
             "FrameAcquisitionDuration",
         }
+        onsets = np.subtract(values, float(duration) if reference == "end" else 0.0)
         assert sidecar["VolumeTiming"] == pytest.approx(onsets)
-        assert sidecar["FrameAcquisitionDuration"] == pytest.approx(0.4)
+        assert sidecar["FrameAcquisitionDuration"] == pytest.approx(float(duration))
         header = nib.Nifti1Image.from_filename(path).header
         assert header["pixdim"][4] == pytest.approx(0.0)
         time = load_nifti(path).time
         np.testing.assert_allclose(time, onsets)
-        assert time.attrs["volume_acquisition_duration"] == pytest.approx(0.4)
+        assert time.attrs["volume_acquisition_duration"] == pytest.approx(
+            float(duration)
+        )
 
     def test_save_irregular_time_approximates_frame_acquisition_duration_from_spacing(
         self, tmp_path, sample_voxeldata_3dt
@@ -1830,14 +1830,20 @@ class TestSaveNifti:
     @pytest.mark.parametrize(
         ("dropped", "warning", "expected"),
         [
-            (None, None, {"VolumeTiming": [10.0], "FrameAcquisitionDuration": 0.5}),
+            ((), None, {"VolumeTiming": [10.0], "FrameAcquisitionDuration": 0.5}),
             (
-                "volume_acquisition_reference",
+                ("volume_acquisition_reference",),
                 "Assuming timings correspond to volume acquisition onset",
                 {"VolumeTiming": [10.0], "FrameAcquisitionDuration": 0.5},
             ),
             (
-                "volume_acquisition_duration",
+                ("volume_acquisition_duration",),
+                "FrameAcquisitionDuration is REQUIRED",
+                {"VolumeTiming": [10.0]},
+            ),
+            # Without a duration, a missing reference cannot shift the onset.
+            (
+                ("volume_acquisition_reference", "volume_acquisition_duration"),
                 "FrameAcquisitionDuration is REQUIRED",
                 {"VolumeTiming": [10.0]},
             ),
@@ -1848,7 +1854,8 @@ class TestSaveNifti:
     ) -> None:
         """A scalar `time` is one volume onset, and missing metadata is reported."""
         snapshot = sample_voxeldata_3dt.isel(time=0)
-        snapshot.coords["time"].attrs.pop(dropped, None)
+        for attr in dropped:
+            del snapshot.coords["time"].attrs[attr]
         path = tmp_path / "scalar_time.nii.gz"
 
         with _warns_each(*([warning] if warning else [])):

@@ -349,6 +349,22 @@ def test_canonicalize_voxeldata_defaults_time_metadata() -> None:
     assert "volume_acquisition_duration" not in data.time.attrs
 
 
+def test_canonicalize_voxeldata_cannot_default_single_volume_duration() -> None:
+    """One timestamp has no sampling step, so a missing duration is not invented."""
+    data = voxeldata.create_voxeldata(
+        np.zeros((1, 1, 2, 3)),
+        dims=("time", "k", "j", "i"),
+        spacing=(1.0, 1.0, 1.0),
+        dt=0.5,
+    )
+
+    with (
+        pytest.warns(UserWarning, match="defaulting"),
+        pytest.raises(ValueError, match="missing 'volume_acquisition_duration'"),
+    ):
+        canonicalize_voxeldata(data)
+
+
 def test_canonicalize_voxeldata_forwards_requirements(sample_voxeldata_3dt) -> None:
     """Canonicalization checks the same `require_*` options as validation."""
     with pytest.raises(ValueError, match="transmit_frequency"):
