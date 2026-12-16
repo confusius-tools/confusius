@@ -216,7 +216,7 @@ class TestLoadScanGeometry:
     """Lab-space voxel-to-world affines and named frames of v1 files."""
 
     @pytest.mark.parametrize(
-        ("fixture", "voxel_to_world", "world_to_probe"),
+        ("fixture", "voxel_to_world", "probe_transform"),
         [
             # probeToLab translates by (1, 2, 3) mm: world = probe + (2, -3, 1).
             (
@@ -258,7 +258,7 @@ class TestLoadScanGeometry:
         request: pytest.FixtureRequest,
         fixture: str,
         voxel_to_world: list[list[float]],
-        world_to_probe: list[list[float]],
+        probe_transform: list[list[float]],
     ) -> None:
         """`probeToLab` is folded into the affine and kept as the `probe` transform."""
         da = request.getfixturevalue(fixture)
@@ -268,7 +268,7 @@ class TestLoadScanGeometry:
         assert set(da.vd.transforms) == {"lab", "probe"}
         np.testing.assert_array_equal(da.vd.transforms["lab"], np.eye(4))
         np.testing.assert_allclose(
-            da.vd.transforms["probe"], world_to_probe, atol=1e-12
+            da.vd.transforms["probe"], probe_transform, atol=1e-12
         )
 
     @pytest.mark.parametrize("fixture", ["scan_3d", "scan_4d"])
