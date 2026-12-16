@@ -18,6 +18,7 @@ from sklearn.base import BaseEstimator
 from voxeldata.extract import extract_with_mask, unmask
 
 from confusius._utils.progress import progress_bar
+from confusius._utils.timing import validate_sample_mask
 from confusius._utils.transforms import use_transforms_like
 from confusius.glm._contrasts import Contrast
 from confusius.glm._design import (
@@ -36,7 +37,6 @@ from confusius.spatial import smooth_volume
 from confusius.validation import canonicalize_voxeldata
 from confusius.validation.coordinates import validate_matching_coordinates
 from confusius.validation.mask import validate_mask
-from confusius.validation.time_series import validate_sample_mask
 
 if TYPE_CHECKING:
     import numpy.typing as npt

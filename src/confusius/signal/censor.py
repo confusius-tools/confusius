@@ -7,7 +7,7 @@ import xarray as xr
 from xarray.core.types import InterpOptions
 
 from confusius._utils.stack import find_stack_level
-from confusius.validation.time_series import validate_sample_mask
+from confusius._utils.timing import validate_sample_mask
 
 
 def interpolate_samples(
