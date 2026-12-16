@@ -25,6 +25,11 @@ Current development version for the next ConfUSIus release.
   for labels, linear for images). Labels saved with a template no longer inherit the
   template image's attributes
   ([#655](https://github.com/confusius-tools/confusius/pull/655)).
+- The QC panel computes DVARS, tSNR, CV and the carpet plot of an oblique recording
+  on its own grid. It used the copy resampled for display, so metrics mixed
+  neighboring voxels and the voxels padded around the field of view, and tSNR and CV
+  maps were saved on the resampled grid
+  ([#655](https://github.com/confusius-tools/confusius/pull/655)).
 
 ## 0.11.0
 
