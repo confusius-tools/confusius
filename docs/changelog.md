@@ -211,7 +211,7 @@ Current development version for the next ConfUSIus release.
 
 - Hovering a plot drawn from a label map or mask that holds NaN or infinite values,
   such as a mask resampled with NaN fill, no longer raises; those voxels show no
-  label.
+  label ([#648](https://github.com/confusius-tools/confusius/pull/648)).
 
 ### :books: Documentation
 
