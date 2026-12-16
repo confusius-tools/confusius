@@ -7,47 +7,7 @@ import xarray as xr
 from xarray.core.types import InterpOptions
 
 from confusius._utils.stack import find_stack_level
-from confusius.validation import ensure_time_aligned
-
-
-def _validate_sample_mask(
-    signals: xr.DataArray, sample_mask: xr.DataArray | np.ndarray
-) -> np.ndarray:
-    """Validate `sample_mask` and convert to boolean Numpy array.
-
-    Parameters
-    ----------
-    signals : xarray.DataArray
-        Input signals with time dimension.
-    sample_mask : xarray.DataArray or numpy.ndarray
-        Boolean sample mask (`True` = keep, `False` = censor), aligned with `signals`
-        as described in
-        [`ensure_time_aligned`][confusius.validation.ensure_time_aligned].
-
-    Returns
-    -------
-    numpy.ndarray
-        Boolean mask with same length as time dimension, where `True` = keep.
-
-    Raises
-    ------
-    TypeError
-        If `sample_mask` is neither a DataArray nor a NumPy array.
-    ValueError
-        If `sample_mask` has wrong dtype, length, missing time dimension, or mismatched
-        coordinates.
-
-    Warns
-    -----
-    UserWarning
-        If `sample_mask` has no `time` coordinates, since alignment cannot be verified.
-    """
-    mask_values = ensure_time_aligned(
-        signals, sample_mask, "sample_mask", ndim=1, allow_dataframe=False
-    ).values
-    if mask_values.dtype != bool:
-        raise ValueError(f"sample_mask must be boolean, got dtype {mask_values.dtype}")
-    return mask_values
+from confusius.validation.time_series import validate_sample_mask
 
 
 def interpolate_samples(
@@ -169,7 +129,7 @@ def interpolate_samples(
             "signals must have 'time' coordinates to perform interpolation."
         )
 
-    boolean_mask = _validate_sample_mask(signals, sample_mask)
+    boolean_mask = validate_sample_mask(signals, sample_mask)
 
     if not np.any(boolean_mask):
         raise ValueError("All samples are censored, cannot interpolate.")
@@ -285,7 +245,7 @@ def censor_samples(
     if "time" not in signals.dims:
         raise ValueError("signals must have a 'time' dimension.")
 
-    boolean_mask = _validate_sample_mask(signals, sample_mask)
+    boolean_mask = validate_sample_mask(signals, sample_mask)
 
     if not np.any(boolean_mask):
         raise ValueError("All samples are censored, cannot remove all timepoints.")

@@ -423,3 +423,47 @@ def ensure_time_aligned(
         stacklevel=find_stack_level(),
     )
     return value.assign_coords({TIME_DIM: signals_time.variable})
+
+
+def validate_sample_mask(
+    signals: xr.DataArray,
+    sample_mask: xr.DataArray | np.ndarray,
+    name: str = "sample_mask",
+) -> np.ndarray:
+    """Validate `sample_mask` and convert to boolean Numpy array.
+
+    Parameters
+    ----------
+    signals : xarray.DataArray
+        Input signals with time dimension.
+    sample_mask : xarray.DataArray or numpy.ndarray
+        Boolean sample mask (`True` = keep, `False` = censor), aligned with `signals`
+        as described in
+        [`ensure_time_aligned`][confusius.validation.ensure_time_aligned].
+    name : str, default: "sample_mask"
+        Name of `sample_mask` used in error and warning messages.
+
+    Returns
+    -------
+    numpy.ndarray
+        Boolean mask with same length as time dimension, where `True` = keep.
+
+    Raises
+    ------
+    TypeError
+        If `sample_mask` is neither a DataArray nor a NumPy array.
+    ValueError
+        If `sample_mask` has wrong dtype, length, missing time dimension, or mismatched
+        coordinates.
+
+    Warns
+    -----
+    UserWarning
+        If `sample_mask` has no `time` coordinates, since alignment cannot be verified.
+    """
+    mask_values = ensure_time_aligned(
+        signals, sample_mask, name, ndim=1, allow_dataframe=False
+    ).values
+    if mask_values.dtype != bool:
+        raise ValueError(f"{name} must be boolean, got dtype {mask_values.dtype}")
+    return mask_values

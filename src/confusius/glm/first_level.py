@@ -36,6 +36,7 @@ from confusius.spatial import smooth_volume
 from confusius.validation import canonicalize_voxeldata
 from confusius.validation.coordinates import validate_matching_coordinates
 from confusius.validation.mask import validate_mask
+from confusius.validation.time_series import validate_sample_mask
 
 if TYPE_CHECKING:
     import numpy.typing as npt
@@ -238,6 +239,12 @@ class FirstLevelModel(BaseEstimator):
             | None
         ) = None,
         design_matrices: pd.DataFrame | list[pd.DataFrame] | None = None,
+        sample_masks: (
+            xr.DataArray
+            | npt.NDArray[np.bool_]
+            | list[xr.DataArray | npt.NDArray[np.bool_]]
+            | None
+        ) = None,
     ) -> FirstLevelModel:
         """Fit the GLM to fUSI data.
 
@@ -264,6 +271,20 @@ class FirstLevelModel(BaseEstimator):
             times must match every run; pass a list to give each run its own table.
         design_matrices : pandas.DataFrame or list of pandas.DataFrame, optional
             Pre-built design matrices. Overrides `events` / `confounds`.
+        sample_masks : (time,) xarray.DataArray, numpy.ndarray, or list, optional
+            Boolean mask of the volumes to keep (`True` = keep, `False` = censor) per
+            run, e.g. to scrub high-motion volumes. A DataArray must have a `time`
+            dimension, validated against the run's `time` coordinates; a NumPy array is
+            assumed ordered like the run along `time`. A single mask is only accepted
+            for a single run. Design matrices, whether built from `events` or passed
+            in `design_matrices`, span every volume of the run, so HRF convolution and
+            drift regressors use the true acquisition timing; censored rows are then
+            dropped from both the data and the design matrix before fitting. AR noise
+            models are estimated on the retained volumes as if they were contiguous,
+            ignoring the gaps left by censored volumes. Per-run results such as
+            residuals and predicted values only cover the retained volumes, while
+            `design_matrices_` keeps the full, unmasked design matrices. If not
+            provided, every volume is used.
 
         Returns
         -------
@@ -274,8 +295,17 @@ class FirstLevelModel(BaseEstimator):
         ------
         ValueError
             If neither `events` nor `design_matrices` is provided, if list lengths
-            are inconsistent across arguments, or if runs are not on the same
-            voxel grid.
+            are inconsistent across arguments, if runs are not on the same
+            voxel grid, or if a sample mask is invalid or censors every volume of a
+            run.
+        TypeError
+            If a sample mask is neither a DataArray nor a NumPy array.
+
+        Warns
+        -----
+        UserWarning
+            If a sample mask has no `time` coordinates, since its alignment with the
+            run cannot be verified.
         """
         if isinstance(run_data, xr.DataArray):
             run_data = [run_data]
@@ -323,6 +353,21 @@ class FirstLevelModel(BaseEstimator):
                         left_name="run 0",
                         right_name=f"run {i}",
                     )
+
+        if sample_masks is not None:
+            if not isinstance(sample_masks, list):
+                sample_masks = [sample_masks]
+            if len(sample_masks) != n_runs:
+                raise ValueError(
+                    f"Got {len(sample_masks)} sample masks for {n_runs} runs."
+                )
+            sample_masks = [
+                validate_sample_mask(run, mask, name=f"sample_masks[{i}]")
+                for i, (run, mask) in enumerate(zip(run_data, sample_masks))
+            ]
+            for i, mask in enumerate(sample_masks):
+                if not mask.any():
+                    raise ValueError(f"sample_masks[{i}] censors every volume.")
 
         design_matrices_list = self._resolve_design_matrices(
             run_data, events, confounds, design_matrices
@@ -375,12 +420,18 @@ class FirstLevelModel(BaseEstimator):
         with progress_bar(
             "Fitting runs...", total=n_runs, show=self.show_progress
         ) as advance:
-            for run, dm in zip(run_data, design_matrices_list, strict=True):
+            for i, (run, dm) in enumerate(
+                zip(run_data, design_matrices_list, strict=True)
+            ):
+                design_array = dm.to_numpy()
+                if sample_masks is not None:
+                    run = run.isel(time=sample_masks[i])
+                    design_array = design_array[sample_masks[i]]
                 self.results_.append(
                     _fit_run(
                         run,
                         self._effective_mask_,
-                        dm.to_numpy(),
+                        design_array,
                         self.smoothing_fwhm,
                         ar_order,
                         self.minimize_memory,

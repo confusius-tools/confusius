@@ -137,6 +137,13 @@ Current development version for the next ConfUSIus release.
   including in `stack_poses`. Saving poses as NIfTI chunks still requires
   non-negative integers, and its error names the relabelling call
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- [`FirstLevelModel.fit`][confusius.glm.first_level.FirstLevelModel.fit] takes
+  [`sample_masks`][confusius.glm.first_level.FirstLevelModel.fit(sample_masks)], one
+  boolean mask per run, to censor volumes such as high-motion frames. Design matrices
+  are still built on every volume, so HRF timing is preserved, and censored volumes are
+  dropped from both the data and the design before fitting, so AR noise models are
+  estimated on retained volumes only
+  ([#644](https://github.com/confusius-tools/confusius/issues/644)).
 
 ### :bug: Fixes
 
