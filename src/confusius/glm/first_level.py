@@ -36,6 +36,7 @@ from confusius.spatial import smooth_volume
 from confusius.validation import canonicalize_voxeldata
 from confusius.validation.coordinates import validate_matching_coordinates
 from confusius.validation.mask import validate_mask
+from confusius.validation.time_series import validate_uniform_time
 
 if TYPE_CHECKING:
     import numpy.typing as npt
@@ -138,7 +139,7 @@ class FirstLevelModel(BaseEstimator):
         FIR delays in volumes (required when `hrf_model="fir"`).
     noise_model : {"ols"} or "arN", default: "ar1"
         Noise model. `"arN"` estimates AR(N) coefficients from OLS residuals and refits
-        with a whitened model.
+        with a whitened model; it requires uniformly sampled runs.
     minimize_memory : bool, default: True
         Whether to keep only the statistics needed for contrast computation (per-run
         `RegressionResults` are discarded after extracting the contrast-relevant
@@ -149,8 +150,11 @@ class FirstLevelModel(BaseEstimator):
         Minimum onset time in seconds for event regressors.
     uniformity_tolerance : float, default: 1e-2
         Maximum allowed per-interval relative deviation from the median consecutive
-        interval in the run `time` coordinate.
-        Increase this value to tolerate slight timestamp jitter.
+        interval in the run `time` coordinate. Uniform sampling is only required with
+        an `"arN"` noise model (AR coefficients are estimated at a fixed lag in volumes)
+        or `hrf_model="fir"` (delays are counted in volumes); other models accept
+        non-uniform `time` coordinates. Increase this value to tolerate slight
+        timestamp jitter.
     smoothing_fwhm : float or dict[str, float], optional
         Full width at half maximum of the Gaussian smoothing kernel, in the data's
         world units, applied to each run before model fitting. A scalar smooths the
@@ -274,8 +278,9 @@ class FirstLevelModel(BaseEstimator):
         ------
         ValueError
             If neither `events` nor `design_matrices` is provided, if list lengths
-            are inconsistent across arguments, or if runs are not on the same
-            voxel grid.
+            are inconsistent across arguments, if runs are not on the same
+            voxel grid, or if `noise_model` is `"arN"` and a run's `time` coordinate
+            is not uniformly sampled.
         """
         if isinstance(run_data, xr.DataArray):
             run_data = [run_data]
@@ -286,6 +291,25 @@ class FirstLevelModel(BaseEstimator):
         if self.mask is not None:
             self.mask = canonicalize_voxeldata(self.mask, allow_extra_dims=False)
         n_runs = len(run_data)
+
+        ar_order = self._parse_noise_model()
+        if ar_order > 0:
+            # AR coefficients are fitted at a fixed lag in volumes, which is only a
+            # fixed lag in time for uniformly sampled runs.
+            for run_idx, run in enumerate(run_data):
+                try:
+                    validate_uniform_time(
+                        run, "fitting", uniformity_tolerance=self.uniformity_tolerance
+                    )
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Run {run_idx}: noise_model={self.noise_model!r} requires "
+                        "uniformly sampled 'time' coordinates, since AR coefficients "
+                        "are estimated at a fixed lag in volumes. Use "
+                        "noise_model='ols', resample the run with "
+                        "resample_to_uniform_time, or relax `uniformity_tolerance` "
+                        "if the jitter is acceptable."
+                    ) from exc
 
         for run in run_data:
             if self.mask is not None:
@@ -343,8 +367,6 @@ class FirstLevelModel(BaseEstimator):
                         f"in the same order. Run 0 columns: {ref_columns}; "
                         f"run {i} columns: {cols}."
                     )
-
-        ar_order = self._parse_noise_model()
 
         self.design_matrices_: list[pd.DataFrame] = design_matrices_list
         self._input_attrs: dict[str, object] = intersect_attrs(run_data)
