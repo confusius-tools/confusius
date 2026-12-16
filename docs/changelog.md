@@ -266,6 +266,12 @@ Current development version for the next ConfUSIus release.
 - Signals exported from the signal plot name their first column after the plot's
   x-axis dimension, such as `component`, instead of always `time`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- Saving a Labels layer created by
+  [`draw_napari_labels`][confusius.plotting.draw_napari_labels] from the napari
+  UI writes the painted integer label map on the background's spatial grid. It wrote
+  the background image instead: as `float32` for a 3D background, and as the whole
+  time series for a `(time, k, j, i)` one
+  ([#645](https://github.com/confusius-tools/confusius/issues/645)).
 
 ## 0.10.0
 
