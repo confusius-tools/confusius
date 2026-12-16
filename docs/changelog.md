@@ -145,7 +145,7 @@ Current development version for the next ConfUSIus release.
   times. Uniform sampling is still required with `hrf_model="fir"`, whose delays are
   counted in volumes, and with an `"arN"` noise model, whose AR coefficients are
   estimated at a fixed lag in volumes. HRF regressors on uniform times change by less
-  than 1e-6 ([#643](https://github.com/confusius-tools/confusius/issues/643)).
+  than 1e-6 ([#653](https://github.com/confusius-tools/confusius/pull/653)).
 
 ### :bug: Fixes
 
