@@ -952,11 +952,18 @@ class TestInitialization:
     """Transform initialization of register_volume."""
 
     @pytest.mark.parametrize(
-        ("initialization", "content_shift"),
-        [("center_geometry", False), ("center_moments", True), (None, False)],
+        ("initialization", "content_shift", "intensity_scaling"),
+        [
+            ("center_geometry", False, "none"),
+            ("center_moments", True, "none"),
+            # Moments use the unscaled images: dB values are non-positive and would
+            # weight dim voxels the most (#535).
+            ("center_moments", True, "db"),
+            (None, False, "none"),
+        ],
     )
     def test_centering_aligns_the_requested_centres(
-        self, make_feature_volume, initialization, content_shift
+        self, make_feature_volume, initialization, content_shift, intensity_scaling
     ):
         """Centering aligns geometric centres or centres of mass; `None` does neither.
 
@@ -976,6 +983,8 @@ class TestInitialization:
             fixed,
             transform_type="affine",
             initialization=initialization,
+            fixed_intensity_scaling=intensity_scaling,
+            moving_intensity_scaling=intensity_scaling,
             optimizer_weights=[0.0] * 12,
             learning_rate=1.0,
             number_of_iterations=1,
@@ -984,6 +993,20 @@ class TestInitialization:
 
         expected = np.eye(4) if initialization is None else displacement
         assert_allclose(transform, expected, atol=0.01)
+
+    def test_center_moments_warns_on_negative_inputs(
+        self, sample_voxeldata_2d_registration
+    ):
+        """Centres of mass of negative intensities (e.g. dB data) are meaningless."""
+        negative = sample_voxeldata_2d_registration - 1.0
+        with pytest.warns(UserWarning, match="center_moments.*negative"):
+            register_volume(
+                negative,
+                negative,
+                transform_type="affine",
+                initialization="center_moments",
+                number_of_iterations=1,
+            )
 
     def test_linear_initial_transform_is_not_shifted_by_geometry_centering(self):
         """A supplied initial affine is used directly, without extra centering shift."""
