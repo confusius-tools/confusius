@@ -114,7 +114,7 @@ def test_atlas_displacement_field_is_not_loaded(
     data_panel._load_btn.click()
     qtbot.waitUntil(data_panel._path_edit.isEnabled, timeout=10_000)
 
-    assert [layer.name for layer in viewer.layers] == ["atlas.zarr"]
+    assert [layer.name for layer in viewer.layers] == ["template"]
 
 
 def test_failed_load_reports_error_and_unlocks_panel(
