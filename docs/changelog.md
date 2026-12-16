@@ -213,7 +213,7 @@ Current development version for the next ConfUSIus release.
   `initialization="center_moments"` align centers of mass of the original intensities,
   so `intensity_scaling="db"` no longer pulls the initial alignment towards dim
   voxels. They now warn when inputs contain negative values, such as data already in
-  dB ([#535](https://github.com/confusius-tools/confusius/issues/535)).
+  dB ([#651](https://github.com/confusius-tools/confusius/pull/651)).
 
 ### :books: Documentation
 
