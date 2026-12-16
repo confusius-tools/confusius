@@ -72,32 +72,6 @@ def test_inverse_transform_reconstructs_with_all_components(sample_voxeldata_3dt
     )
 
 
-def test_get_params_includes_constructor_arguments():
-    """get_params includes all constructor arguments."""
-    model = PCA(
-        n_components=3,
-        whiten=True,
-        svd_solver="full",
-        tol=1e-3,
-        iterated_power=4,
-        n_oversamples=12,
-        power_iteration_normalizer="LU",
-        random_state=42,
-        mode="spatial",
-    )
-    params = model.get_params()
-
-    assert params["n_components"] == 3
-    assert params["whiten"] is True
-    assert params["svd_solver"] == "full"
-    assert params["tol"] == 1e-3
-    assert params["iterated_power"] == 4
-    assert params["n_oversamples"] == 12
-    assert params["power_iteration_normalizer"] == "LU"
-    assert params["random_state"] == 42
-    assert params["mode"] == "spatial"
-
-
 def test_spatial_mode_matches_reference_implementation(sample_voxeldata_3dt):
     """Spatial mode matches sklearn PCA fitted on transposed data."""
     stacked = sample_voxeldata_3dt.transpose("time", "k", "j", "i").stack(

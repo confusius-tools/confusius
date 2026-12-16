@@ -47,38 +47,6 @@ def test_fit_raises_for_negative_input(sample_voxeldata_3dt):
         NMF(n_components=3).fit(sample_voxeldata_3dt - 1.0)
 
 
-def test_get_params_includes_constructor_arguments():
-    """get_params includes all constructor arguments."""
-    model = NMF(
-        n_components=3,
-        init="nndsvda",
-        solver="mu",
-        beta_loss="kullback-leibler",
-        tol=1e-3,
-        max_iter=500,
-        random_state=42,
-        alpha_W=0.1,
-        alpha_H=0.1,
-        l1_ratio=0.5,
-        shuffle=True,
-        mode="spatial",
-    )
-    params = model.get_params()
-
-    assert params["n_components"] == 3
-    assert params["init"] == "nndsvda"
-    assert params["solver"] == "mu"
-    assert params["beta_loss"] == "kullback-leibler"
-    assert params["tol"] == 1e-3
-    assert params["max_iter"] == 500
-    assert params["random_state"] == 42
-    assert params["alpha_W"] == 0.1
-    assert params["alpha_H"] == 0.1
-    assert params["l1_ratio"] == 0.5
-    assert params["shuffle"] is True
-    assert params["mode"] == "spatial"
-
-
 def test_spatial_mode_matches_reference_implementation(decomposition_volume):
     """Spatial mode matches sklearn NMF fitted on transposed data."""
     stacked = decomposition_volume.transpose("time", "k", "j", "i").stack(

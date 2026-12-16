@@ -60,14 +60,16 @@ def sample_voxeldata_iq_dataarray(rng):
 
 
 @pytest.fixture
-def mismatched_spatial_mask_xarray(sample_voxeldata_iq_dataarray, spatial_mask):
-    """Boolean spatial mask with valid geometry but mismatched `k` coordinates."""
+def mismatched_spatial_mask_xarray(spatial_mask):
+    """Boolean spatial mask with valid geometry but `k` shifted by one voxel."""
+    # Cropping a larger mask keeps world coordinates consistent with the `k` labels.
+    padded = np.concatenate([spatial_mask[:1], spatial_mask])
     return create_voxeldata(
-        spatial_mask,
+        padded,
         dims=("k", "j", "i"),
         spacing=(0.1, 0.05, 0.05),
         origin=(0.0, 0.0, 0.0),
-    ).assign_coords(k=sample_voxeldata_iq_dataarray.coords["k"].values + 1)
+    ).isel(k=slice(1, None))
 
 
 @pytest.fixture

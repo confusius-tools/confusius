@@ -25,9 +25,8 @@ def decomposition_volume() -> xr.DataArray:
 
     Shape is `(40, 4, 6, 8)`, generated as `W @ H` with a temporal `W` and a spatial
     `H` of rank 3 plus a constant offset. FastICA and NMF emit a `ConvergenceWarning`,
-    an error in this suite, on unstructured noise, and the shared
-    `sample_voxeldata_3dt` draws from the session-wide generator, so its values depend
-    on test order. A locally seeded generator keeps convergence deterministic.
+    an error in this suite, on the unstructured noise of the shared
+    `sample_voxeldata_3dt`, so these tests need data with a low-rank structure.
 
     Returns
     -------

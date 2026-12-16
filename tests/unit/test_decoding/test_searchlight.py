@@ -52,10 +52,8 @@ def _reference_scores(data, mask, y, radius, estimator, cv, groups=None):
     """
     from sklearn.base import clone
 
-    from confusius._dims import VOXEL_DIMS, WORLD_DIMS
-
     dims = tuple(str(d) for d in mask.dims)
-    world_name = dict(zip(VOXEL_DIMS, WORLD_DIMS, strict=True))
+    world_name = {"k": "z", "j": "y", "i": "x"}
     # A world coordinate need not be a clean 1D array along a single dim (a general
     # affine can make z/y/x each depend on more than one voxel axis), so broadcast
     # each to the mask's full shape rather than assuming np.meshgrid separability.
@@ -118,8 +116,8 @@ def test_matches_brute_force_reference_sparse_mask(decoding_volume, rng):
 
     The all-`True` variant of this comparison cannot see a feature-ordering bug: with
     every voxel retained, the boolean indexing is a no-op on both sides, so
-    `extract_with_mask` (xarray `stack` plus boolean `isel`) and `_get_masked_coordinates`
-    (numpy `ravel` plus boolean index) agree trivially. A sparse mask makes that
+    `extract_with_mask` (xarray `stack` plus boolean `isel`) and SearchLight's own
+    coordinate lookup (numpy `ravel` plus boolean index) agree trivially. A sparse mask makes that
     indexing load-bearing, so any disagreement between the two flattening orders
     mis-assigns every neighborhood and shows up here.
 
@@ -158,8 +156,10 @@ def test_matches_brute_force_reference_sparse_mask(decoding_volume, rng):
     assert np.isnan(searchlight.scores_.values[~mask.values]).all()
 
 
-def test_scores_carry_mask_geometry_and_input_affines(decoding_volume, full_mask, rng):
-    """`scores_` is a spatial map on the mask grid that keeps the input's affines."""
+def test_scores_carry_mask_geometry_and_input_transforms(
+    decoding_volume, full_mask, rng
+):
+    """`scores_` is a spatial map on the mask grid that keeps the input's transforms."""
     y = rng.standard_normal(decoding_volume.sizes["time"])
     affine = np.diag([0.2, 0.2, 1.0, 1.0])
     data = decoding_volume.vd.assign_transforms(brain=affine)

@@ -680,8 +680,8 @@ class TestProcessIqWrappers:
     def test_output_preserves_voxel_to_world_geometry(
         self, sample_voxeldata_iq_dataarray, process
     ):
-        """Output carries over the input's voxel-to-world geometry and named frames,
-        not just its shape.
+        """Output carries over the input's voxel-to-world geometry and space
+        transforms, not just its shape.
 
         Regression test: building the output from the input's derived `z`/`y`/`x`
         coordinates alone silently dropped the `VoxelToWorldIndex` backing them.

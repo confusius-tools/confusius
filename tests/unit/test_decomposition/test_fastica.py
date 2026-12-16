@@ -105,34 +105,3 @@ def test_wrapper_matches_sklearn_attributes(decomposition_volume, mode):
         )
         assert not hasattr(model, "whitening_")
         assert model.n_iter_ == sklearn_model.n_iter_
-
-
-def test_get_params_includes_constructor_arguments():
-    """get_params includes all constructor arguments."""
-    w_init = np.eye(3)
-    model = FastICA(
-        n_components=3,
-        mode="temporal",
-        algorithm="deflation",
-        whiten="arbitrary-variance",
-        fun="cube",
-        fun_args={"alpha": 1.0},
-        max_iter=300,
-        tol=1e-3,
-        w_init=w_init,
-        whiten_solver="eigh",
-        random_state=42,
-    )
-    params = model.get_params()
-
-    assert params["n_components"] == 3
-    assert params["mode"] == "temporal"
-    assert params["algorithm"] == "deflation"
-    assert params["whiten"] == "arbitrary-variance"
-    assert params["fun"] == "cube"
-    assert params["fun_args"] == {"alpha": 1.0}
-    assert params["max_iter"] == 300
-    assert params["tol"] == 1e-3
-    assert params["w_init"] is w_init
-    assert params["whiten_solver"] == "eigh"
-    assert params["random_state"] == 42

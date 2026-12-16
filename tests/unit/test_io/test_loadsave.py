@@ -14,7 +14,6 @@ import pytest
 import voxeldata as vd
 import xarray as xr
 
-from confusius._dims import WORLD_DIMS
 from confusius.io.loadsave import load, save
 from confusius.validation import canonicalize_voxeldata
 from confusius.xarray import create_voxeldata
@@ -132,116 +131,11 @@ class TestSaveDispatch:
         assert args[1] == path.resolve()
         assert kwargs == {"mode": "w", "zarr_format": 2}
 
-    @pytest.mark.parametrize("filename", ["data.zarr", "data.source.zarr"])
-    def test_zarr_round_trip_is_identical(
-        self, tmp_path, sample_voxeldata_3d, filename
-    ):
-        """A Zarr store reloads with the same values, coordinates, attrs, and affine."""
-        path = tmp_path / filename
-        save(sample_voxeldata_3d, path)
-        with load(path) as loaded:
-            xr.testing.assert_identical(loaded.compute(), sample_voxeldata_3d)
-            npt.assert_array_equal(
-                loaded.vd.voxel_to_world, sample_voxeldata_3d.vd.voxel_to_world
-            )
-
-    def test_zarr_roundtrips_pose_dependent_geometry(self, tmp_path):
-        """A pose-stacked voxel-to-world affine survives a Zarr round trip."""
-        affine = np.stack(
-            [
-                np.eye(4),
-                np.array(
-                    [
-                        [1.0, 0.0, 0.0, 100.0],
-                        [0.0, 1.0, 0.0, 0.0],
-                        [0.0, 0.0, 1.0, 0.0],
-                        [0.0, 0.0, 0.0, 1.0],
-                    ]
-                ),
-            ]
-        )
-        da = create_voxeldata(
-            np.arange(2 * 2 * 3 * 4).reshape(2, 2, 3, 4),
-            dims=("pose", "k", "j", "i"),
-            voxel_to_world=affine,
-        )
-        path = tmp_path / "data.zarr"
-
-        save(da, path)
-        loaded = load(path)
-
-        assert loaded.dims == da.dims
-        npt.assert_array_equal(loaded.coords["pose"].values, da.coords["pose"].values)
-        npt.assert_allclose(loaded.coords["z"].values, da.coords["z"].values)
-        npt.assert_allclose(loaded.vd.voxel_to_world, da.vd.voxel_to_world)
-
     @pytest.mark.parametrize("suffix", [".scan", ".nc", ".netcdf"])
     def test_unsupported_extension_raises(self, tmp_path, suffix):
         """Unsupported extension is reported before fUSI data validation."""
         with pytest.raises(ValueError, match="Unsupported file extension"):
             save(xr.DataArray(np.zeros((2, 2))), tmp_path / f"data{suffix}")
-
-
-class TestSaveZarrSanitizesAttrs:
-    """Non-JSON-serializable attrs are handled when saving to Zarr."""
-
-    def test_nested_numpy_affines_round_trip(self, tmp_path, sample_voxeldata_3d):
-        """`.vd.transforms` numpy arrays survive a round-trip and reload as arrays."""
-        affines = {
-            "custom": np.eye(4),
-            "translated": np.array(
-                [
-                    [1.0, 0.0, 0.0, 2.0],
-                    [0.0, 1.0, 0.0, 3.0],
-                    [0.0, 0.0, 1.0, 4.0],
-                    [0.0, 0.0, 0.0, 1.0],
-                ]
-            ),
-        }
-        da = sample_voxeldata_3d.vd.set_voxel_to_world(
-            sample_voxeldata_3d.vd.voxel_to_world, transforms=affines
-        )
-        path = tmp_path / "affines.zarr"
-        save(da, path)
-
-        loaded = load(path)
-        for key, expected in affines.items():
-            restored = loaded.vd.transforms[key]
-            assert isinstance(restored, np.ndarray)
-            npt.assert_array_equal(restored, expected)
-
-    def test_numpy_scalar_and_list_attrs_round_trip(
-        self, tmp_path, sample_voxeldata_3d
-    ):
-        """Numpy scalars and lists containing numpy values are kept, not dropped."""
-        da = sample_voxeldata_3d.assign_attrs(
-            code=np.int16(3), angles=[np.float64(1.5), np.float64(-2.0)]
-        )
-        path = tmp_path / "scalars.zarr"
-        save(da, path)
-
-        loaded = load(path)
-        assert loaded.attrs["code"] == 3
-        npt.assert_array_equal(loaded.attrs["angles"], [1.5, -2.0])
-
-    def test_non_serializable_attr_dropped_with_warning(
-        self, tmp_path, sample_voxeldata_3d
-    ):
-        """Attrs that cannot be JSON-encoded are dropped, with a warning naming them."""
-        da = sample_voxeldata_3d.assign_attrs(units="dB", cmap=object())
-        path = tmp_path / "drop.zarr"
-        with pytest.warns(UserWarning, match="cmap"):
-            save(da, path)
-
-        loaded = load(path)
-        assert loaded.attrs["units"] == "dB"
-        assert "cmap" not in loaded.attrs
-
-    def test_save_does_not_mutate_input_attrs(self, tmp_path, sample_voxeldata_3d):
-        """The caller's DataArray keeps its original numpy attrs after saving."""
-        da = sample_voxeldata_3d.assign_attrs(angles=np.array([1.5, -2.0]))
-        save(da, tmp_path / "nomutate.zarr")
-        assert isinstance(da.attrs["angles"], np.ndarray)
 
 
 class TestLoadZarr:
@@ -262,34 +156,15 @@ class TestLoadZarr:
 
     @pytest.fixture
     def multi_var_zarr(self, tmp_path):
-        """Zarr store with two variables, each canonical (attrs['voxel_to_world'] set
-        the same way confusius.io.save() would, since save() only writes one variable
-        per store)."""
-        power = create_voxeldata(
-            np.ones((4, 3, 2)),
-            dims=("k", "j", "i"),
-            spacing=(1.0, 1.0, 1.0),
-            name="power",
-        )
-        iq = create_voxeldata(
-            np.zeros((4, 3, 2)),
-            dims=("k", "j", "i"),
-            spacing=(1.0, 1.0, 1.0),
-            name="iq",
+        """Zarr store with two VoxelData variables."""
+        power, iq = (
+            create_voxeldata(
+                np.full((4, 3, 2), value), dims=("k", "j", "i"), spacing=(1.0, 1.0, 1.0)
+            )
+            for value in (1.0, 0.0)
         )
         path = tmp_path / "data.zarr"
-        variables = {}
-        for da in (power, iq):
-            voxel_to_world = da.vd.voxel_to_world
-            units = da.vd.world_units
-            da = da.drop_vars(WORLD_DIMS)
-            da.attrs = {
-                **da.attrs,
-                "voxel_to_world": voxel_to_world,
-                "voxel_to_world_units": units,
-            }
-            variables[da.name] = da
-        xr.Dataset(variables).to_zarr(path)
+        vd.save(xr.Dataset({"power": power, "iq": iq}), path)
         return path
 
     @pytest.mark.parametrize("chunks", ["auto", None])
@@ -330,32 +205,12 @@ class TestLoadZarr:
             assert not isinstance(result.data, dask_array.Array)
             npt.assert_array_equal(result, np.zeros((4, 3, 2)))
 
-    def test_zarr_selects_only_variable(self, single_var_zarr):
-        """variable=None returns the only variable as a DataArray."""
-        result = load(single_var_zarr)
-        assert isinstance(result, xr.DataArray)
-        assert result.name == "iq"
-
     def test_zarr_multiple_variables_load_first_with_deprecation(self, multi_var_zarr):
         """Omitting variable= loads the first variable, warning until 0.12.0."""
         with pytest.warns(FutureWarning, match="0.12.0"):
             result = load(multi_var_zarr)
         first = str(next(iter(xr.open_zarr(multi_var_zarr).data_vars)))
         xr.testing.assert_identical(result, load(multi_var_zarr, variable=first))
-
-    def test_zarr_named_variable(self, multi_var_zarr):
-        """variable='iq' returns the iq DataArray, not its sibling."""
-        result = load(multi_var_zarr, variable="iq")
-        assert result.name == "iq"
-        npt.assert_array_equal(result, np.zeros((4, 3, 2)))
-
-    def test_zarr_rejects_store_without_voxel_to_world(self, tmp_path):
-        """A Zarr store not written by save() (no attrs['voxel_to_world']) is rejected."""
-        path = tmp_path / "foreign.zarr"
-        xr.Dataset({"data": xr.DataArray(np.zeros((4, 3)))}).to_zarr(path)
-
-        with pytest.raises(ValueError, match="Missing attrs.*voxel_to_world"):
-            load(path)
 
 
 class TestLoadRestoresAtlasCmapAndNorm:

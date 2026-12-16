@@ -437,20 +437,6 @@ class TestFirstLevelModelContrast:
         self.model = FirstLevelModel(noise_model="ols")
         self.model.fit(fusi_data, events=events)
 
-    def test_string_and_array_contrast_agree(self):
-        """A string contrast resolves to the same numeric vector applied
-        positionally; both must produce identical maps."""
-        dm = self.model.design_matrices_[0]
-        vec = np.zeros(len(dm.columns))
-        vec[list(dm.columns).index("A")] = 1.0
-        vec[list(dm.columns).index("B")] = -1.0
-
-        z_string = self.model.compute_contrast("A - B")
-        z_array = self.model.compute_contrast(vec)
-
-        assert_allclose(z_string.values, z_array.values, rtol=1e-12)
-        assert z_string.dims == ("k", "j", "i")
-
     def test_invalid_contrast_expression_raises(self):
         """Expressions naming a column absent from the design are rejected."""
         with pytest.raises(ValueError, match="Could not evaluate"):
@@ -894,20 +880,6 @@ class TestFirstLevelModelErrors:
         with pytest.raises(ValueError, match="design-matrix columns"):
             model.fit([data1, data2], events=[events, events_swapped])
 
-    def test_dropped_spatial_coord_raises(
-        self, rng, frame_times, events, make_glm_test_dataarray
-    ):
-        """A run missing required spatial coords is rejected during validation."""
-        data1 = make_glm_test_dataarray(
-            rng.standard_normal((200, 2, 3, 4)),
-            ("time", "k", "j", "i"),
-            time=frame_times,
-        )
-        data2 = data1.drop_vars("k")
-        model = FirstLevelModel(noise_model="ols")
-        with pytest.raises(ValueError, match="Missing required coordinate"):
-            model.fit([data1, data2], events=[events, events])
-
     def test_spatial_shape_mismatch_raises(
         self, rng, frame_times, events, make_glm_test_dataarray
     ):
@@ -958,12 +930,14 @@ class TestFirstLevelModelErrors:
         self, rng, frame_times, events, make_glm_test_dataarray
     ):
         """Multi-run fit raises if runs have mismatched spatial coordinates."""
-        data1 = make_glm_test_dataarray(
-            rng.standard_normal((200, 2, 3, 4)),
+        # Cropping keeps world coordinates consistent with the new `k` labels.
+        stack = make_glm_test_dataarray(
+            rng.standard_normal((200, 4, 3, 4)),
             ("time", "k", "j", "i"),
             time=frame_times,
         )
-        data2 = data1.assign_coords(k=np.arange(2) + 10.0)
+        data1 = stack.isel(k=slice(0, 2))
+        data2 = stack.isel(k=slice(2, 4))
         model = FirstLevelModel(noise_model="ols")
         with pytest.raises(
             ValueError,

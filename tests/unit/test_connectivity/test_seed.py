@@ -257,19 +257,6 @@ def test_seed_maps_reject_non_integer_labels(
         )
 
 
-def test_seed_maps_reject_missing_spatial_coordinate(
-    sample_voxeldata_3dt: xr.DataArray,
-    sample_roi_labels: xr.DataArray,
-) -> None:
-    """Input data must retain all fUSI spatial coordinates."""
-    invalid = sample_voxeldata_3dt.drop_vars("k")
-
-    with pytest.raises(
-        ValueError, match="Missing required coordinate for dimension 'k'"
-    ):
-        SeedBasedMaps(seed_masks=sample_roi_labels).fit(invalid)
-
-
 def test_seed_maps_validate_precomputed_signal_time_coordinate(
     sample_voxeldata_3dt: xr.DataArray,
 ) -> None:

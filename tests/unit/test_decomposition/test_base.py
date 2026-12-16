@@ -269,3 +269,11 @@ def test_mask_without_transforms_keeps_data_transforms(
     for output in (model.maps_, reconstructed):
         assert list(output.vd.transforms) == ["brain"]
         np.testing.assert_allclose(output.vd.transforms["brain"], frame)
+
+
+def test_get_params_mirror_scikit_learn(decomposer_class, reference_class):
+    """Wrappers expose every scikit-learn parameter, plus `mode` and `mask`."""
+    # PCA always copies its input, so `copy` is deliberately not exposed.
+    expected = set(reference_class().get_params()) - {"copy"} | {"mode", "mask"}
+
+    assert set(decomposer_class().get_params()) == expected

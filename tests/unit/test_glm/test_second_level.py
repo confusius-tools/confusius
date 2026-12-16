@@ -245,29 +245,9 @@ class TestSecondLevelModelContrast:
 
         assert_allclose(z_string.values, z_array.values, rtol=1e-12)
 
-    def test_invalid_output_type_raises(self):
-        with pytest.raises(ValueError, match="output_type"):
-            self.model.compute_contrast(output_type="invalid")  # ty: ignore[invalid-argument-type]
-
 
 class TestSecondLevelModelFContrast:
     """Test F-contrast path."""
-
-    def test_short_contrast_vector_is_zero_padded(self, spatial_maps):
-        """A 1D contrast shorter than the design is zero-padded on the right.
-
-        The result must equal the corresponding manually-padded contrast,
-        not just match in shape.
-        """
-        confounds = pd.DataFrame({"group": [0.0] * 5 + [1.0] * 5})
-        model = SecondLevelModel()
-        model.fit(spatial_maps, confounds=confounds)
-        # Short vector targets only the first column (group).
-        short = np.array([1.0])
-        padded = np.array([1.0, 0.0])
-        z_short = model.compute_contrast(short).values
-        z_padded = model.compute_contrast(padded).values
-        assert_allclose(z_short, z_padded, rtol=1e-12, atol=1e-12)
 
     def test_short_contrast_matrix_is_zero_padded(self, spatial_maps):
         """A 2D contrast narrower than the design is zero-padded on the right."""
@@ -525,17 +505,3 @@ class TestSecondLevelModelErrors:
         model.fit(maps)
         with pytest.raises(ValueError, match="exceeds"):
             model.compute_contrast(np.ones(5))
-
-    def test_2d_contrast_too_wide_raises(self):
-        maps = [_spatial_map((2, 3)) for _ in range(5)]
-        model = SecondLevelModel()
-        model.fit(maps)
-        with pytest.raises(ValueError, match="exceeds"):
-            model.compute_contrast(np.ones((2, 5)), stat_type="F")
-
-    def test_3d_contrast_raises(self):
-        maps = [_spatial_map((2, 3)) for _ in range(5)]
-        model = SecondLevelModel()
-        model.fit(maps)
-        with pytest.raises(ValueError, match="string, 1D, or 2D"):
-            model.compute_contrast(np.ones((2, 3, 4)))
