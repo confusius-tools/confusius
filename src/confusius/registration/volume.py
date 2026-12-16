@@ -1,5 +1,6 @@
 """Volume-to-volume registration for fUSI data."""
 
+import warnings
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Literal, overload
 
@@ -7,6 +8,7 @@ import numpy as np
 import numpy.typing as npt
 import xarray as xr
 
+from confusius._utils.stack import find_stack_level
 from confusius.registration._utils import (
     abort_on_sigint,
     expand_thin_dims,
@@ -556,7 +558,10 @@ def register_volume(
         optimization:
 
         - `"center_geometry"`: aligns image centers.
-        - `"center_moments"`: aligns centers of mass.
+        - `"center_moments"`: aligns centers of mass, computed on the original
+          intensities regardless of `fixed_intensity_scaling` and
+          `moving_intensity_scaling`. Inputs must thus be non-negative (e.g. not
+          already in dB).
         - `(N+1, N+1)` homogeneous affine matrix: uses a precomputed affine
           transform, held fixed while optimizing the requested `transform_type`.
         - `None`: uses the identity transform.
@@ -864,9 +869,24 @@ def register_volume(
         elif (
             initialization_mode == "center_moments" and transform_type != "translation"
         ):
+            if bool((fixed < 0).any()) or bool((moving < 0).any()):
+                warnings.warn(
+                    "initialization='center_moments' got inputs with negative "
+                    "values (e.g. data already in dB); centers of mass are then "
+                    "meaningless. Pass non-negative intensities or use "
+                    "initialization='center_geometry'.",
+                    UserWarning,
+                    stacklevel=find_stack_level(),
+                )
+            # Moments use the unscaled images: dB scaling makes intensities
+            # non-positive, which would weight dim voxels the most (see #535).
+            fixed_moments = expand_thin_dims(fixed_sitk)
+            moving_moments = sitk.Cast(
+                expand_thin_dims(moving_sitk), fixed_moments.GetPixelID()
+            )
             sitk_centering_transform = sitk.CenteredTransformInitializer(
-                fixed_reg,
-                moving_reg,
+                fixed_moments,
+                moving_moments,
                 sitk_centering_transform,
                 sitk.CenteredTransformInitializerFilter.MOMENTS,
             )

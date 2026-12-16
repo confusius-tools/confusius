@@ -208,6 +208,12 @@ Current development version for the next ConfUSIus release.
   such as from a single timestamp, instead of reporting that the `time` coordinate
   lacks `volume_acquisition_duration`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- [`register_volume`][confusius.registration.register_volume] and
+  [`register_volumewise`][confusius.registration.register_volumewise] with
+  `initialization="center_moments"` align centers of mass of the original intensities,
+  so `intensity_scaling="db"` no longer pulls the initial alignment towards dim
+  voxels. They now warn when inputs contain negative values, such as data already in
+  dB ([#535](https://github.com/confusius-tools/confusius/issues/535)).
 
 ### :books: Documentation
 
