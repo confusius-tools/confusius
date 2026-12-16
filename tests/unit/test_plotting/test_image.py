@@ -2327,6 +2327,44 @@ class TestPlotCarpet:
         assert fig is not None
         assert ax.get_ylabel() == "Voxels"
 
+    def test_plot_carpet_decimation_keeps_one_frame_spikes(self, matplotlib_pyplot):
+        """Decimation keeps each block's signed peak, so one-frame spikes stay visible.
+
+        With 10 frames and a threshold of 4, frames are reduced in blocks of 4
+        (`[0, 4)`, `[4, 8)`, and the partial block `[8, 10)`). Striding would keep only
+        frames 0, 4, and 8 and drop both spikes.
+        """
+        rng = np.random.default_rng(0)
+        values = rng.uniform(0.1, 1.0, size=(10, 3))
+        values[5, 0] = -10.0
+        values[9, 1] = 7.0
+        data = xr.DataArray(
+            values,
+            dims=("time", "space"),
+            coords={"time": np.arange(10.0), "space": np.arange(3)},
+        )
+
+        from matplotlib.collections import QuadMesh
+
+        _, ax = plot_carpet(data, standardize=False, decimation_threshold=4)
+
+        quadmesh = ax.collections[0]
+        assert isinstance(quadmesh, QuadMesh)
+        expected = np.stack(
+            [
+                values[start : start + 4][
+                    np.abs(values[start : start + 4]).argmax(axis=0), np.arange(3)
+                ]
+                for start in (0, 4, 8)
+            ]
+        ).T
+        np.testing.assert_array_equal(np.asarray(quadmesh.get_array()), expected)
+        assert expected[0, 1] == -10.0
+        assert expected[1, 2] == 7.0
+        # Blocks are centered on their mean time, so cell edges match frame edges.
+        x_edges = np.asarray(quadmesh.get_coordinates())[0, :, 0]
+        np.testing.assert_allclose(x_edges[:3], [-0.5, 3.5, 7.0])
+
     def test_fontsize_scales_carpet_text_elements(self, matplotlib_pyplot):
         """plot_carpet scales title, label, tick, and colorbar text from fontsize."""
         data = _create_deterministic_time_series()
