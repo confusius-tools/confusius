@@ -234,4 +234,4 @@ def smooth_volume(
     # Gaussian kernel is positive at its center.
     weights = smooth(mask.astype(np.float64))
     smoothed = smooth(data.where(mask, 0.0)) / weights
-    return smoothed.where(mask).transpose(*data.dims).assign_attrs(data.attrs)
+    return smoothed.where(mask)
