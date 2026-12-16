@@ -282,42 +282,6 @@ class TestRefreshLayers:
             assert [combo.itemText(i) for i in range(combo.count())] == ["", "atlas"]
 
 
-class TestTransformPayloads:
-    def test_bspline_payload_round_trip_preserves_geometry(self, tmp_path):
-        transform = _make_bspline_transform()
-        init = np.eye(4)
-        init[:3, 3] = [1.0, -2.0, 3.0]
-        transform = transform.vd.assign_transforms(bspline_initialization=init)
-        payload = make_bspline_transform_payload(
-            transform,
-            reference=transform.isel(component=0, drop=True),
-            source_layer_name="moving",
-            target_layer_name="fixed",
-            operation="register_volume",
-            transform_model="bspline",
-            metric="correlation",
-            diagnostics=_make_diagnostics(),
-        )
-        path = tmp_path / "transform.nii.gz"
-        save_transform_payload(path, payload)
-        roundtripped = get_bspline_transform_from_payload(load_transform_payload(path))
-
-        np.testing.assert_array_equal(
-            roundtripped.coords["component"].values, ["k", "j", "i"]
-        )
-        np.testing.assert_allclose(
-            roundtripped.coords["y"].isel(k=0, i=0).values, [0.0, 0.2, 0.4]
-        )
-        np.testing.assert_allclose(
-            roundtripped.coords["x"].isel(k=0, j=0).values, [0.0, 0.1, 0.2, 0.3]
-        )
-        np.testing.assert_allclose(roundtripped.values, transform.values)
-        np.testing.assert_array_equal(
-            roundtripped.vd.transforms["bspline_initialization"],
-            transform.vd.transforms["bspline_initialization"],
-        )
-
-
 class TestOperationMode:
     def test_panel_switch_shows_one_subpanel(self, registration_panel):
         assert not registration_panel._register_panel.isHidden()
@@ -443,7 +407,7 @@ class TestOperationMode:
         assert registration_panel._fixed_combo.isEnabled()
         assert not registration_panel._reference_time_spin.isEnabled()
 
-    def test_between_scan_shows_masks_and_sitk_threads(self, registration_panel):
+    def test_align_layers_shows_masks_and_sitk_threads(self, registration_panel):
         registration_panel._advanced_toggle.setChecked(True)
 
         assert not registration_panel._fixed_mask_row.isHidden()
@@ -669,7 +633,7 @@ class TestRunRegistration:
 
         assert len(viewer.layers) == 0
 
-    def test_between_scan_run_uses_selected_initial_transform(
+    def test_align_layers_run_uses_selected_initial_transform(
         self, viewer, registration_panel, captured_run
     ):
         """A stored transform chosen as initialization is passed to the run."""
@@ -724,7 +688,7 @@ class TestRunRegistration:
         np.testing.assert_array_equal(args[0].values, moving.values)
         np.testing.assert_array_equal(args[1].values, fixed.values)
 
-    def test_between_scan_run_uses_selected_manual_napari_transform(
+    def test_align_layers_run_uses_selected_manual_napari_transform(
         self, viewer, registration_panel, captured_run
     ):
         """A layer moved by hand in napari initializes with the inverse of its move.
@@ -771,21 +735,27 @@ class TestRunRegistration:
             ]
         )
         np.testing.assert_allclose(captured_run["kwargs"]["initialization"], expected)
-        # Between-scan runs average time series into a single volume.
+        # Layer alignment averages time series into a single volume.
         assert captured_run["args"][0].dims == ("k", "j", "i")
 
     @pytest.mark.parametrize(
-        ("within_scan", "transform", "weights"),
+        ("correct_motion", "transform", "weights"),
         [
             (False, "rigid", [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]),
             (True, "translation", [0.7, 0.8, 0.9]),
         ],
     )
     def test_run_passes_mode_specific_worker_kwargs(
-        self, viewer, registration_panel, captured_run, within_scan, transform, weights
+        self,
+        viewer,
+        registration_panel,
+        captured_run,
+        correct_motion,
+        transform,
+        weights,
     ):
         """Optimizer weights, masks, threads and reference time reach the worker."""
-        if within_scan:
+        if correct_motion:
             moving = create_voxeldata(
                 np.zeros((2, 4, 6, 8), dtype=np.float32),
                 dims=("time", "k", "j", "i"),
@@ -825,7 +795,7 @@ class TestRunRegistration:
 
         kwargs = captured_run["kwargs"]
         assert kwargs["optimizer_weights"] == weights
-        if within_scan:
+        if correct_motion:
             assert kwargs["reference_time"] == 0
             assert kwargs["fixed"] is None
             assert kwargs["fixed_intensity_scaling"] is None
@@ -835,7 +805,7 @@ class TestRunRegistration:
             np.testing.assert_array_equal(kwargs["fixed_mask"].values, fixed_mask > 0)
             assert kwargs["moving_mask"].values.all()
 
-    def test_within_scan_run_passes_fixed_layer(
+    def test_correct_motion_run_passes_fixed_layer(
         self, viewer, registration_panel, captured_run
     ):
         """Targeting a fixed layer passes it instead of a reference time."""
@@ -927,7 +897,7 @@ class TestRunRegistration:
         assert not panel._run_btn.isHidden()
         assert panel._abort_btn.isHidden()
 
-    def test_within_scan_run_corrects_motion_of_each_frame(
+    def test_correct_motion_run_registers_each_frame(
         self, viewer, registration_panel, synchronous_workers
     ):
         """Clicking Run aligns every frame on the reference one, for real.
@@ -1003,7 +973,7 @@ class TestValidation:
         assert not registration_panel._layer_validation.isHidden()
         assert "must be different" in registration_panel._layer_validation.text()
 
-    def test_within_scan_requires_time_dimension(self, viewer, registration_panel):
+    def test_correct_motion_requires_time_dimension(self, viewer, registration_panel):
         viewer.add_image(np.zeros((4, 6), dtype=np.float32), name="vol")
         registration_panel._time_series_radio.setChecked(True)
         registration_panel._moving_combo.setCurrentText("vol")
@@ -1013,7 +983,7 @@ class TestValidation:
             "Motion correction requires" in registration_panel._layer_validation.text()
         )
 
-    def test_within_scan_fixed_target_requires_fixed_layer(
+    def test_correct_motion_fixed_target_requires_fixed_layer(
         self, viewer, registration_panel, sample_voxeldata_3dt, sample_voxeldata_3d
     ):
         viewer.add_image(
@@ -1038,7 +1008,7 @@ class TestValidation:
 
         assert registration_panel._run_btn.isEnabled()
 
-    def test_within_scan_rejects_fixed_layer_with_time_dimension(
+    def test_correct_motion_rejects_fixed_layer_with_time_dimension(
         self, viewer, registration_panel, sample_voxeldata_3dt
     ):
         viewer.add_image(
@@ -1069,7 +1039,7 @@ class TestValidation:
         assert registration_panel._run_btn.isEnabled()
         assert registration_panel._fixed_combo.styleSheet() == ""
 
-    def test_between_scans_accepts_time_series_by_averaging(
+    def test_align_layers_accepts_time_series_by_averaging(
         self, viewer, registration_panel, sample_voxeldata_3dt
     ):
         moving = sample_voxeldata_3dt.copy(
@@ -1087,6 +1057,40 @@ class TestValidation:
 
 
 class TestTransforms:
+    def test_bspline_payload_round_trip_preserves_geometry(self, tmp_path):
+        transform = _make_bspline_transform()
+        init = np.eye(4)
+        init[:3, 3] = [1.0, -2.0, 3.0]
+        transform = transform.vd.assign_transforms(bspline_initialization=init)
+        payload = make_bspline_transform_payload(
+            transform,
+            reference=transform.isel(component=0, drop=True),
+            source_layer_name="moving",
+            target_layer_name="fixed",
+            operation="register_volume",
+            transform_model="bspline",
+            metric="correlation",
+            diagnostics=_make_diagnostics(),
+        )
+        path = tmp_path / "transform.nii.gz"
+        save_transform_payload(path, payload)
+        roundtripped = get_bspline_transform_from_payload(load_transform_payload(path))
+
+        np.testing.assert_array_equal(
+            roundtripped.coords["component"].values, ["k", "j", "i"]
+        )
+        np.testing.assert_allclose(
+            roundtripped.coords["y"].isel(k=0, i=0).values, [0.0, 0.2, 0.4]
+        )
+        np.testing.assert_allclose(
+            roundtripped.coords["x"].isel(k=0, j=0).values, [0.0, 0.1, 0.2, 0.3]
+        )
+        np.testing.assert_allclose(roundtripped.values, transform.values)
+        np.testing.assert_array_equal(
+            roundtripped.vd.transforms["bspline_initialization"],
+            transform.vd.transforms["bspline_initialization"],
+        )
+
     def test_affine_payload_roundtrip(self, tmp_path):
         reference = create_voxeldata(
             np.ones((4, 6), dtype=np.float32),

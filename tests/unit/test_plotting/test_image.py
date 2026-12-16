@@ -987,44 +987,38 @@ class TestVolumePlotterAddVolume:
         assert len(plotter.axes[0, 0].collections) == 2
 
     def test_voxel_to_world_world_overlay_reuses_first_display_grid(
-        self, sample_voxeldata_3d, matplotlib_pyplot
+        self, matplotlib_pyplot
     ):
-        """World-coordinate overlays resample onto the first plotted world grid."""
-        overlay = assign_index(
-            sample_voxeldata_3d.copy().assign_coords(
-                k=np.arange(sample_voxeldata_3d.sizes["k"]),
-                j=np.arange(sample_voxeldata_3d.sizes["j"]),
-                i=np.arange(sample_voxeldata_3d.sizes["i"]),
-            ),
-            np.array(
-                [
-                    [0.9, -0.1, 0.0, 0.2],
-                    [0.1, 0.9, 0.0, -0.1],
-                    [0.0, 0.0, 1.0, 0.0],
-                    [0.0, 0.0, 0.0, 1.0],
-                ]
-            ),
-            units=sample_voxeldata_3d.vd.world_units,
+        """An oblique overlay is sliced at the first volume's world positions."""
+        base = create_voxeldata(
+            np.zeros((4, 10, 10)),
+            dims=("k", "j", "i"),
+            voxel_to_world=np.diag([0.4, 0.1, 0.1, 1.0]),
         )
-        z_coords = list(_world_coord_1d(sample_voxeldata_3d, "z")[:2])
+        # Rotated in-plane and shifted half a slice along z, with one constant value
+        # per native plane: on `base`'s z grid each panel falls midway between two
+        # planes, so linear interpolation gives their mean.
+        theta = np.deg2rad(10)
+        overlay_affine = np.diag([0.4, 1.0, 1.0, 1.0])
+        overlay_affine[1:3, 1:3] = 0.1 * np.array(
+            [[np.cos(theta), -np.sin(theta)], [np.sin(theta), np.cos(theta)]]
+        )
+        overlay_affine[0, 3] = 0.2
+        overlay = create_voxeldata(
+            np.broadcast_to(10.0 * np.arange(1, 5)[:, None, None], (4, 10, 10)).copy(),
+            dims=("k", "j", "i"),
+            voxel_to_world=overlay_affine,
+        )
 
         plotter = plot_volume(
-            sample_voxeldata_3d,
-            slice_mode="z",
-            slice_coords=z_coords,
-            show_colorbar=False,
+            base, slice_mode="z", slice_coords=[0.4, 0.8], show_colorbar=False
         )
-        plotter.add_volume(
-            overlay,
-            slice_coords=z_coords,
-            cmap="hot",
-            alpha=0.5,
-            show_colorbar=False,
-        )
+        plotter.add_volume(overlay, slice_coords=[0.4, 0.8], show_colorbar=False)
 
-        axes_flat = _axes(plotter).ravel()
-        assert len(axes_flat[0].collections) == 2
-        assert len(axes_flat[1].collections) == 2
+        overlay_maxima = [
+            ax.collections[1].get_array().max() for ax in _axes(plotter).ravel()
+        ]
+        npt.assert_allclose(overlay_maxima, [15.0, 25.0])
 
     def test_dataarray_alpha_applies_independently_per_slice(
         self, sample_voxeldata_3d, matplotlib_pyplot

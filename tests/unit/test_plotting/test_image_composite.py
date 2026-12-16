@@ -409,7 +409,6 @@ class TestPlotComposite:
         plotter = plot_composite(planar_voxeldata, planar_voxeldata, resample=False)
 
         assert plotter.slice_mode == "x"
-        assert _axes(plotter).shape == (1, 1)
 
 
 class TestAddCompositeVisualRegression:

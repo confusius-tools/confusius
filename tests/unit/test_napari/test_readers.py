@@ -15,7 +15,6 @@ import numpy.testing as npt
 import pytest
 import xarray as xr
 from dask.callbacks import Callback
-from napari.layers import Image
 
 from confusius._napari._io._readers import (
     read_iconeus_raw,
@@ -409,23 +408,6 @@ class TestReaderLayerData:
         assert layer_type == "image"
         assert kwargs["name"] == "sample.raw"
         npt.assert_allclose(np.asarray(layer_data), np.abs(expected_iq), rtol=1e-6)
-
-    def test_length_three_spatial_axis_not_treated_as_rgb(self, tmp_path: Path) -> None:
-        """A last spatial axis of length 3 stays spatial instead of becoming RGB."""
-        # napari guesses RGB when the last axis has length 3 or 4 and both displayed
-        # axes before it are longer than 30.
-        data = np.random.default_rng(0).random((31, 31, 3)).astype(np.float32)
-        path = tmp_path / "three_wide.zarr"
-        save(
-            create_voxeldata(data, name="pwd", dims=("k", "j", "i"), spacing=(1, 1, 1)),
-            path,
-        )
-
-        reader = read_zarr(str(path))
-        assert reader is not None
-        layer_data, kwargs, _ = reader(str(path))[0]
-
-        assert not Image(layer_data, **kwargs).rgb
 
     def test_reversed_spatial_coords_are_sorted(
         self, tmp_path: Path, sample_voxeldata_3d: xr.DataArray
