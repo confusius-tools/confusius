@@ -2,285 +2,158 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import numpy as np
+import numpy.testing as npt
 import pytest
 import SimpleITK as sitk
+import xarray as xr
 
 from confusius._napari._registration._progress import (
-    NapariRegistrationProgressPlotter,
     NapariRegistrationProgressPlotterBridge,
     NapariRegistrationProgressReporter,
     NapariRegistrationProgressReporterBridge,
     make_napari_progress_factory,
 )
 from confusius.registration import RegistrationDiagnostics
+from confusius.registration.volume import register_volume
 
 
 @pytest.fixture
-def fixed_img_2d():
-    """Small 2D SimpleITK image with a bright square."""
+def fixed_array():
+    """(16, 16) image holding a bright square, in NumPy axis order."""
     arr = np.zeros((16, 16), dtype=np.float32)
     arr[6:10, 6:10] = 1.0
-    img = sitk.GetImageFromArray(arr.T)
-    img.SetSpacing((1.0, 1.0))
-    return img
+    return arr
 
 
-@pytest.fixture
-def moving_img_2d(fixed_img_2d):
-    """Same image shifted by one pixel."""
-    arr = sitk.GetArrayFromImage(fixed_img_2d).T
-    shifted = np.roll(arr, 1, axis=0).astype(np.float32)
-    img = sitk.GetImageFromArray(shifted.T)
-    img.SetSpacing(fixed_img_2d.GetSpacing())
-    return img
+def _to_sitk(arr):
+    """Convert a NumPy-ordered array to a unit-spacing SimpleITK image.
+
+    Parameters
+    ----------
+    arr : numpy.ndarray
+        Image in NumPy axis order.
+
+    Returns
+    -------
+    SimpleITK.Image
+        Image whose first physical axis is the array's first axis, the
+        convention `register_volume` uses.
+    """
+    return sitk.GetImageFromArray(arr.T)
 
 
-def _make_registration_method(ndim: int = 2) -> sitk.ImageRegistrationMethod:
-    """Return a minimally configured ImageRegistrationMethod."""
+def _make_registration_method(initial_offset):
+    """Return a minimally configured 2D translation registration.
+
+    Parameters
+    ----------
+    initial_offset : tuple[float, float]
+        Offset of the initial translation, in physical units.
+
+    Returns
+    -------
+    SimpleITK.ImageRegistrationMethod
+        Registration whose current transform is the initial translation.
+    """
     reg = sitk.ImageRegistrationMethod()
     reg.SetMetricAsCorrelation()
     reg.SetInterpolator(sitk.sitkLinear)
-    reg.SetOptimizerAsGradientDescent(
-        learningRate=0.5,
-        numberOfIterations=5,
-        convergenceMinimumValue=1e-7,
-        convergenceWindowSize=3,
-    )
-    reg.SetShrinkFactorsPerLevel(shrinkFactors=[1])
-    reg.SetSmoothingSigmasPerLevel(smoothingSigmas=[0])
-    reg.SmoothingSigmasAreSpecifiedInPhysicalUnitsOff()
-    reg.SetInitialTransform(sitk.TranslationTransform(ndim), inPlace=True)
+    reg.SetOptimizerAsGradientDescent(learningRate=0.5, numberOfIterations=5)
+    reg.SetInitialTransform(sitk.TranslationTransform(2, initial_offset), inPlace=True)
     return reg
 
 
-class _SignalSpy:
-    """Collect emitted payloads from a Qt signal."""
+@pytest.mark.parametrize("plot_metric", [True, False])
+def test_update_emits_moving_image_resampled_with_current_transform(
+    fixed_array, plot_metric
+):
+    """Each iteration emits the moving image seen through the current transform.
 
-    def __init__(self) -> None:
-        self.payloads: list[Any] = []
+    The moving image is the fixed one shifted by one voxel along the first axis,
+    and the current transform undoes that shift: the emitted image is the fixed
+    one, except the last row, which maps outside the moving image and gets the
+    fill value.
+    """
+    bridge = NapariRegistrationProgressPlotterBridge()
+    iterated, metrics, finished = [], [], []
+    bridge.iterated.connect(iterated.append)
+    bridge.metric_updated.connect(metrics.append)
+    bridge.finished.connect(lambda: finished.append(True))
+    progress = make_napari_progress_factory(bridge)(
+        _make_registration_method(initial_offset=(1.0, 0.0)),
+        _to_sitk(fixed_array),
+        _to_sitk(np.roll(fixed_array, 1, axis=0)),
+        plot_metric=plot_metric,
+        plot_composite=True,
+        resample_kwargs={"interpolation": "linear", "fill_value": -1.0},
+    )
 
-    def __call__(self, payload: Any) -> None:
-        self.payloads.append(payload)
+    progress.update()
+    progress.close()
 
-
-class TestNapariRegistrationProgressPlotter:
-    """Per-iteration reporter behaviour."""
-
-    def test_update_resamples_and_emits_array(self, qtbot, fixed_img_2d, moving_img_2d):
-        reg = _make_registration_method(ndim=2)
-        bridge = NapariRegistrationProgressPlotterBridge()
-        spy = _SignalSpy()
-        bridge.iterated.connect(spy)
-
-        reporter = NapariRegistrationProgressPlotter(
-            bridge,
-            reg,
-            fixed_img_2d,
-            moving_img_2d,
-            resample_kwargs={"interpolation": "linear", "fill_value": 0.0},
-        )
-
-        with qtbot.waitSignal(bridge.iterated, timeout=2000):
-            reporter.update()
-
-        assert len(spy.payloads) == 1
-        arr = spy.payloads[0]
-        # `.T` restores numpy axis order, matching `register_volume`.
-        assert arr.shape == (16, 16)
-        assert arr.dtype == np.float32
-
-    def test_update_emits_metric_value(self, qtbot, fixed_img_2d, moving_img_2d):
-        """`update()` also forwards the current optimizer metric value."""
-        reg = _make_registration_method(ndim=2)
-        bridge = NapariRegistrationProgressPlotterBridge()
-        metric_spy = _SignalSpy()
-        bridge.metric_updated.connect(metric_spy)
-
-        reporter = NapariRegistrationProgressPlotter(
-            bridge,
-            reg,
-            fixed_img_2d,
-            moving_img_2d,
-            resample_kwargs={"fill_value": 0.0},
-        )
-
-        expected_metric = float(reg.GetMetricValue())
-
-        with qtbot.waitSignal(bridge.metric_updated, timeout=2000):
-            reporter.update()
-
-        assert len(metric_spy.payloads) == 1
-        emitted_metric = metric_spy.payloads[0]
-        if np.isnan(expected_metric):
-            assert np.isnan(emitted_metric)
-        else:
-            assert emitted_metric == pytest.approx(expected_metric)
-
-    def test_update_skips_metric_when_plot_metric_false(
-        self, qtbot, fixed_img_2d, moving_img_2d
-    ):
-        """`plot_metric=False` suppresses the metric_updated emission."""
-        reg = _make_registration_method(ndim=2)
-        bridge = NapariRegistrationProgressPlotterBridge()
-        metric_spy = _SignalSpy()
-        bridge.metric_updated.connect(metric_spy)
-
-        reporter = NapariRegistrationProgressPlotter(
-            bridge,
-            reg,
-            fixed_img_2d,
-            moving_img_2d,
-            plot_metric=False,
-            resample_kwargs={"fill_value": 0.0},
-        )
-        # Iterate and confirm the metric signal never fires. We trigger the
-        # iterated signal first to give the metric a chance to emit, then
-        # check the spy.
-        with qtbot.waitSignal(bridge.iterated, timeout=2000):
-            reporter.update()
-        assert metric_spy.payloads == []
-
-    def test_close_emits_finished_signal(self, qtbot, fixed_img_2d, moving_img_2d):
-        reg = _make_registration_method(ndim=2)
-        bridge = NapariRegistrationProgressPlotterBridge()
-        reporter = NapariRegistrationProgressPlotter(
-            bridge,
-            reg,
-            fixed_img_2d,
-            moving_img_2d,
-            resample_kwargs={"fill_value": 0.0},
-        )
-        with qtbot.waitSignal(bridge.finished, timeout=1000):
-            reporter.close()
+    expected = fixed_array.copy()
+    expected[-1] = -1.0
+    (emitted,) = iterated
+    npt.assert_array_equal(emitted, expected)
+    assert len(metrics) == (1 if plot_metric else 0)
+    assert finished == [True]
 
 
-class TestNapariRegistrationProgressReporter:
-    """Aggregate per-frame progress for volumewise registration."""
+def test_register_volume_streams_every_iteration_to_the_bridge(
+    singleton_registration_volume,
+):
+    """A real registration emits one preview and metric per optimizer iteration."""
+    fixed = singleton_registration_volume
+    moving = fixed.copy(data=np.roll(fixed.values, 1, axis=-1))
+    bridge = NapariRegistrationProgressPlotterBridge()
+    iterated, metrics, finished = [], [], []
+    bridge.iterated.connect(iterated.append)
+    bridge.metric_updated.connect(metrics.append)
+    bridge.finished.connect(lambda: finished.append(True))
 
-    def test_frame_completed_emits_progress_and_array(self, qtbot):
-        import xarray as xr
+    result, _transform, diagnostics = register_volume(
+        moving,
+        fixed,
+        transform_type="translation",
+        show_progress=True,
+        progress_plotter=make_napari_progress_factory(bridge),
+        plot_metric=True,
+        plot_composite=False,
+    )
 
-        bridge = NapariRegistrationProgressReporterBridge()
-        reporter = NapariRegistrationProgressReporter(bridge, n_frames=3)
-        progress_payloads: list[tuple[int, int]] = []
-        frame_payloads: list[tuple[int, np.ndarray]] = []
-        bridge.frame_progress.connect(
-            lambda completed, total: progress_payloads.append((completed, total))
-        )
-        bridge.frame_completed.connect(
-            lambda index, array: frame_payloads.append((index, array))
-        )
-        frame = xr.DataArray(np.ones((2, 2), dtype=np.float32), dims=("y", "x"))
-        diagnostics = RegistrationDiagnostics(
-            metric="correlation",
-            metric_values=np.array([-1.0]),
-            final_metric_value=-1.0,
-            n_iterations=1,
-            stop_condition="done",
-            status="completed",
-        )
-
-        with qtbot.waitSignals(
-            [bridge.frame_progress, bridge.frame_completed], timeout=1000
-        ):
-            reporter.frame_completed(1, frame, diagnostics)
-
-        assert progress_payloads == [(1, 3)]
-        assert len(frame_payloads) == 1
-        assert frame_payloads[0][0] == 1
-        np.testing.assert_array_equal(frame_payloads[0][1], frame.values)
-
-    def test_frame_completed_accumulates_unique_progress(self, qtbot):
-        import xarray as xr
-
-        bridge = NapariRegistrationProgressReporterBridge()
-        reporter = NapariRegistrationProgressReporter(bridge, n_frames=3)
-        progress_payloads: list[tuple[int, int]] = []
-        bridge.frame_progress.connect(
-            lambda completed, total: progress_payloads.append((completed, total))
-        )
-        frame = xr.DataArray(np.ones((2, 2), dtype=np.float32), dims=("y", "x"))
-        diagnostics = RegistrationDiagnostics(
-            metric="correlation",
-            metric_values=np.array([-1.0]),
-            final_metric_value=-1.0,
-            n_iterations=1,
-            stop_condition="done",
-            status="completed",
-        )
-
-        reporter.frame_completed(1, frame, diagnostics)
-        reporter.frame_completed(2, frame, diagnostics)
-
-        qtbot.waitUntil(lambda: len(progress_payloads) == 2, timeout=1000)
-        assert progress_payloads == [(1, 3), (2, 3)]
-
-    def test_close_emits_finished_signal(self, qtbot):
-        bridge = NapariRegistrationProgressReporterBridge()
-        reporter = NapariRegistrationProgressReporter(bridge, n_frames=3)
-
-        with qtbot.waitSignal(bridge.finished, timeout=1000):
-            reporter.close()
+    assert diagnostics.n_iterations > 0
+    assert len(iterated) == diagnostics.n_iterations
+    npt.assert_array_equal(metrics, diagnostics.metric_values)
+    assert all(preview.shape == fixed.shape for preview in iterated)
+    assert result.shape == fixed.shape
+    assert finished == [True]
 
 
-class TestMakeNapariProgressFactory:
-    """Factory closure behaviour."""
+def test_volumewise_reporter_counts_each_frame_once():
+    """Progress counts distinct completed frames; every frame is forwarded."""
+    bridge = NapariRegistrationProgressReporterBridge()
+    reporter = NapariRegistrationProgressReporter(bridge, n_frames=3)
+    progress, frames, finished = [], [], []
+    bridge.frame_progress.connect(lambda done, total: progress.append((done, total)))
+    bridge.frame_completed.connect(lambda index, array: frames.append((index, array)))
+    bridge.finished.connect(lambda: finished.append(True))
+    diagnostics = RegistrationDiagnostics(
+        metric="correlation",
+        metric_values=np.array([-1.0]),
+        final_metric_value=-1.0,
+        n_iterations=1,
+        stop_condition="done",
+        status="completed",
+    )
 
-    def test_factory_returns_napari_volume_progress(
-        self, qtbot, fixed_img_2d, moving_img_2d
-    ):
-        bridge = NapariRegistrationProgressPlotterBridge()
-        factory = make_napari_progress_factory(bridge)
-        reg = _make_registration_method(ndim=2)
+    for index in (1, 2, 1):
+        frame = xr.DataArray(np.full((2, 2), index, np.float32), dims=("j", "i"))
+        reporter.frame_completed(index, frame, diagnostics)
+    reporter.close()
 
-        plotter = factory(
-            reg,
-            fixed_img_2d,
-            moving_img_2d,
-            plot_metric=True,
-            plot_composite=True,
-            resample_kwargs={"fill_value": 0.0},
-        )
-
-        assert isinstance(plotter, NapariRegistrationProgressPlotter)
-
-        with qtbot.waitSignals(
-            [bridge.metric_updated, bridge.iterated, bridge.finished], timeout=2000
-        ):
-            plotter.update()
-            plotter.close()
-
-
-class TestRegisterVolumeWithNapariFactory:
-    """End-to-end: register_volume calls the injected napari factory."""
-
-    def test_factory_is_invoked_and_iterated_signal_fires(
-        self, qtbot, singleton_registration_volume
-    ):
-        from confusius.registration.volume import register_volume
-
-        bridge = NapariRegistrationProgressPlotterBridge()
-        spy = _SignalSpy()
-        bridge.iterated.connect(spy)
-        factory = make_napari_progress_factory(bridge)
-
-        with qtbot.waitSignal(bridge.finished, timeout=5000):
-            result, _transform, _diagnostics = register_volume(
-                singleton_registration_volume,
-                singleton_registration_volume,
-                transform_type="translation",
-                show_progress=True,
-                progress_plotter=factory,
-                plot_metric=True,
-                plot_composite=False,
-            )
-
-        # The translator iterates at least once, so we should have received
-        # at least one intermediate resampled array.
-        assert len(spy.payloads) >= 1
-        for payload in spy.payloads:
-            assert payload.shape == singleton_registration_volume.shape
-        assert result.shape == singleton_registration_volume.shape
+    assert progress == [(1, 3), (2, 3), (2, 3)]
+    assert [index for index, _ in frames] == [1, 2, 1]
+    for index, array in frames:
+        npt.assert_array_equal(array, np.full((2, 2), index))
+    assert finished == [True]

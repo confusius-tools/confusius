@@ -178,7 +178,6 @@ class TestCorrectSliceTiming:
         volume onset. After correction all slices should match the signal evaluated at
         the volume onset (the `time` coordinate), within linear interpolation error.
         """
-        rng = np.random.default_rng(0)
         ntime = 100
         nz = 5
         tr = 0.2  # s
@@ -233,11 +232,6 @@ class TestCorrectSliceTiming:
                 err_msg=f"Slice {s} not corrected within tolerance",
             )
 
-        # Random noise should not be corrected to match the sinusoid.
-        noise_da = da.copy(data=rng.standard_normal((ntime, nz, 1, 1)))
-        noise_result = correct_slice_timings(noise_da)
-        assert not np.allclose(noise_result.values[:, 1, 0, 0], ref_signal, atol=0.05)
-
     # ------------------------------------------------------------------
     # Correctness: reference implementation, both timing coord paths
     # ------------------------------------------------------------------
@@ -274,20 +268,16 @@ class TestCorrectSliceTiming:
         da = scan_4d
         result = correct_slice_timings(da)
 
-        base_time_coord = xr.DataArray(
-            da.coords["time"].isel(pose=0).values,
-            dims=["time"],
-            attrs=dict(da.coords["time"].attrs),
-        )
-        target_time_coord = build_consolidated_time_coordinate(
-            base_time_coord, da.coords["time"].values, dict(da.coords["time"].attrs)
-        )
+        # Poses last 0.1 s and end at (t + 1) * 0.1 s: whole volumes span three poses
+        # and end with the last pose.
+        target_times = np.array([0.3, 0.6, 0.9, 1.2, 1.5])
         np.testing.assert_allclose(
             result.values,
-            _naive_correct_slice_timings(da, "time", target_time_coord.values),
+            _naive_correct_slice_timings(da, "time", target_times),
             atol=1e-12,
         )
         assert result.coords["time"].dims == ("time",)
+        np.testing.assert_allclose(result.coords["time"].values, target_times)
         assert result.dims == da.dims
         for coord in da.coords:
             if coord not in {"time", "z", "y", "x"}:

@@ -154,7 +154,7 @@ def test_fusi_affine_set_voxel_to_world_accepts_plain_arrays():
     np.testing.assert_array_equal(result.vd.voxel_to_world, np.diag([2, 2, 2, 1]))
 
 
-def test_fusi_affine_set_voxel_to_world_keeps_named_frames(sample_voxeldata_3d):
+def test_fusi_affine_set_voxel_to_world_keeps_space_transforms(sample_voxeldata_3d):
     """Unlike `.vd.set_voxel_to_world()`, the former API kept space transforms."""
     data = sample_voxeldata_3d.vd.assign_transforms(lab=np.diag([2, 2, 2, 1]))
     with DEPRECATED:

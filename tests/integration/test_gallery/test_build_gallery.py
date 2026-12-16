@@ -22,7 +22,10 @@ def _seed_example(root: Path, section: str, name: str, body: str) -> Path:
 
 
 @pytest.mark.slow
-def test_build_gallery_produces_expected_artifacts(gallery_paths: GalleryPaths) -> None:
+def test_build_gallery_renders_example_and_restores_it_from_cache(
+    gallery_paths: GalleryPaths, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A fresh build executes and reports progress; a rebuild restores the cache."""
     examples_root, built_dir, cache_root = gallery_paths
 
     _seed_example(
@@ -32,6 +35,9 @@ def test_build_gallery_produces_expected_artifacts(gallery_paths: GalleryPaths) 
         "# %% [markdown]\n# # Hello\n#\n# Tiny example.\n\n# %%\nprint('hi')\n",
     )
 
+    # Under pytest stdout is captured and reports `isatty() == False`, so the
+    # builder takes its non-interactive path and emits plain progress lines
+    # instead of the rich live bar.
     build_gallery(
         examples_root=examples_root,
         built_dir=built_dir,
@@ -39,6 +45,9 @@ def test_build_gallery_produces_expected_artifacts(gallery_paths: GalleryPaths) 
         deps_fingerprint="testdeps==1.0",
     )
 
+    fresh = capsys.readouterr().out
+    assert "-> io/hello" in fresh
+    assert "done in" in fresh
     first = (built_dir / "io" / "hello.md").read_text()
     assert "# Hello" in first
     assert "```python\nprint('hi')\n```" in first
@@ -58,46 +67,10 @@ def test_build_gallery_produces_expected_artifacts(gallery_paths: GalleryPaths) 
     )
     second = (built_dir / "io" / "hello.md").read_text()
 
+    assert "[cached]" in capsys.readouterr().out
     assert first == second  # Exact same artifact, including timestamp content.
     assert (built_dir / "io" / "hello.py").is_file()
     assert (built_dir / "io" / "hello.ipynb").is_file()
-
-
-@pytest.mark.slow
-def test_build_gallery_prints_progress_when_non_interactive(
-    gallery_paths: GalleryPaths, capsys: pytest.CaptureFixture[str]
-) -> None:
-    examples_root, built_dir, cache_root = gallery_paths
-
-    _seed_example(
-        examples_root,
-        "io",
-        "hello",
-        "# %% [markdown]\n# # Hello\n\n# %%\nprint('hi')\n",
-    )
-
-    # Under pytest stdout is captured and reports `isatty() == False`, so the
-    # builder takes its non-interactive path and emits plain progress lines
-    # instead of the rich live bar.
-    build_gallery(
-        examples_root=examples_root,
-        built_dir=built_dir,
-        cache_root=cache_root,
-        deps_fingerprint="testdeps==1.0",
-    )
-    fresh = capsys.readouterr().out
-    assert "-> io/hello" in fresh
-    assert "done in" in fresh
-
-    # A second run hits the cache and announces it.
-    shutil.rmtree(built_dir)
-    build_gallery(
-        examples_root=examples_root,
-        built_dir=built_dir,
-        cache_root=cache_root,
-        deps_fingerprint="testdeps==1.0",
-    )
-    assert "[cached]" in capsys.readouterr().out
 
 
 def test_build_gallery_no_cache_reexecutes_selected_and_restores_the_rest(

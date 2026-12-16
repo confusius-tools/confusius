@@ -11,10 +11,19 @@ from confusius._napari._video._video_panel import VideoPanel
 from confusius._napari._widget import ConfUSIusWidget
 
 
-def test_video_loading_is_part_of_data_io(make_napari_viewer):
+def test_docked_widget_fills_height_and_groups_video_with_data_io(
+    make_napari_viewer,
+):
+    """The docked sidebar fills its height, and video loading sits in Data I/O."""
     viewer = make_napari_viewer()
     widget = ConfUSIusWidget(viewer)
+    dock = viewer.window.add_dock_widget(widget, area="right")
 
+    QTimer.singleShot(0, lambda: None)
+    QApplication.processEvents()
+
+    # No blank band below the sidebar under napari 0.9.
+    assert dock.maximumHeight() == QWIDGETSIZE_MAX
     labels = [button.text() for button, _icon in widget._accordion_btns]
     assert labels == [
         "Data I/O",
@@ -70,15 +79,3 @@ def test_data_tour_highlights_video_reopen_buttons(make_napari_viewer):
         assert tour._steps[load_index + 1] is video_step
     finally:
         tour.close_tour()
-
-
-def test_dock_fills_available_height_under_napari_0_9(make_napari_viewer):
-    """The main widget should not leave a blank band below the sidebar."""
-    viewer = make_napari_viewer()
-    widget = ConfUSIusWidget(viewer)
-    dock = viewer.window.add_dock_widget(widget, area="right")
-
-    QTimer.singleShot(0, lambda: None)
-    QApplication.processEvents()
-
-    assert dock.maximumHeight() == QWIDGETSIZE_MAX

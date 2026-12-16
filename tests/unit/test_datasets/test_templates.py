@@ -27,7 +27,7 @@ import confusius as cf
         ),
     ],
 )
-def test_fetch_template(
+def test_template_fetcher_loads_cached_nifti_with_geometry_and_citation(
     tmp_path,
     release_server,
     publish_release,
@@ -37,6 +37,7 @@ def test_fetch_template(
     filename,
     coordinate_affine,
 ):
+    """The template loads like the published NIfTI, cites its source, and is cached."""
     source = tmp_path / filename
     values = np.arange(24, dtype=np.float32).reshape(2, 3, 4)
     image = nib.Nifti1Image(values, np.diag([0.1, 0.2, 0.3, 1.0]))

@@ -16,82 +16,77 @@ from confusius.timing import (
 )
 
 
-def test_convert_time_units_rejects_unknown_units() -> None:
-    """Time-unit conversion raises for unknown units when requested."""
-    with pytest.raises(ValueError, match="Unknown time unit"):
-        convert_time_units([1.0, 2.0], "fortnight", raise_on_unknown=True)
+@pytest.mark.parametrize(
+    ("from_unit", "match"),
+    [("fortnight", "Unknown time unit"), (None, "Time unit is missing")],
+)
+def test_convert_time_units_rejects_bad_units_when_requested(from_unit, match) -> None:
+    """Time-unit conversion raises for unknown or missing units when requested."""
+    with pytest.raises(ValueError, match=match):
+        convert_time_units(
+            [1.0, 2.0], from_unit, raise_on_unknown=True, raise_on_missing=True
+        )
 
 
-def test_convert_time_units_supports_non_second_targets() -> None:
-    """Time-unit conversion can convert between non-native units."""
-    converted = convert_time_units([100.0, 200.0], "ms", "s")
+def test_convert_time_units_converts_between_non_second_units() -> None:
+    """Time-unit conversion does not require seconds on either side."""
+    converted = convert_time_units([0.1, 0.2], "ms", "us")
 
-    assert_allclose(converted, [0.1, 0.2])
+    assert_allclose(converted, [100.0, 200.0])
 
 
-def test_get_time_coord_to_seconds_factor_warns_for_missing_units() -> None:
-    """Coordinate-based conversion keeps warning semantics for missing units."""
+@pytest.mark.parametrize(
+    ("attrs", "match"),
+    [({}, "no `units` attribute"), ({"units": "fortnight"}, "unknown units")],
+    ids=["missing", "unknown"],
+)
+def test_get_time_coord_to_seconds_factor_assumes_seconds_with_warning(
+    attrs, match
+) -> None:
+    """Missing or unknown time units warn and fall back to seconds."""
     data = xr.DataArray(
         np.arange(3),
         dims=("time",),
-        coords={"time": xr.DataArray([0.0, 1.0, 2.0], dims=("time",))},
+        coords={"time": xr.DataArray([0.0, 1.0, 2.0], dims=("time",), attrs=attrs)},
     )
 
-    with pytest.warns(UserWarning, match="no `units` attribute"):
+    with pytest.warns(UserWarning, match=match):
         factor = get_time_coord_to_seconds_factor(data)
 
-    assert factor == pytest.approx(1.0)
+    assert factor == 1.0
 
 
-def test_get_representative_time_step_converts_to_seconds() -> None:
-    """Representative time-step estimation can operate in physical units."""
+@pytest.mark.parametrize(
+    ("values", "source_unit", "target_unit", "expected"),
+    [
+        ([0.0, 100.0, 200.0, 300.0], "ms", "s", 0.1),
+        ([0.0, 0.1, 0.2, 0.3], "s", "ms", 100.0),
+    ],
+)
+def test_get_representative_time_step_converts_units(
+    values, source_unit, target_unit, expected
+) -> None:
+    """Representative time-step estimation returns the step in the requested unit."""
     data = xr.DataArray(
         np.arange(4),
         dims=("time",),
         coords={
-            "time": xr.DataArray(
-                [0.0, 100.0, 200.0, 300.0],
-                dims=("time",),
-                attrs={"units": "ms"},
-            )
+            "time": xr.DataArray(values, dims=("time",), attrs={"units": source_unit})
         },
     )
 
-    step, approximate = get_representative_time_step(data, unit="s")
+    step, approximate = get_representative_time_step(data, unit=target_unit)
 
-    assert step == pytest.approx(0.1)
+    assert step == pytest.approx(expected)
     assert not approximate
 
 
-def test_get_representative_time_step_converts_to_non_second_units() -> None:
-    """Representative time-step estimation supports non-second target units."""
-    data = xr.DataArray(
-        np.arange(4),
-        dims=("time",),
-        coords={
-            "time": xr.DataArray(
-                [0.0, 0.1, 0.2, 0.3],
-                dims=("time",),
-                attrs={"units": "s"},
-            )
-        },
-    )
-
-    step, approximate = get_representative_time_step(data, unit="ms")
-
-    assert step == pytest.approx(100.0)
-    assert not approximate
-
-
-def test_convert_time_reference_rejects_invalid_reference() -> None:
-    """Reference conversion raises a consistent ValueError for invalid names."""
-    with pytest.raises(ValueError, match="from_reference"):
-        convert_time_reference(
-            np.array([0.0, 1.0]),
-            volume_duration=0.5,
-            from_reference="invalid",  # ty: ignore[invalid-argument-type]
-            to_reference="start",
-        )
+@pytest.mark.parametrize("argument", ["from_reference", "to_reference"])
+def test_convert_time_reference_rejects_invalid_reference(argument) -> None:
+    """Reference conversion names the invalid reference argument."""
+    references = {"from_reference": "start", "to_reference": "start", argument: "x"}
+    with pytest.raises(ValueError, match=f"Unknown {argument}"):
+        convert_time_reference(np.array([0.0, 1.0]), volume_duration=0.5, **references)
 
 
 def test_convert_time_reference_shifts_with_reference_factor() -> None:
@@ -173,7 +168,7 @@ def test_resample_time_supports_nan_fill_value_alias() -> None:
 
 
 def test_resample_time_handles_dask_with_changed_time_length() -> None:
-    """Dask-backed inputs can be resampled to a different time length."""
+    """Dask-backed inputs resample to a different time length and keep float32."""
     data = xr.DataArray(
         np.array(
             [
@@ -181,14 +176,18 @@ def test_resample_time_handles_dask_with_changed_time_length() -> None:
                 [2.0, 20.0],
                 [3.0, 30.0],
                 [4.0, 40.0],
-            ]
+            ],
+            dtype=np.float32,
         ),
         dims=("time", "x"),
         coords={"time": [0.0, 1.0, 2.0, 3.0], "x": [0, 1]},
     ).chunk({"time": -1, "x": 1})
 
-    result = resample_time(data, [0.5, 1.5, 2.5]).compute()
+    lazy = resample_time(data, [0.5, 1.5, 2.5])
+    result = lazy.compute()
 
+    assert lazy.dtype == np.float32
+    assert result.dtype == np.float32
     assert result.shape == (3, 2)
     assert_allclose(result.sel(x=0).values, [1.5, 2.5, 3.5])
     assert_allclose(result.sel(x=1).values, [15.0, 25.0, 35.0])
@@ -206,28 +205,6 @@ def test_resample_time_preserves_float32_dtype() -> None:
 
     assert result.dtype == np.float32
     assert_allclose(result.values, [1.5, 2.5, 3.5])
-
-
-def test_resample_time_preserves_dask_float32_dtype() -> None:
-    """Dask-backed float32 inputs stay float32 after resampling."""
-    data = xr.DataArray(
-        np.array(
-            [
-                [1.0, 10.0],
-                [2.0, 20.0],
-                [3.0, 30.0],
-                [4.0, 40.0],
-            ],
-            dtype=np.float32,
-        ),
-        dims=("time", "x"),
-        coords={"time": [0.0, 1.0, 2.0, 3.0], "x": [0, 1]},
-    ).chunk({"time": -1, "x": 1})
-
-    result = resample_time(data, [0.5, 1.5, 2.5])
-
-    assert result.dtype == np.float32
-    assert result.compute().dtype == np.float32
 
 
 def test_resample_time_warns_and_falls_back_for_short_cubic_series() -> None:
@@ -276,18 +253,12 @@ def test_resamplers_require_time_coordinate_along_time(time_coord) -> None:
         resample_to_uniform_time(data)
 
 
-def test_resample_time_rejects_pose_dependent_time_coordinate(
+def test_resamplers_reject_pose_dependent_time_coordinate(
     sample_voxeldata_3dt_pose,
 ) -> None:
-    """Resample raises for a pose-dependent (time, pose)-shaped time coordinate."""
+    """Both resamplers point (time, pose)-shaped time to `correct_slice_timings`."""
     with pytest.raises(ValueError, match="1D 'time' coordinate.*correct_slice_timings"):
         resample_time(sample_voxeldata_3dt_pose, [10.5, 11.5])
-
-
-def test_resample_to_uniform_time_rejects_pose_dependent_time_coordinate(
-    sample_voxeldata_3dt_pose,
-) -> None:
-    """Resample to uniform time raises for a pose-dependent time coordinate."""
     with pytest.raises(ValueError, match="1D 'time' coordinate.*correct_slice_timings"):
         resample_to_uniform_time(sample_voxeldata_3dt_pose)
 

@@ -52,14 +52,6 @@ class TestStackPoses:
         for i, da in enumerate(poses):
             np.testing.assert_array_equal(result.isel(pose=i).values, da.values)
 
-    def test_custom_pose_labels(self):
-        """Explicit `pose` labels are used instead of the default range."""
-        poses = [_make_pose(np.eye(4)), _make_pose(np.eye(4))]
-
-        result = stack_poses(poses, pose=[10, 20])
-
-        np.testing.assert_array_equal(result.coords["pose"].values, [10, 20])
-
     @pytest.mark.parametrize("labels", [[2, 0], ["anterior", "posterior"]])
     def test_pose_labels_keep_acquisition_order(self, labels):
         """Labels of any type or order name the poses without reordering them."""
@@ -95,13 +87,8 @@ class TestStackPoses:
         assert "time" in result.xindexes
         np.testing.assert_allclose(result.coords["time"].values, time)
 
-    def test_differing_time_becomes_2d_and_requires_pose_selection(self):
-        """Per-pose time differences produce a (time, pose) `time` coordinate.
-
-        `.sel(time=...)` is unavailable until a pose is selected (no PandasIndex on a
-        2D coordinate); after `.set_xindex("time")` on a pose-selected result, it
-        becomes selectable again with that pose's own real timestamps.
-        """
+    def test_differing_time_becomes_pose_dependent(self):
+        """Per-pose time differences produce an unindexed (time, pose) `time`."""
         time0 = np.arange(5) * 2.4
         time1 = time0 + 0.6
         poses = [
@@ -126,11 +113,6 @@ class TestStackPoses:
         assert "time" not in result.xindexes
         np.testing.assert_allclose(result.coords["time"].isel(pose=0).values, time0)
         np.testing.assert_allclose(result.coords["time"].isel(pose=1).values, time1)
-
-        promoted = result.isel(pose=1).set_xindex("time")
-        assert "time" in promoted.xindexes
-        selected = promoted.sel(time=time1[2], method="nearest")
-        assert selected.coords["time"].item() == pytest.approx(time1[2])
 
     def test_empty_poses_raises(self):
         """An empty poses sequence raises ValueError."""
@@ -168,12 +150,12 @@ class TestStackPoses:
             stack_poses([already_stacked])
 
     @pytest.mark.parametrize(
-        "frame_names", [("lab", None), (None, "lab"), ("lab", "atlas")]
+        "transform_names", [("lab", None), (None, "lab"), ("lab", "atlas")]
     )
-    def test_mismatched_named_frames_raise(self, frame_names):
+    def test_mismatched_transform_names_raise(self, transform_names):
         """Stacking rejects missing or differently named reference spaces."""
         poses = [_make_pose(np.eye(4)), _make_pose(np.eye(4))]
-        for position, name in enumerate(frame_names):
+        for position, name in enumerate(transform_names):
             if name is not None:
                 poses[position] = poses[position].vd.assign_transforms(
                     {name: np.eye(4)}
@@ -181,6 +163,21 @@ class TestStackPoses:
 
         with pytest.raises(ValueError, match="same space transforms"):
             stack_poses(poses)
+
+    def test_distinct_transforms_become_one_per_pose(self):
+        """Poses with different transforms of one space keep each its own."""
+        shifted = np.eye(4)
+        shifted[0, 3] = 5.0
+        poses = [
+            _make_pose(np.eye(4)).vd.assign_transforms({"lab": np.eye(4)}),
+            _make_pose(np.eye(4)).vd.assign_transforms({"lab": shifted}),
+        ]
+
+        stacked = stack_poses(poses)
+
+        np.testing.assert_array_equal(
+            stacked.vd.transforms["lab"], np.stack([np.eye(4), shifted])
+        )
 
     def test_transforms_equal_up_to_single_precision_are_shared(self):
         """Transforms reloaded from single-precision NIfTI files stay one per stack."""

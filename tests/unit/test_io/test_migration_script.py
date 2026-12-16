@@ -14,17 +14,20 @@ from confusius.io import load_atlas, save_atlas
 from confusius.io.loadsave import load, save
 
 SCRIPT = Path(__file__).parents[3] / "docs" / "downloads" / "migrate_voxeldata_zarr.py"
-FRAME = np.diag([2.0, 2.0, 2.0, 1.0])
+"""Migration script linked from the changelog for users to download."""
+
+LAB = np.diag([2.0, 2.0, 2.0, 1.0])
+"""Space transform written in the legacy `attrs["affines"]` layout."""
 
 
-def downgrade(path: Path, frame_owner: str, *, atlas: bool = False) -> None:
+def downgrade(path: Path, transform_owner: str, *, atlas: bool = False) -> None:
     """Rewrite a freshly saved store into the metadata layout used before VoxelData.
 
     Parameters
     ----------
     path : pathlib.Path
         Store to rewrite.
-    frame_owner : str
+    transform_owner : str
         Array receiving the legacy `attrs["affines"]` space transforms.
     atlas : bool, default: False
         Whether to move the affine and its units from the variables to the store,
@@ -44,7 +47,7 @@ def downgrade(path: Path, frame_owner: str, *, atlas: bool = False) -> None:
                 root.attrs["voxel_to_world"] = attrs.pop("voxel_to_world")
                 root.attrs["voxel_to_world_units"] = attrs.pop("voxel_to_world_units")
             array.attrs.put(attrs)
-        root[frame_owner].attrs["affines"] = {"world_to_lab": FRAME.tolist()}
+        root[transform_owner].attrs["affines"] = {"world_to_lab": LAB.tolist()}
         zarr.consolidate_metadata(path)
 
 
@@ -62,7 +65,7 @@ def migrate(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runpy.run_path(str(SCRIPT), run_name="__main__")
 
 
-def test_recording_frames_are_restored(
+def test_recording_transforms_are_restored(
     tmp_path, monkeypatch, capsys, sample_voxeldata_3d
 ):
     """A legacy recording loads with a warning until migrated; migrating twice is safe."""
@@ -70,7 +73,7 @@ def test_recording_frames_are_restored(
     save(sample_voxeldata_3d.rename("pwd"), path)
     downgrade(path, "pwd")
     with pytest.warns(FutureWarning, match="migration script"):
-        np.testing.assert_array_equal(load(path).vd.transforms["lab"], FRAME)
+        np.testing.assert_array_equal(load(path).vd.transforms["lab"], LAB)
 
     migrate(path, monkeypatch)
     assert capsys.readouterr().out == f"Migrated pwd in {path}.\n"
@@ -81,7 +84,7 @@ def test_recording_frames_are_restored(
 
     loaded = load(path)
     assert loaded.vd.geometry_dims == ()
-    np.testing.assert_array_equal(loaded.vd.transforms["lab"], FRAME)
+    np.testing.assert_array_equal(loaded.vd.transforms["lab"], LAB)
     np.testing.assert_array_equal(
         loaded.vd.voxel_to_world, sample_voxeldata_3d.vd.voxel_to_world
     )
@@ -97,7 +100,7 @@ def test_migration_keeps_both_names_of_colliding_transforms(
     downgrade(path, "pwd")
     root = zarr.open_group(path, mode="r+", use_consolidated=False)
     root["pwd"].attrs["affines"] = {
-        "world_to_lab": FRAME.tolist(),
+        "world_to_lab": LAB.tolist(),
         "lab": np.eye(4).tolist(),
     }
     zarr.consolidate_metadata(path)
@@ -105,7 +108,7 @@ def test_migration_keeps_both_names_of_colliding_transforms(
     migrate(path, monkeypatch)
 
     transforms = load(path).vd.transforms
-    np.testing.assert_array_equal(transforms["world_to_lab"], FRAME)
+    np.testing.assert_array_equal(transforms["world_to_lab"], LAB)
     np.testing.assert_array_equal(transforms["lab"], np.eye(4))
 
 
@@ -123,13 +126,13 @@ def test_per_pose_recording_loads_after_migration(
 
     loaded = load(path)
     assert loaded.vd.geometry_dims == ("pose",)
-    np.testing.assert_array_equal(loaded.vd.transforms["lab"], FRAME)
+    np.testing.assert_array_equal(loaded.vd.transforms["lab"], LAB)
     np.testing.assert_array_equal(
         loaded.vd.voxel_to_world, sample_voxeldata_3dt_pose.vd.voxel_to_world
     )
 
 
-def test_atlas_frames_are_restored(tmp_path, monkeypatch, atlas_ds):
+def test_atlas_transforms_are_restored(tmp_path, monkeypatch, atlas_ds):
     """A legacy atlas, with its affine on the store, cannot load until migrated."""
     path = tmp_path / "atlas.zarr"
     save_atlas(atlas_ds, path)
@@ -144,7 +147,7 @@ def test_atlas_frames_are_restored(tmp_path, monkeypatch, atlas_ds):
     loaded = load_atlas(path)
     assert "affines" not in loaded["annotation"].attrs
     for name in ("annotation", "template"):
-        np.testing.assert_array_equal(loaded[name].vd.transforms["lab"], FRAME)
+        np.testing.assert_array_equal(loaded[name].vd.transforms["lab"], LAB)
     np.testing.assert_array_equal(
         loaded["annotation"].values, atlas_ds["annotation"].values
     )

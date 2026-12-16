@@ -1,64 +1,34 @@
 """Integration tests for AUTCDAT to Zarr conversion."""
 
-import warnings
-from typing import cast
-from unittest.mock import MagicMock, patch
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
 
 import numpy as np
 import pytest
-import xarray as xr
 import zarr
 
 import confusius as cf
-from confusius._dims import VOXEL_DIMS, WORLD_DIMS
 from confusius.io.autc import convert_autc_dats_to_zarr
 
-_VOXEL_DIM_BY_WORLD_NAME = dict(zip(WORLD_DIMS, VOXEL_DIMS, strict=True))
-
-
-def get_world_coord_1d(data: xr.DataArray, name: str) -> np.ndarray:
-    """Return a world coordinate's 1D values, reducing other axis-aligned dims."""
-    coord = data.coords[name]
-    dim = _VOXEL_DIM_BY_WORLD_NAME[name]
-    if coord.dims == (dim,):
-        return coord.values
-    others = {d: 0 for d in coord.dims if d != dim}
-    return coord.isel(others).values
+_SPACING = (0.4, 4.0, 2.0)
+"""Voxel spacing `(k, j, i)` in millimeters passed to every conversion."""
 
 
 class TestAUTCConversion:
     """Integration tests for AUTCDAT conversion to Zarr."""
 
-    def test_conversion(self, synthetic_autc_session, tmp_path):
-        """Test all conversion parameters and verification.
-
-        Tests:
-        - Conversion of multiple DAT files.
-        - Custom x_axis and z_axis coordinates.
-        - Volume sampling frequency.
-        - Block times provided by user.
-        - Probe metadata parameters.
-        - Output verification using Xarray.
-        """
+    def test_conversion_writes_iq_geometry_time_and_metadata(
+        self, synthetic_autc_session: Path, synthetic_autc_iq: np.ndarray, tmp_path
+    ) -> None:
+        """A full conversion reloads with every sample, the grid, times, and attrs."""
         output_path = tmp_path / "output.zarr"
-
-        custom_lateral_spacing = 20.0 / 3.0
-        custom_lateral_origin = -10.0
-        custom_axial_spacing = 4.0
-        custom_axial_origin = 0.0
-        custom_lateral_coords = (
-            custom_lateral_origin + custom_lateral_spacing * np.arange(4)
-        )
-        custom_axial_coords = custom_axial_origin + custom_axial_spacing * np.arange(6)
-
-        # Block times that would be extracted by rig-specific utilities.
-        block_times = np.array([1.0, 3.0, 5.0, 7.0])
 
         convert_autc_dats_to_zarr(
             synthetic_autc_session,
             output_path,
-            spacing=(0.4, custom_axial_spacing, custom_lateral_spacing),
-            origin=(0.0, custom_axial_origin, custom_lateral_origin),
+            spacing=_SPACING,
+            origin=(0.5, 1.0, -3.0),
             transmit_frequency=3000000.0,
             probe_n_elements=64,
             probe_pitch=0.00025,
@@ -67,374 +37,247 @@ class TestAUTCConversion:
             compound_sampling_frequency=500.0,
             pulse_repetition_frequency=1500.0,
             beamforming_method="Fourier",
-            block_times=block_times,
+            # Block start times, as extracted by rig-specific utilities.
+            block_times=np.array([1.0, 3.0, 5.0, 7.0]),
             show_progress=False,
         )
 
-        assert output_path.exists()
-
-        with xr.open_zarr(output_path) as ds:
-            assert "iq" in ds
-            assert ds["iq"].shape[0] == 12
-            assert ds["iq"].dtype == np.complex64
-
-            assert np.all(np.isfinite(ds["iq"].values))
-
-            iq = ds["iq"].values
-            block1_frame1_value = 1 + 1j
-            block2_frame1_value = 101 + 101j
-
-            np.testing.assert_allclose(iq[0, 0, 0, 0], block1_frame1_value)
-            np.testing.assert_allclose(iq[3, 0, 0, 0], block2_frame1_value)
-
-            assert "voxel_to_world" in ds["iq"].attrs
-            iq_loaded = cf.io.load(output_path)
+        with cf.io.load(output_path) as iq:
+            assert iq.dims == ("time", "k", "j", "i")
+            assert iq.dtype == np.complex64
+            np.testing.assert_array_equal(iq.values, synthetic_autc_iq)
             np.testing.assert_allclose(
-                get_world_coord_1d(iq_loaded, "x"), custom_lateral_coords
-            )
-            np.testing.assert_allclose(get_world_coord_1d(iq_loaded, "z"), [0.0])
-            np.testing.assert_allclose(
-                get_world_coord_1d(iq_loaded, "y"), custom_axial_coords
-            )
-
-            expected_times = np.array(
+                iq.vd.voxel_to_world,
                 [
-                    1.0,
-                    1.002,
-                    1.004,
-                    3.0,
-                    3.002,
-                    3.004,
-                    5.0,
-                    5.002,
-                    5.004,
-                    7.0,
-                    7.002,
-                    7.004,
-                ]
+                    [0.4, 0.0, 0.0, 0.5],
+                    [0.0, 4.0, 0.0, 1.0],
+                    [0.0, 0.0, 2.0, -3.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ],
             )
-            np.testing.assert_allclose(ds["time"].values, expected_times, rtol=1e-5)
-
-            assert ds["time"].attrs["units"] == "s"
-            assert ds["time"].attrs["long_name"] == "Time"
-            assert ds["time"].attrs["volume_acquisition_reference"] == "start"
-            assert ds["time"].attrs["volume_acquisition_duration"] == pytest.approx(
-                3 / 1500.0
+            assert iq.vd.world_units == "mm"
+            # Three frames per block, 2 ms apart at 500 Hz.
+            np.testing.assert_allclose(
+                iq.coords["time"].values,
+                [1, 1.002, 1.004, 3, 3.002, 3.004, 5, 5.002, 5.004, 7, 7.002, 7.004],
             )
+            assert iq.coords["time"].attrs == {
+                "units": "s",
+                "long_name": "Time",
+                "volume_acquisition_reference": "start",
+                # Three plane waves at 1500 Hz.
+                "volume_acquisition_duration": pytest.approx(0.002),
+            }
+            assert iq.attrs == {
+                "transmit_frequency": 3000000.0,
+                "probe_number_of_elements": 64,
+                "probe_pitch": 0.00025,
+                "beamforming_sound_velocity": 1480.0,
+                "plane_wave_angles": [-15.0, 0.0, 15.0],
+                "compound_sampling_frequency": 500.0,
+                "pulse_repetition_frequency": 1500.0,
+                "beamforming_method": "Fourier",
+            }
 
-            assert iq_loaded.coords["z"].attrs["units"] == "mm"
-            assert iq_loaded.coords["y"].attrs["units"] == "mm"
-            assert iq_loaded.coords["x"].attrs["units"] == "mm"
-
-            assert ds["iq"].attrs["transmit_frequency"] == 3000000.0
-            assert ds["iq"].attrs["probe_number_of_elements"] == 64
-            assert ds["iq"].attrs["probe_pitch"] == 0.00025
-            assert ds["iq"].attrs["beamforming_sound_velocity"] == 1480.0
-            assert ds["iq"].attrs["plane_wave_angles"] == [-15.0, 0.0, 15.0]
-            assert ds["iq"].attrs["compound_sampling_frequency"] == 500.0
-            assert ds["iq"].attrs["pulse_repetition_frequency"] == 1500.0
-            assert ds["iq"].attrs["beamforming_method"] == "Fourier"
-
-    def test_overwrite_existing(self, synthetic_autc_session, tmp_path):
-        """Test overwriting existing Zarr output."""
+    @pytest.mark.parametrize(
+        ("kwargs", "kept_frames", "expected_times"),
+        [
+            pytest.param({}, slice(None), np.arange(12.0), id="frame-indices"),
+            pytest.param(
+                {"compound_sampling_frequency": 1000.0},
+                slice(None),
+                np.arange(12) / 1000.0,
+                id="sampling-frequency",
+            ),
+            # Skipped leading blocks still count towards elapsed time.
+            pytest.param(
+                {"compound_sampling_frequency": 500.0, "skip_first_blocks": 1},
+                slice(3, None),
+                np.arange(3, 12) / 500.0,
+                id="skip-first",
+            ),
+            pytest.param(
+                {"compound_sampling_frequency": 500.0, "skip_last_blocks": 1},
+                slice(None, 9),
+                np.arange(9) / 500.0,
+                id="skip-last",
+            ),
+            # Block times are given for the retained blocks only.
+            pytest.param(
+                {
+                    "compound_sampling_frequency": 500.0,
+                    "skip_first_blocks": 1,
+                    "skip_last_blocks": 1,
+                    "block_times": [1.0, 2.0],
+                },
+                slice(3, 9),
+                [1.0, 1.002, 1.004, 2.0, 2.002, 2.004],
+                id="skip-both-with-block-times",
+            ),
+        ],
+    )
+    def test_retained_blocks_and_time_axis(
+        self,
+        synthetic_autc_session: Path,
+        synthetic_autc_iq: np.ndarray,
+        tmp_path,
+        kwargs: dict,
+        kept_frames: slice,
+        expected_times,
+    ) -> None:
+        """Skipped blocks are left out and time follows the chosen timing source."""
         output_path = tmp_path / "output.zarr"
 
         convert_autc_dats_to_zarr(
             synthetic_autc_session,
             output_path,
-            spacing=(0.4, 4.0, 20.0 / 3.0),
+            spacing=_SPACING,
             show_progress=False,
+            **kwargs,
         )
 
-        first_shape = cast(
-            zarr.Array, zarr.open_group(output_path, mode="r")["iq"]
-        ).shape
+        with cf.io.load(output_path) as iq:
+            np.testing.assert_array_equal(iq.values, synthetic_autc_iq[kept_frames])
+            np.testing.assert_allclose(iq.coords["time"].values, expected_times)
 
+    def test_default_origin_is_probe_centered_at_the_surface(
+        self, synthetic_autc_session: Path, tmp_path
+    ) -> None:
+        """Without `origin`, the grid is centered laterally, half a voxel deep."""
+        output_path = tmp_path / "output.zarr"
+
+        convert_autc_dats_to_zarr(
+            synthetic_autc_session, output_path, spacing=_SPACING, show_progress=False
+        )
+
+        with cf.io.load(output_path) as iq:
+            # Four lateral voxels 2 mm apart straddle zero; the first 4 mm deep voxel
+            # is centered 2 mm below the probe surface.
+            assert iq.vd.origin == {"z": 0.0, "y": 2.0, "x": -3.0}
+
+    def test_existing_output_is_replaced_only_with_overwrite(
+        self, synthetic_autc_session: Path, synthetic_autc_iq: np.ndarray, tmp_path
+    ) -> None:
+        """An existing store is refused by default and replaced with `overwrite`."""
+        output_path = tmp_path / "output.zarr"
+        convert_autc_dats_to_zarr(
+            synthetic_autc_session, output_path, spacing=_SPACING, show_progress=False
+        )
+
+        with pytest.raises(FileExistsError):
+            convert_autc_dats_to_zarr(
+                synthetic_autc_session,
+                output_path,
+                spacing=_SPACING,
+                show_progress=False,
+            )
         convert_autc_dats_to_zarr(
             synthetic_autc_session,
             output_path,
-            spacing=(0.4, 4.0, 20.0 / 3.0),
+            spacing=_SPACING,
+            skip_last_blocks=2,
             overwrite=True,
             show_progress=False,
         )
 
-        second_shape = cast(
-            zarr.Array, zarr.open_group(output_path, mode="r")["iq"]
-        ).shape
-        assert first_shape == second_shape
+        with cf.io.load(output_path) as iq:
+            np.testing.assert_array_equal(iq.values, synthetic_autc_iq[:6])
 
-    def test_block_times_without_frequency_error(
-        self, synthetic_autc_session, tmp_path
-    ):
-        """Raise `ValueError` when `block_times` provided without `compound_sampling_frequency`."""
-        output_path = tmp_path / "output.zarr"
+    @pytest.mark.parametrize(
+        ("kwargs", "message"),
+        [
+            (
+                {"block_times": [0.0, 1.0, 2.0, 3.0]},
+                "compound_sampling_frequency is required when block_times is provided",
+            ),
+            (
+                {"block_times": [0.0, 1.0], "compound_sampling_frequency": 500.0},
+                "block_times length \\(2\\) does not match",
+            ),
+            ({"spacing": (0.4, 4.0)}, "spacing must have length 3"),
+            ({"origin": (0.0, 0.0)}, "origin must have length 3"),
+            # The session holds four blocks.
+            ({"skip_first_blocks": 2, "skip_last_blocks": 2}, "Cannot skip 4 blocks"),
+        ],
+    )
+    def test_invalid_arguments_raise(
+        self,
+        synthetic_autc_session: Path,
+        tmp_path,
+        kwargs: dict[str, Any],
+        message: str,
+    ) -> None:
+        """Inconsistent timing, geometry, or skip arguments are rejected."""
+        arguments: dict[str, Any] = {
+            "spacing": _SPACING,
+            "show_progress": False,
+            **kwargs,
+        }
 
-        with pytest.raises(
-            ValueError,
-            match="compound_sampling_frequency is required when block_times is provided",
-        ):
+        with pytest.raises(ValueError, match=message):
             convert_autc_dats_to_zarr(
-                synthetic_autc_session,
-                output_path,
-                spacing=(0.4, 4.0, 20.0 / 3.0),
-                block_times=[0.0, 1.0, 2.0],
-                show_progress=False,
+                synthetic_autc_session, tmp_path / "output.zarr", **arguments
             )
 
-    def test_spacing_wrong_length_error(self, synthetic_autc_session, tmp_path):
-        """Raise `ValueError` when `spacing` does not have length 3."""
+    def test_zarr_kwargs_handled_by_parameters_are_overridden_with_warning(
+        self, synthetic_autc_session: Path, tmp_path
+    ) -> None:
+        """A `zarr_kwargs` key the function controls is reported and ignored."""
         output_path = tmp_path / "output.zarr"
 
-        with pytest.raises(ValueError, match="spacing must have length 3"):
-            convert_autc_dats_to_zarr(
+        with pytest.warns(UserWarning, match="zarr_kwargs contains keys that are"):
+            group = convert_autc_dats_to_zarr(
                 synthetic_autc_session,
                 output_path,
-                spacing=(0.4, 4.0),
-                show_progress=False,
-            )
-
-    def test_origin_wrong_length_error(self, synthetic_autc_session, tmp_path):
-        """Raise `ValueError` when `origin` does not have length 3."""
-        output_path = tmp_path / "output.zarr"
-
-        with pytest.raises(ValueError, match="origin must have length 3"):
-            convert_autc_dats_to_zarr(
-                synthetic_autc_session,
-                output_path,
-                spacing=(0.4, 4.0, 20.0 / 3.0),
-                origin=(0.0, 0.0),
-                show_progress=False,
-            )
-
-    def test_zarr_kwargs_override_warning(
-        self, synthetic_autc_session, tmp_path, caplog
-    ):
-        """Warn when `zarr_kwargs` contains keys that are handled by function parameters."""
-        output_path = tmp_path / "output.zarr"
-
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            convert_autc_dats_to_zarr(
-                synthetic_autc_session,
-                output_path,
-                spacing=(0.4, 4.0, 20.0 / 3.0),
+                spacing=_SPACING,
                 zarr_kwargs={"shape": (10, 6, 1, 4)},
                 show_progress=False,
             )
 
-            assert any(
-                "zarr_kwargs contains keys that are handled" in str(warning)
-                for warning in w
-            )
+        iq_array = group["iq"]
+        assert isinstance(iq_array, zarr.Array)
+        assert iq_array.shape == (12, 1, 6, 4)
 
-    def test_with_sharding(self, synthetic_autc_session, tmp_path):
-        """Test conversion with Zarr sharding enabled.
-
-        Verifies that sharding configuration produces valid output and that shard files
-        are created on disk.
-        """
+    def test_chunks_per_shard_enables_sharding(
+        self, synthetic_autc_session: Path, synthetic_autc_iq: np.ndarray, tmp_path
+    ) -> None:
+        """Shards bundle whole chunks along time and the data still reloads intact."""
         output_path = tmp_path / "output.zarr"
 
         convert_autc_dats_to_zarr(
             synthetic_autc_session,
             output_path,
-            spacing=(0.4, 4.0, 20.0 / 3.0),
-            origin=(0.0, 0.0, -10.0),
+            spacing=_SPACING,
             frames_per_chunk=3,
             chunks_per_shard=2,
             show_progress=False,
         )
 
-        assert output_path.exists()
-
-        with xr.open_zarr(output_path) as ds:
-            assert "iq" in ds
-            assert ds["iq"].shape[0] == 12
-            assert ds["iq"].dtype == np.complex64
-            assert np.all(np.isfinite(ds["iq"].values))
-
-        zarr_group = zarr.open_group(output_path, mode="r")
-        iq_array = zarr_group["iq"]
+        iq_array = zarr.open_group(output_path, mode="r")["iq"]
         assert isinstance(iq_array, zarr.Array)
+        assert iq_array.chunks == (3, 1, 6, 4)
         assert iq_array.shards == (6, 1, 6, 4)
+        with cf.io.load(output_path) as iq:
+            np.testing.assert_array_equal(iq.values, synthetic_autc_iq)
 
-    def test_cleanup_on_error(self, synthetic_autc_session, tmp_path):
-        """Test that incomplete zarr store is cleaned up on error.
-
-        Verifies that if an exception occurs during conversion, the incomplete
-        zarr store is removed to avoid leaving corrupted data on disk.
-        """
+    def test_incomplete_store_is_removed_on_error(
+        self, synthetic_autc_session: Path, tmp_path
+    ) -> None:
+        """A failure while writing leaves no partial store behind."""
         output_path = tmp_path / "output.zarr"
 
-        mock_array = MagicMock()
-        mock_array.__setitem__ = MagicMock(
-            side_effect=Exception("Simulated error during conversion")
-        )
-
-        class MockZarrGroup:
-            def __init__(self, real_group):
-                self._real_group = real_group
-
-            def create_array(self, name, **kwargs):
-                if name == "iq":
-                    return mock_array
-                return self._real_group.create_array(name, **kwargs)
-
-            def __getitem__(self, key):
-                return self._real_group[key]
-
-            def __getattr__(self, name):
-                return getattr(self._real_group, name)
-
-        original_open_group = zarr.open_group
-
-        def mock_open_group(*args, **kwargs):
-            real_group = original_open_group(*args, **kwargs)
-            return MockZarrGroup(real_group)
-
-        with patch("confusius.io.autc.zarr.open_group", side_effect=mock_open_group):
-            with pytest.raises(Exception, match="Simulated error during conversion"):
-                convert_autc_dats_to_zarr(
-                    synthetic_autc_session,
-                    output_path,
-                    spacing=(0.4, 4.0, 20.0 / 3.0),
-                    origin=(0.0, 0.0, -10.0),
-                    show_progress=False,
-                )
-
-        assert not output_path.exists()
-
-    def test_time_from_sampling_frequency(self, synthetic_autc_session, tmp_path):
-        """Test time coordinate computed from compound_sampling_frequency (no block_times).
-
-        When block_times is not provided, time should be computed as:
-        time[i] = i / compound_sampling_frequency
-        """
-        output_path = tmp_path / "output.zarr"
-
-        convert_autc_dats_to_zarr(
-            synthetic_autc_session,
-            output_path,
-            spacing=(0.4, 4.0, 20.0 / 3.0),
-            origin=(0.0, 0.0, -10.0),
-            compound_sampling_frequency=1000.0,
-            show_progress=False,
-        )
-
-        assert output_path.exists()
-
-        with xr.open_zarr(output_path) as ds:
-            assert "time" in ds.coords
-
-            expected_times = np.arange(12) / 1000.0
-            np.testing.assert_allclose(ds["time"].values, expected_times)
-
-    def test_skip_first_blocks(self, synthetic_autc_session, tmp_path):
-        """Test skipping the first blocks during conversion.
-
-        Verifies that skip_first_blocks correctly removes blocks from the beginning
-        and that time coordinates are properly adjusted.
-        """
-        output_path = tmp_path / "output.zarr"
-
-        convert_autc_dats_to_zarr(
-            synthetic_autc_session,
-            output_path,
-            spacing=(0.4, 4.0, 20.0 / 3.0),
-            origin=(0.0, 0.0, -10.0),
-            compound_sampling_frequency=500.0,
-            skip_first_blocks=1,
-            show_progress=False,
-        )
-
-        assert output_path.exists()
-
-        with xr.open_zarr(output_path) as ds:
-            assert "iq" in ds
-            # Original: 4 blocks * 3 frames = 12, after skipping 1 block = 9 frames.
-            assert ds["iq"].shape[0] == 9
-
-            # Data should start from block 2 (values 101+101j).
-            iq = ds["iq"].values
-            np.testing.assert_allclose(iq[0, 0, 0, 0], 101 + 101j)
-
-            # Time should still be continuous (frames 3-11).
-            expected_times = np.arange(3, 12) / 500.0
-            np.testing.assert_allclose(ds["time"].values, expected_times)
-
-    def test_skip_last_blocks(self, synthetic_autc_session, tmp_path):
-        """Test skipping the last blocks during conversion.
-
-        Verifies that skip_last_blocks correctly removes blocks from the end
-        and that time coordinates are properly adjusted.
-        """
-        output_path = tmp_path / "output.zarr"
-
-        convert_autc_dats_to_zarr(
-            synthetic_autc_session,
-            output_path,
-            spacing=(0.4, 4.0, 20.0 / 3.0),
-            origin=(0.0, 0.0, -10.0),
-            compound_sampling_frequency=500.0,
-            skip_last_blocks=1,
-            show_progress=False,
-        )
-
-        assert output_path.exists()
-
-        with xr.open_zarr(output_path) as ds:
-            assert "iq" in ds
-            # Original: 4 blocks * 3 frames = 12, after skipping 1 block = 9 frames.
-            assert ds["iq"].shape[0] == 9
-
-            # Data should be from first 3 blocks (values 1+1j).
-            iq = ds["iq"].values
-            np.testing.assert_allclose(iq[0, 0, 0, 0], 1 + 1j)
-
-            # Time should be normal starting from 0.
-            expected_times = np.arange(9) / 500.0
-            np.testing.assert_allclose(ds["time"].values, expected_times)
-
-    def test_skip_both_first_and_last(self, synthetic_autc_session, tmp_path):
-        """Test skipping both first and last blocks with block_times."""
-        output_path = tmp_path / "output.zarr"
-
-        # block_times for retained blocks only (2 middle blocks).
-        block_times = np.array([1.0, 2.0])
-
-        convert_autc_dats_to_zarr(
-            synthetic_autc_session,
-            output_path,
-            spacing=(0.4, 4.0, 20.0 / 3.0),
-            origin=(0.0, 0.0, -10.0),
-            compound_sampling_frequency=500.0,
-            block_times=block_times,
-            skip_first_blocks=1,
-            skip_last_blocks=1,
-            show_progress=False,
-        )
-
-        assert output_path.exists()
-
-        with xr.open_zarr(output_path) as ds:
-            assert "iq" in ds
-            # Original: 4 blocks * 3 frames = 12, after skipping 2 blocks = 6 frames.
-            assert ds["iq"].shape[0] == 6
-
-            # Time should use the provided block_times directly.
-            expected_times = np.array([1.0, 1.002, 1.004, 2.0, 2.002, 2.004])
-            np.testing.assert_allclose(ds["time"].values, expected_times, rtol=1e-5)
-
-    def test_skip_blocks_error(self, synthetic_autc_session, tmp_path):
-        """Test error when trying to skip too many blocks."""
-        output_path = tmp_path / "output.zarr"
-
-        with pytest.raises(ValueError, match="Cannot skip"):
+        with (
+            patch(
+                "confusius.io.autc.zarr.consolidate_metadata",
+                side_effect=RuntimeError("Simulated failure"),
+            ),
+            pytest.raises(RuntimeError, match="Simulated failure"),
+        ):
             convert_autc_dats_to_zarr(
                 synthetic_autc_session,
                 output_path,
-                spacing=(0.4, 4.0, 20.0 / 3.0),
-                skip_first_blocks=2,
-                skip_last_blocks=2,  # Would skip all 4 blocks.
+                spacing=_SPACING,
                 show_progress=False,
             )
+
+        assert not output_path.exists()
