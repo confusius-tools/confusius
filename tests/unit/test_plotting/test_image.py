@@ -1617,6 +1617,34 @@ class TestRoiHover:
             "; roi_labels=3 (motor)"
         )
 
+    @pytest.mark.parametrize("fill", [np.nan, np.inf])
+    def test_hover_skips_nonfinite_labels(
+        self, sample_roi_labels, matplotlib_pyplot, fill
+    ):
+        """Non-finite label samples drop the labels segment instead of raising.
+
+        Regression test for #485: hovering a background voxel of a mask filled with
+        NaN/inf made `int(sample)` raise.
+        """
+        labels = sample_roi_labels.where(sample_roi_labels != 0, fill)
+        roi_labels = {3: "motor", 7: "somatosensory", 42: "visual"}
+        z = float(_world_coord_1d(labels, "z")[0])
+        plotter = plot_contours(
+            labels, slice_mode="z", slice_coords=[z], roi_labels=roi_labels
+        )
+        ax = _axes(plotter).flat[0]
+
+        bg_x = float(_world_coord_1d(labels, "x")[-1])
+        bg_y = float(_world_coord_1d(labels, "y")[-1])
+        self._fire_motion(ax, bg_x, bg_y)
+        assert ax.format_coord(bg_x, bg_y) == f"x={bg_x:.3g}, y={bg_y:.3g}"
+
+        # Labelled voxels still report their ROI.
+        x = float(_world_coord_1d(labels, "x")[1])
+        y = float(_world_coord_1d(labels, "y")[1])
+        self._fire_motion(ax, x, y)
+        assert ax.format_coord(x, y) == f"x={x:.3g}, y={y:.3g}; roi_labels=3 (motor)"
+
     def test_hover_survives_plotter_gc(self, sample_roi_labels, matplotlib_pyplot):
         """Hover stays wired up after the returned plotter is dropped and GC'd.
 
@@ -1970,6 +1998,44 @@ class TestPlotCarpet:
 
         npt.assert_array_equal(np.asarray(ax.collections[0].get_array()), data.values.T)
         assert ax.get_ylabel() == "Voxels"
+
+    def test_plot_carpet_decimation_keeps_one_frame_spikes(self, matplotlib_pyplot):
+        """Decimation keeps each block's signed peak, so one-frame spikes stay visible.
+
+        With 10 frames and a threshold of 4, frames are reduced in blocks of 4
+        (`[0, 4)`, `[4, 8)`, and the partial block `[8, 10)`). Striding would keep only
+        frames 0, 4, and 8 and drop both spikes.
+        """
+        rng = np.random.default_rng(0)
+        values = rng.uniform(0.1, 1.0, size=(10, 3))
+        values[5, 0] = -10.0
+        values[9, 1] = 7.0
+        data = xr.DataArray(
+            values,
+            dims=("time", "space"),
+            coords={"time": np.arange(10.0), "space": np.arange(3)},
+        )
+
+        from matplotlib.collections import QuadMesh
+
+        _, ax = plot_carpet(data, standardize=False, decimation_threshold=4)
+
+        quadmesh = ax.collections[0]
+        assert isinstance(quadmesh, QuadMesh)
+        expected = np.stack(
+            [
+                values[start : start + 4][
+                    np.abs(values[start : start + 4]).argmax(axis=0), np.arange(3)
+                ]
+                for start in (0, 4, 8)
+            ]
+        ).T
+        np.testing.assert_array_equal(np.asarray(quadmesh.get_array()), expected)
+        assert expected[0, 1] == -10.0
+        assert expected[1, 2] == 7.0
+        # Blocks are centered on their mean time, so cell edges match frame edges.
+        x_edges = np.asarray(quadmesh.get_coordinates())[0, :, 0]
+        np.testing.assert_allclose(x_edges[:3], [-0.5, 3.5, 7.0])
 
     def test_fontsize_scales_carpet_text_elements(self, matplotlib_pyplot):
         """plot_carpet scales title, label, tick, and colorbar text from fontsize."""

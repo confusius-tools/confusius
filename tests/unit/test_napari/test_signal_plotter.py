@@ -78,7 +78,7 @@ def _get_cursor_x(plotter):
     Parameters
     ----------
     plotter : SignalPlotter
-        Plotter widget with the x-axis cursor enabled.
+        Plotter widget.
 
     Returns
     -------
@@ -501,14 +501,10 @@ class TestXaxisCursor:
         clamped to the sampled range, so it stays in sync with the time overlay.
         """
         hover(fusi_layer.data_to_world((0, 1, 2, 3)))
-        plotter.set_show_cursor(True)
 
         for world in (11.2, 99.0):
             plotter.set_xaxis_cursor(world)
             qtbot.waitUntil(lambda world=world: _get_cursor_x(plotter) == world)
-
-        plotter.set_show_cursor(False)
-        assert len(_get_axes(plotter).lines) == 1
 
     def test_cursor_snaps_to_category_on_categorical_axis(
         self, viewer, plotter, hover, qtbot, component_maps
@@ -517,7 +513,6 @@ class TestXaxisCursor:
         _add_scan(viewer, component_maps, "maps")
         plotter.set_xaxis_dim("component")
         hover((0, 1, 1, 1))
-        plotter.set_show_cursor(True)
 
         plotter.set_xaxis_cursor(1.0)
 
@@ -525,10 +520,9 @@ class TestXaxisCursor:
 
     def test_cursor_is_drawn_on_a_stored_only_plot(self, plotter, import_csv):
         """The cursor also shows when only stored signals are plotted."""
-        import_csv("time,baseline\n0,1.0\n1,2.0\n2,3.0\n")
         plotter.set_xaxis_cursor(1.5)
 
-        plotter.set_show_cursor(True)
+        import_csv("time,baseline\n0,1.0\n1,2.0\n2,3.0\n")
 
         assert _get_cursor_x(plotter) == pytest.approx(1.5)
 

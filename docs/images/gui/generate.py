@@ -1226,7 +1226,6 @@ try:
     plotter9.set_labels_layer(labels9)
     plotter9.set_ref_layers([fusi9])
     plotter9._cursor_world = rearing_onset
-    plotter9.set_show_cursor(True)
     plotter9._update_plot_from_labels()
 
     # Select the fUSI so events and the overlay read its true time coordinate, then
@@ -1298,7 +1297,6 @@ try:
         plotter9._cursor_world = t
         # Re-render the labels-mode plot so the cursor line moves to the new time
         # (the video viewer follows the same time).
-        plotter9.set_show_cursor(True)
         plotter9._update_plot_from_labels()
         widget9._time_overlay.update()
         get_qapp().processEvents()
