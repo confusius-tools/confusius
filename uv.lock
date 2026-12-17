@@ -7,12 +7,12 @@ resolution-markers = [
     "(python_full_version >= '3.14' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.14' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32')",
     "python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
     "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version < '3.13' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version < '3.13' and sys_platform == 'emscripten'",
     "(python_full_version == '3.13.*' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.13.*' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32')",
+    "python_full_version < '3.13' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
+    "python_full_version < '3.13' and sys_platform == 'emscripten'",
     "(python_full_version < '3.13' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version < '3.13' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32')",
 ]
 conflicts = [[
@@ -734,7 +734,7 @@ requires-dist = [
     { name = "scikit-learn", specifier = ">=1.5.0" },
     { name = "scipy", specifier = ">=1.16.3" },
     { name = "simpleitk", specifier = ">=2.5.3" },
-    { name = "voxeldata", extras = ["all"], specifier = ">=0.0.18" },
+    { name = "voxeldata", extras = ["all"], specifier = ">=0.0.19" },
     { name = "xarray", marker = "python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'", specifier = ">=2026.9.0" },
     { name = "xarray", extras = ["accel"], marker = "python_full_version < '3.14' or platform_machine != 'x86_64' or sys_platform != 'darwin'", specifier = ">=2026.9.0" },
     { name = "yarl", specifier = ">=1.18.0" },
@@ -909,14 +909,14 @@ resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
     "(python_full_version >= '3.14' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.14' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32')",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version < '3.13' and sys_platform == 'emscripten'",
     "(python_full_version == '3.13.*' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.13.*' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32')",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
+    "python_full_version < '3.13' and sys_platform == 'emscripten'",
     "(python_full_version < '3.13' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version < '3.13' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32')",
 ]
 dependencies = [
-    { name = "cuda-pathfinder", marker = "(python_full_version < '3.14' and extra == 'group-9-confusius-cuda12') or (platform_machine != 'x86_64' and extra == 'group-9-confusius-cuda12') or (sys_platform != 'darwin' and extra == 'group-9-confusius-cuda12') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
+    { name = "cuda-pathfinder", marker = "(platform_machine != 'x86_64' and extra == 'group-9-confusius-cuda12') or (sys_platform != 'darwin' and extra == 'group-9-confusius-cuda12') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e6/07/6ed9adde0d91573e4397a597ca6ebc0cbb5ce7afab7ba857e8e99db87629/cuda_bindings-12.9.11-cp312-cp312-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:2188d81b9c3a495691503bc527e018419a9c7ed8b822b2c02d2e0721da55348c", size = 5382870, upload-time = "2026-11-20T16:52:28.367Z" },
@@ -942,14 +942,14 @@ resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
     "(python_full_version >= '3.14' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.14' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32')",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version < '3.13' and sys_platform == 'emscripten'",
     "(python_full_version == '3.13.*' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.13.*' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32')",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
+    "python_full_version < '3.13' and sys_platform == 'emscripten'",
     "(python_full_version < '3.13' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version < '3.13' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32')",
 ]
 dependencies = [
-    { name = "cuda-pathfinder", marker = "(python_full_version < '3.14' and extra == 'group-9-confusius-cuda13') or (platform_machine != 'x86_64' and extra == 'group-9-confusius-cuda13') or (sys_platform != 'darwin' and extra == 'group-9-confusius-cuda13') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
+    { name = "cuda-pathfinder", marker = "(platform_machine != 'x86_64' and extra == 'group-9-confusius-cuda13') or (sys_platform != 'darwin' and extra == 'group-9-confusius-cuda13') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/03/ed/cebf3832661094e57804f4bb98cccbf756978a12d748f02dacb03f79f786/cuda_bindings-13.5.1-cp312-cp312-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:956b02834f51bbc18149f1b064ec494027bd30af164cbedcb2f836958ef36ddc", size = 7340228, upload-time = "2026-12-08T01:03:26.951Z" },
@@ -975,9 +975,8 @@ name = "cuda-core"
 version = "1.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cuda-pathfinder", marker = "python_full_version < '3.14' or platform_machine != 'x86_64' or sys_platform != 'darwin'" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin' and extra == 'group-9-confusius-cuda12') or (python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin' and extra == 'group-9-confusius-cuda13') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'x86_64' and extra == 'group-9-confusius-cuda12') or (platform_machine != 'x86_64' and extra == 'group-9-confusius-cuda13') or (sys_platform != 'darwin' and extra == 'group-9-confusius-cuda12') or (sys_platform != 'darwin' and extra == 'group-9-confusius-cuda13') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
+    { name = "cuda-pathfinder", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/7b/8e/81b302f48180519ca8b095ac31c79a00508f4c7f1b27b4eb005e95055f96/cuda_core-1.3.1-cp312-cp312-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:7461cd981e1ac4f942f15560a79f74a1320957e3d052a499fa931a662826d643", size = 6780842, upload-time = "2026-11-18T21:36:25.233Z" },
@@ -1000,10 +999,10 @@ wheels = [
 
 [package.optional-dependencies]
 minimal-sysctk12 = [
-    { name = "cuda-bindings", version = "12.9.11", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14' or platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "cuda-bindings", version = "12.9.11", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
 ]
 minimal-sysctk13 = [
-    { name = "cuda-bindings", version = "13.5.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14' or platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "cuda-bindings", version = "13.5.1", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
 ]
 
 [[package]]
@@ -1019,12 +1018,11 @@ name = "cupy-cuda12x"
 version = "14.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cuda-bindings", version = "12.9.11", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14' or platform_machine != 'x86_64' or sys_platform != 'darwin'" },
-    { name = "cuda-core", extra = ["minimal-sysctk12"], marker = "(python_full_version < '3.14' and extra == 'group-9-confusius-cuda12') or (platform_machine != 'x86_64' and extra == 'group-9-confusius-cuda12') or (sys_platform != 'darwin' and extra == 'group-9-confusius-cuda12') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
-    { name = "cuda-pathfinder", marker = "python_full_version < '3.14' or platform_machine != 'x86_64' or sys_platform != 'darwin'" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin' and extra == 'group-9-confusius-cuda12') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'x86_64' and extra == 'group-9-confusius-cuda12') or (sys_platform != 'darwin' and extra == 'group-9-confusius-cuda12') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
-    { name = "nvmath-python", marker = "python_full_version < '3.14' or platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "cuda-bindings", version = "12.9.11", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "cuda-core", extra = ["minimal-sysctk12"], marker = "(platform_machine != 'x86_64' and extra == 'group-9-confusius-cuda12') or (sys_platform != 'darwin' and extra == 'group-9-confusius-cuda12') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
+    { name = "cuda-pathfinder", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "nvmath-python", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d5/52/9a4a07cc9ef4a3069b71250bde21016f866e40f7e398db1693e3c096071e/cupy_cuda12x-14.3.0-cp312-cp312-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:25220ea985559999d3495c411e34cf95654cdf54ec9c787c088fd4bbf80171d3", size = 181392171, upload-time = "2026-12-17T13:30:41.194Z" },
@@ -1046,12 +1044,11 @@ name = "cupy-cuda13x"
 version = "14.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cuda-bindings", version = "13.5.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14' or platform_machine != 'x86_64' or sys_platform != 'darwin'" },
-    { name = "cuda-core", extra = ["minimal-sysctk13"], marker = "(python_full_version < '3.14' and extra == 'group-9-confusius-cuda13') or (platform_machine != 'x86_64' and extra == 'group-9-confusius-cuda13') or (sys_platform != 'darwin' and extra == 'group-9-confusius-cuda13') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
-    { name = "cuda-pathfinder", marker = "python_full_version < '3.14' or platform_machine != 'x86_64' or sys_platform != 'darwin'" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin' and extra == 'group-9-confusius-cuda13') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'x86_64' and extra == 'group-9-confusius-cuda13') or (sys_platform != 'darwin' and extra == 'group-9-confusius-cuda13') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
-    { name = "nvmath-python", marker = "python_full_version < '3.14' or platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "cuda-bindings", version = "13.5.1", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "cuda-core", extra = ["minimal-sysctk13"], marker = "(platform_machine != 'x86_64' and extra == 'group-9-confusius-cuda13') or (sys_platform != 'darwin' and extra == 'group-9-confusius-cuda13') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
+    { name = "cuda-pathfinder", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "nvmath-python", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/60/27/500b8a998fb0e4e6ac683b0e2cf95398ac72410a3cf695f31885ed9db360/cupy_cuda13x-14.3.0-cp312-cp312-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:1adabc9d5b9af1c5ff4f28d0cac76716adb1ba4bd08c279aac4d9cf610b6df66", size = 92393842, upload-time = "2026-12-17T13:33:09.688Z" },
@@ -2004,10 +2001,10 @@ resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
     "(python_full_version >= '3.14' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.14' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32')",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version < '3.13' and sys_platform == 'emscripten'",
     "(python_full_version == '3.13.*' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.13.*' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32')",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
+    "python_full_version < '3.13' and sys_platform == 'emscripten'",
     "(python_full_version < '3.13' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version < '3.13' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32')",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/dc/a0/acc8ffcd5bdc63df0097e22c719bfcd61b604358343089313a8aebbb24ab/llvmlite-0.48.0.tar.gz", hash = "sha256:543b19f9ef8f3c7c60d1468191e4ee1b1537bf9f8a3d56f64c0ddd98de92edd2", size = 184016, upload-time = "2026-07-02T20:20:05.308Z" }
@@ -2947,10 +2944,10 @@ resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
     "(python_full_version >= '3.14' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.14' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32')",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version < '3.13' and sys_platform == 'emscripten'",
     "(python_full_version == '3.13.*' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.13.*' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32')",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
+    "python_full_version < '3.13' and sys_platform == 'emscripten'",
     "(python_full_version < '3.13' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version < '3.13' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32')",
 ]
 dependencies = [
@@ -3052,10 +3049,10 @@ resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
     "(python_full_version >= '3.14' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.14' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32')",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version < '3.13' and sys_platform == 'emscripten'",
     "(python_full_version == '3.13.*' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version == '3.13.*' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32')",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
+    "python_full_version < '3.13' and sys_platform == 'emscripten'",
     "(python_full_version < '3.13' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version < '3.13' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32')",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/d0/ad/fed0499ce6a338d2a03ebae59cd15093910c8875328855781952abf6c2fe/numpy-2.4.6.tar.gz", hash = "sha256:f3a3570c4a2a16746ac2c31a7c7c7b0c186b95ce902e33db6f28094ed7387dda", size = 20735807, upload-time = "2026-05-18T23:37:14.07Z" }
@@ -3145,12 +3142,11 @@ name = "nvmath-python"
 version = "1.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cuda-bindings", version = "12.9.11", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.14' and extra == 'group-9-confusius-cuda12') or (platform_machine != 'x86_64' and extra == 'group-9-confusius-cuda12') or (sys_platform != 'darwin' and extra == 'group-9-confusius-cuda12') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
-    { name = "cuda-bindings", version = "13.5.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.14' and extra == 'group-9-confusius-cuda13') or (platform_machine != 'x86_64' and extra == 'group-9-confusius-cuda13') or (sys_platform != 'darwin' and extra == 'group-9-confusius-cuda13') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
-    { name = "cuda-core", marker = "python_full_version < '3.14' or platform_machine != 'x86_64' or sys_platform != 'darwin'" },
-    { name = "cuda-pathfinder", marker = "python_full_version < '3.14' or platform_machine != 'x86_64' or sys_platform != 'darwin'" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin' and extra == 'group-9-confusius-cuda12') or (python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin' and extra == 'group-9-confusius-cuda13') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'x86_64' and extra == 'group-9-confusius-cuda12') or (platform_machine != 'x86_64' and extra == 'group-9-confusius-cuda13') or (sys_platform != 'darwin' and extra == 'group-9-confusius-cuda12') or (sys_platform != 'darwin' and extra == 'group-9-confusius-cuda13') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
+    { name = "cuda-bindings", version = "12.9.11", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'x86_64' and extra == 'group-9-confusius-cuda12') or (sys_platform != 'darwin' and extra == 'group-9-confusius-cuda12') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
+    { name = "cuda-bindings", version = "13.5.1", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'x86_64' and extra == 'group-9-confusius-cuda13') or (sys_platform != 'darwin' and extra == 'group-9-confusius-cuda13') or (extra == 'group-9-confusius-cuda12' and extra == 'group-9-confusius-cuda13')" },
+    { name = "cuda-core", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "cuda-pathfinder", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/5f/76/d8dbd1eda1da26f470c06ca852f171c899c584dffad0b407bc113684f453/nvmath_python-1.1.0-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:1dbd67318cf2865257b1c598c6f0137a52fcc898b447a5e4ddd55538a905f1d0", size = 5826401, upload-time = "2026-12-09T15:05:09.38Z" },
@@ -4984,7 +4980,7 @@ wheels = [
 
 [[package]]
 name = "voxeldata"
-version = "0.0.18"
+version = "0.0.19"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
@@ -4992,9 +4988,9 @@ dependencies = [
     { name = "pandas" },
     { name = "xarray" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/89/5b/34911ad3905c5b0847414d7a0920ee9e5d140950268ff5f8f710fc8c43e7/voxeldata-0.0.18.tar.gz", hash = "sha256:4c67bc554b1218edd09f6815591b7b01cb9d403b940b7f9c87a28fd98b2b02e5", size = 70261, upload-time = "2026-12-15T21:18:04.901Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4f/30/76d19beedf03eb3a884570f70fdb60c5b907646eee46f725f5c3b0b89fd2/voxeldata-0.0.19.tar.gz", hash = "sha256:02a992e1a6f789bfdfd1ac817b21ea92567e46ec1247adae36c15000628860d9", size = 71970, upload-time = "2026-12-17T18:48:52.945Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/74/41/c42019c3506ce05241f894e8ebbb0dba3dbb49f70876bc0d5184743fafdd/voxeldata-0.0.18-py3-none-any.whl", hash = "sha256:959eeca30c5e9e04f9ecd339f9e2c43f1c172ea23b4b03f430600a1cfdf1214d", size = 78783, upload-time = "2026-12-15T21:18:03.776Z" },
+    { url = "https://files.pythonhosted.org/packages/82/c7/577b225ec308737c2aa44a790792ffb0078425e88f5ef7e6c5494842b076/voxeldata-0.0.19-py3-none-any.whl", hash = "sha256:91190b33c32c203087fefe3575b4609e3ccf55e4d773fdf2075fbd1cf143fe3f", size = 80540, upload-time = "2026-12-17T18:48:51.943Z" },
 ]
 
 [package.optional-dependencies]
