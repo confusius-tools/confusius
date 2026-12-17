@@ -151,12 +151,12 @@ Current development version for the next ConfUSIus release.
   computations stay on the GPU; functions built on SciPy, scikit-learn, Matplotlib, or
   napari copy what they need to the host. See the new [GPU
   Processing](user-guide/gpu.md) guide for what runs where
-  ([#TODO](https://github.com/confusius-tools/confusius/pull/TODO)).
+  ([#661](https://github.com/confusius-tools/confusius/pull/661)).
 - [`compute_compcor_confounds`][confusius.signal.compute_compcor_confounds] gives each
   component a deterministic sign, its largest-magnitude entry being positive, so
   results agree across machines and array backends. Components may change sign
   compared with earlier versions, which does not affect confound regression
-  ([#TODO](https://github.com/confusius-tools/confusius/pull/TODO)).
+  ([#661](https://github.com/confusius-tools/confusius/pull/661)).
 
 ### :bug: Fixes
 
