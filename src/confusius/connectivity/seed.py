@@ -449,13 +449,10 @@ def _compute_correlation_maps(
     data_norm = np.sqrt((data_c**2).sum("time"))  # (*spatial_dims,)
     seeds_norm = np.sqrt((seeds_c**2).sum("time"))  # (region,)
 
-    # `xr.where(cond, x, y)` only restores coordinate attrs from `x`, not `y` (see
-    # xarray.computation.computation.where): `x` must be the real VoxelData array,
-    # not the scalar fill value, or the result loses e.g. world-coordinate `units`.
-    r = xr.where(
-        data_norm * seeds_norm != 0,
-        numerator / (data_norm * seeds_norm),
-        0.0,
-    )
+    # A zero norm means an all-zero centered series, hence a zero numerator: dividing
+    # by one there gives r = 0 without a scalar fill, which Dask arrays of CuPy chunks
+    # reject in `xr.where`.
+    denominator = data_norm * seeds_norm
+    r = numerator / (denominator + (denominator == 0))
 
     return r.transpose("region", *spatial_dims)

@@ -17,6 +17,7 @@ from sklearn.base import BaseEstimator, clone
 from sklearn.covariance import LedoitWolf
 from sklearn.utils.validation import check_is_fitted
 
+from confusius._utils.backends import to_numpy
 from confusius._utils.stack import find_stack_level
 from confusius.validation import validate_time_series
 
@@ -514,7 +515,8 @@ class ConnectivityMatrix(BaseEstimator):
         arrays = []
         for s in subjects:
             feat_dim = next(d for d in s.dims if d != "time")
-            arrays.append(s.transpose("time", feat_dim).values)
+            # Signals tables are small, and scikit-learn estimators need NumPy.
+            arrays.append(to_numpy(s.transpose("time", feat_dim).data))
         return arrays
 
     def _compute_covariances(self, arrays: list[npt.NDArray]) -> list[npt.NDArray]:

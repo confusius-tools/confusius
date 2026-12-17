@@ -1,34 +1,30 @@
 """Detrending functions for signal preprocessing."""
 
-import numpy as np
-import scipy.signal
 import xarray as xr
 
+from confusius._utils.backends import get_array_modules
 from confusius.validation import validate_time_series
 
 
 def _polynomial_detrend_wrapper(data, axis, order):
     """Wrapper for polynomial detrending that works with xr.apply_ufunc."""
+    xp, _ = get_array_modules(data)
     if axis != 0:
-        data = np.moveaxis(data, axis, 0)
+        data = xp.moveaxis(data, axis, 0)
 
     n_timepoints = data.shape[0]
-    time_vals = np.arange(n_timepoints)
+    time_vals = xp.arange(n_timepoints)
 
-    if data.ndim > 2:
-        original_shape = data.shape
-        data_2d = data.reshape(n_timepoints, -1)
-        poly_coeffs = np.polyfit(time_vals, data_2d, order)
-        poly_trend = np.polyval(poly_coeffs, time_vals[:, np.newaxis])
-        poly_trend = poly_trend.reshape(original_shape)
-    else:
-        poly_coeffs = np.polyfit(time_vals, data, order)
-        poly_trend = np.polyval(poly_coeffs, time_vals[:, np.newaxis])
+    data_2d = data.reshape(n_timepoints, -1)
+    poly_coeffs = xp.polyfit(time_vals, data_2d, order)
+    # A Vandermonde product evaluates every column's polynomial at once; CuPy's polyval
+    # takes only one set of coefficients.
+    poly_trend = (xp.vander(time_vals, order + 1) @ poly_coeffs).reshape(data.shape)
 
     result = data - poly_trend
 
     if axis != 0:
-        result = np.moveaxis(result, 0, axis)
+        result = xp.moveaxis(result, 0, axis)
 
     return result
 
@@ -117,17 +113,18 @@ def detrend(signals: xr.DataArray, order: int = 1) -> xr.DataArray:
         raise ValueError(f"order must be non-negative, got {order}")
 
     time_axis, _ = validate_time_series(signals, "detrending")
+    _, xp_scipy = get_array_modules(signals.data)
 
     if order == 0:
         result = xr.apply_ufunc(
-            scipy.signal.detrend,
+            xp_scipy.signal.detrend,
             signals,
             kwargs={"axis": time_axis, "type": "constant"},
             dask="parallelized",
         )
     elif order == 1:
         result = xr.apply_ufunc(
-            scipy.signal.detrend,
+            xp_scipy.signal.detrend,
             signals,
             kwargs={"axis": time_axis, "type": "linear"},
             dask="parallelized",

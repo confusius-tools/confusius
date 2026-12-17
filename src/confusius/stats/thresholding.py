@@ -28,6 +28,7 @@ import scipy.stats as sps
 import xarray as xr
 from scipy.ndimage import generate_binary_structure, label
 
+from confusius._utils.backends import is_cuda_array, to_numpy
 from confusius._utils.mask import validate_spatial_or_feature_mask
 from confusius._utils.stack import find_stack_level
 
@@ -225,7 +226,7 @@ def _build_mask(
     """
     if mask is not None:
         mask = validate_spatial_or_feature_mask(stat_map, mask, mask_name="mask")
-        return mask.transpose(*stat_map.dims).values.astype(bool)
+        return to_numpy(mask.transpose(*stat_map.dims).data).astype(bool)
 
     selected = np.ones(stat_map.shape, dtype=bool)
     if skipzero:
@@ -327,6 +328,9 @@ def adjust_pvalues(
             f"method must be one of {get_args(CorrectionMethod)}, got {method!r}."
         )
 
+    if is_cuda_array(pvalue_map.data):
+        # Maps are small and the corrections are SciPy-only, so work on the host.
+        pvalue_map = pvalue_map.copy(data=to_numpy(pvalue_map.data))
     selected = _build_mask(pvalue_map, mask, skipzero, skipna)
     pvalues = pvalue_map.values[selected]
     if pvalues.size == 0:
@@ -457,6 +461,9 @@ def apply_statistical_threshold(
             stacklevel=find_stack_level(),
         )
 
+    if is_cuda_array(stat_map.data):
+        # Maps are small and the corrections are SciPy-only, so work on the host.
+        stat_map = stat_map.copy(data=to_numpy(stat_map.data))
     selected = _build_mask(stat_map, mask, skipzero, skipna)
     stats = stat_map.values[selected]
     if stats.size == 0:
