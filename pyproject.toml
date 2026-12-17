@@ -124,6 +124,10 @@ ignore-words-list = "hart,portugues"
 [tool.ty.src]
 include = ["src", "tests"]
 
+[tool.ty.analysis]
+# CuPy is an optional GPU backend, absent from the default environment and from CI.
+allowed-unresolved-imports = ["cupy", "cupyx.**"]
+
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
