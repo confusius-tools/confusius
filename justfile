@@ -50,6 +50,10 @@ generate-doc-images:
 test:
     uv run pytest tests/ --mpl
 
+# Run all tests, including CuPy cases on an NVIDIA GPU with this CUDA major version.
+test-gpu cuda="13":
+    uv run --group cuda{{cuda}} pytest tests/ --mpl
+
 # Run tests with verbose output.
 test-verbose:
     uv run pytest tests/ -v --mpl

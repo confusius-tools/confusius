@@ -86,6 +86,13 @@ dev = [
     "pytest-qt>=4.5.0",
     "nilearn>=0.14.1",
 ]
+# CuPy for the GPU cases of the tests, built for the driver's CUDA major version.
+cuda12 = ["cupy-cuda12x>=14.0; sys_platform != 'darwin'"]
+cuda13 = ["cupy-cuda13x>=14.0; sys_platform != 'darwin'"]
+
+[tool.uv]
+# CuPy wheels for different CUDA versions install the same `cupy` module.
+conflicts = [[{ group = "cuda12" }, { group = "cuda13" }]]
 
 [tool.numpydoc_validation]
 exclude = [

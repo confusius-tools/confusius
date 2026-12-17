@@ -519,7 +519,7 @@ def test_callback_contract_is_checked_at_execution(
         output_dtype=np.float64,
     )
     error = ValueError if violation == "shape" else TypeError
-    with pytest.raises(error, match="shape|dtype|NumPy"):
+    with pytest.raises(error, match="shape|dtype|ndarray"):
         result.compute()
 
 

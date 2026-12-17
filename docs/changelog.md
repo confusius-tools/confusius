@@ -137,6 +137,13 @@ Current development version for the next ConfUSIus release.
   including in `stack_poses`. Saving poses as NIfTI chunks still requires
   non-negative integers, and its error names the relabelling call
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- Beamformed IQ processing runs on an NVIDIA GPU when the IQ samples are CuPy arrays,
+  eager or in Dask chunks: [`process_iq_to_power_doppler`][confusius.iq.process_iq_to_power_doppler],
+  [`process_iq_to_axial_velocity`][confusius.iq.process_iq_to_axial_velocity],
+  [`process_iq_to_bmode`][confusius.iq.process_iq_to_bmode],
+  [`compute_svd_cumulative_energy_threshold`][confusius.iq.compute_svd_cumulative_energy_threshold],
+  and every clutter filter keep the data on the GPU and return CuPy-backed results
+  ([#TODO](https://github.com/confusius-tools/confusius/pull/TODO)).
 
 ### :bug: Fixes
 

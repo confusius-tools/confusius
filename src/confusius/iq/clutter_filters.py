@@ -8,6 +8,7 @@ import numpy.typing as npt
 from confusius._utils.filtering import design_butterworth_filter
 from confusius.iq._utils import (
     ensure_iq_voxeldata,
+    get_array_modules,
     get_chunked_iq_data,
     get_clutter_mask,
     resolve_iq_window,
@@ -30,7 +31,7 @@ def _validate_block_and_clutter_mask(
 
     Parameters
     ----------
-    block : (time, k, j, i) numpy.ndarray
+    block : (time, k, j, i) numpy.ndarray or cupy.ndarray
         Complex beamformed IQ data, where `time` is the temporal dimension and
         `(k, j, i)` are spatial dimensions.
     clutter_mask : (k, j, i) numpy.ndarray, optional
@@ -66,7 +67,8 @@ def _validate_block_and_clutter_mask(
         # An empty mask must not silently bypass requested clutter suppression.
         if not np.any(clutter_mask):
             raise ValueError("clutter_mask must select at least one voxel.")
-        masked_signals = signals[:, clutter_mask.ravel()]
+        xp, _ = get_array_modules(signals)
+        masked_signals = signals[:, xp.asarray(clutter_mask.ravel())]
     else:
         masked_signals = signals
 
@@ -119,12 +121,11 @@ def _compute_gram_eigendecomposition(
         forming the temporal Gram matrix. Add logic to choose the optimal approach
         based on the data dimensions.
     """
-    from scipy import linalg as sp_linalg
-
+    xp, _ = get_array_modules(signals)
     gram_matrix = signals @ signals.conj().T
 
     # eigh returns eigenvalues in ascending order.
-    eigenvalues, eigenvectors = sp_linalg.eigh(gram_matrix)
+    eigenvalues, eigenvectors = xp.linalg.eigh(gram_matrix)
 
     if not ascending:
         # Reverse to descending order for index-based filtering (highest energy first).
@@ -191,7 +192,7 @@ def clutter_filter_svd_from_indices(
 
     Parameters
     ----------
-    block : (time, k, j, i) numpy.ndarray
+    block : (time, k, j, i) numpy.ndarray or cupy.ndarray
         Complex beamformed IQ data, where `time` is the temporal dimension and
         `(k, j, i)` are spatial dimensions.
     mask : (k, j, i) numpy.ndarray, optional
@@ -211,7 +212,7 @@ def clutter_filter_svd_from_indices(
 
     Returns
     -------
-    (time, k, j, i) numpy.ndarray
+    (time, k, j, i) numpy.ndarray or cupy.ndarray
         Filtered IQ data.
 
     Raises
@@ -296,7 +297,7 @@ def clutter_filter_svd_from_energy(
 
     Parameters
     ----------
-    block : (time, k, j, i) numpy.ndarray
+    block : (time, k, j, i) numpy.ndarray or cupy.ndarray
         Complex beamformed IQ data, where `time` is the temporal dimension and
         `(k, j, i)` are spatial dimensions.
     mask : (k, j, i) numpy.ndarray, optional
@@ -313,7 +314,7 @@ def clutter_filter_svd_from_energy(
 
     Returns
     -------
-    (time, k, j, i) numpy.ndarray
+    (time, k, j, i) numpy.ndarray or cupy.ndarray
         Filtered IQ data.
 
     Raises
@@ -396,7 +397,7 @@ def clutter_filter_svd_from_cumulative_energy(
 
     Parameters
     ----------
-    block : (time, k, j, i) numpy.ndarray
+    block : (time, k, j, i) numpy.ndarray or cupy.ndarray
         Complex beamformed IQ data, where `time` is the temporal dimension and
         `(k, j, i)` are spatial dimensions.
     mask : (k, j, i) numpy.ndarray, optional
@@ -414,7 +415,7 @@ def clutter_filter_svd_from_cumulative_energy(
 
     Returns
     -------
-    (time, k, j, i) numpy.ndarray
+    (time, k, j, i) numpy.ndarray or cupy.ndarray
         Filtered IQ data.
 
     Raises
@@ -501,7 +502,7 @@ def clutter_filter_sosfiltfilt(
 
     Parameters
     ----------
-    block : (time, k, j, i) numpy.ndarray
+    block : (time, k, j, i) numpy.ndarray or cupy.ndarray
         Complex beamformed IQ data, where `time` is the temporal dimension and
         `(k, j, i)` are spatial dimensions.
     sos : (sections, 6) numpy.ndarray
@@ -515,7 +516,7 @@ def clutter_filter_sosfiltfilt(
 
     Returns
     -------
-    (time, k, j, i) numpy.ndarray
+    (time, k, j, i) numpy.ndarray or cupy.ndarray
         Filtered IQ data.
 
     Raises
@@ -528,12 +529,13 @@ def clutter_filter_sosfiltfilt(
     Forward-backward filtering (`scipy.signal.sosfiltfilt`) ensures zero phase delay by
     filtering the signal twice: once forward and once backward.
     """
-    import scipy.signal as sp_signal
-
     if block.ndim != 4:
         raise ValueError(f"'block' must be 4D, got {block.ndim}D")
 
-    return sp_signal.sosfiltfilt(sos, block, axis=0, padtype=padtype, padlen=padlen)
+    xp, xp_scipy = get_array_modules(block)
+    return xp_scipy.signal.sosfiltfilt(
+        xp.asarray(sos), block, axis=0, padtype=padtype, padlen=padlen
+    )
 
 
 def clutter_filter_butterworth(
@@ -555,7 +557,7 @@ def clutter_filter_butterworth(
 
     Parameters
     ----------
-    block : (time, k, j, i) numpy.ndarray
+    block : (time, k, j, i) numpy.ndarray or cupy.ndarray
         Complex beamformed IQ data, where `time` is the temporal dimension and
         `(k, j, i)` are spatial dimensions.
     fs : float
@@ -577,7 +579,7 @@ def clutter_filter_butterworth(
 
     Returns
     -------
-    (time, k, j, i) numpy.ndarray
+    (time, k, j, i) numpy.ndarray or cupy.ndarray
         Filtered IQ data.
 
     Raises
@@ -680,8 +682,6 @@ def compute_svd_cumulative_energy_threshold(
         Awake and Behaving Brain: A Systematic Framework for Motion Artifact Removal."
         17 June 2025. Neuroscience, <https://doi.org/10.1101/2025.06.16.659882>.
     """
-    from scipy import linalg as sp_linalg
-
     # Deferred to avoid circular import: clutter_filters <- process <- clutter_filters.
     from confusius.iq.process import process_iq_blocks
 
@@ -709,14 +709,17 @@ def compute_svd_cumulative_energy_threshold(
         """Return shape-(1,) array with cumulative energy for one window."""
         _, signals = _validate_block_and_clutter_mask(block, mask_array)
         signals = signals.astype(np.cdouble, copy=False)
+        xp, _ = get_array_modules(signals)
 
         # Eigenvalues are in ascending order; cumsum accumulates from lowest to highest
         # energy. Indexing at -(singular_value_index + 1) gives the cumulative energy
         # just below the top singular_value_index components, so that components with
         # cumsum strictly greater than this threshold are exactly those top components.
         gram_matrix = signals @ signals.conj().T
-        eigenvalues = sp_linalg.eigvalsh(gram_matrix)
-        return np.array([np.cumsum(eigenvalues)[-(singular_value_index + 1)].real])
+        eigenvalues = xp.linalg.eigvalsh(gram_matrix)
+        # A length-1 slice keeps the value on the block's device.
+        index = len(eigenvalues) - singular_value_index - 1
+        return xp.cumsum(eigenvalues)[index : index + 1].real
 
     energies = process_iq_blocks(
         dask_iq,
