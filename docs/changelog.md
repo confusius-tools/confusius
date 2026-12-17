@@ -143,7 +143,7 @@ Current development version for the next ConfUSIus release.
   [`process_iq_to_bmode`][confusius.iq.process_iq_to_bmode],
   [`compute_svd_cumulative_energy_threshold`][confusius.iq.compute_svd_cumulative_energy_threshold],
   and every clutter filter keep the data on the GPU and return CuPy-backed results
-  ([#TODO](https://github.com/confusius-tools/confusius/pull/TODO)).
+  ([#660](https://github.com/confusius-tools/confusius/pull/660)).
 
 ### :bug: Fixes
 
