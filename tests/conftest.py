@@ -66,13 +66,18 @@ class GPUBackend:
         chunked = data.chunk(dict.fromkeys(data.dims, -1))
         return chunked.copy(data=chunked.data.map_blocks(cp.asarray))
 
-    def to_host(self, result: xr.DataArray) -> np.ndarray:
+    def to_host(
+        self, result: xr.DataArray, *, keeps_laziness: bool = True
+    ) -> np.ndarray:
         """Check that a result stayed on the GPU, then copy it to the host.
 
         Parameters
         ----------
         result : xarray.DataArray
             Output of a function given data from `to_device`.
+        keeps_laziness : bool, default: True
+            Whether the function keeps Dask inputs lazy. Disable it for functions that
+            compute their result, such as GLM fits.
 
         Returns
         -------
@@ -84,7 +89,7 @@ class GPUBackend:
 
         data = result.data
         # Lazy inputs must give lazy results; eager inputs may give either.
-        assert isinstance(data, da.Array) or not self.lazy
+        assert isinstance(data, da.Array) or not (self.lazy and keeps_laziness)
         if isinstance(data, da.Array):
             data = data.compute()
         assert isinstance(data, cp.ndarray)

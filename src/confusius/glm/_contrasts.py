@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 import scipy.stats as sps
 
+from confusius._utils.backends import get_array_modules, to_numpy
 from confusius._utils.stack import find_stack_level
 
 if TYPE_CHECKING:
@@ -206,15 +207,20 @@ class Contrast:
         # cdf(statistic)` directly from scipy: each is accurate where the other would
         # suffer from catastrophic cancellation (cdf in the upper tail; sf in the lower
         # tail).
+        # CuPy lacks the t distribution, and the statistic holds one value per voxel:
+        # compute p- and z-values on the host, then move them to the statistic's device.
+        xp, _ = get_array_modules(statistic)
+        host_statistic = to_numpy(statistic)
         effective_dof = min(dof, dofmax)
         if stat_type == "t":
-            pvalue = sps.t.sf(statistic, effective_dof)
-            one_minus_pvalue = sps.t.cdf(statistic, effective_dof)
+            pvalue = sps.t.sf(host_statistic, effective_dof)
+            one_minus_pvalue = sps.t.cdf(host_statistic, effective_dof)
         else:
-            pvalue = sps.f.sf(statistic, resolved_dim, effective_dof)
-            one_minus_pvalue = sps.f.cdf(statistic, resolved_dim, effective_dof)
+            pvalue = sps.f.sf(host_statistic, resolved_dim, effective_dof)
+            one_minus_pvalue = sps.f.cdf(host_statistic, resolved_dim, effective_dof)
 
-        zscore = _pvalues_to_zscore(pvalue, one_minus_pvalue)
+        zscore = xp.asarray(_pvalues_to_zscore(pvalue, one_minus_pvalue))
+        pvalue, one_minus_pvalue = xp.asarray(pvalue), xp.asarray(one_minus_pvalue)
 
         return cls(
             effect=effect,
@@ -270,7 +276,7 @@ class Contrast:
             Result with `statistic`, `pvalue`, `one_minus_pvalue`, and `zscore`
             precomputed.
         """
-        c = np.atleast_2d(contrast_vec)
+        c = np.atleast_2d(to_numpy(contrast_vec))
         if stat_type is None:
             stat_type = "F" if c.shape[0] > 1 else "t"
 

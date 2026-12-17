@@ -2,9 +2,12 @@
 
 import warnings
 from types import ModuleType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+
+if TYPE_CHECKING:
+    import xarray as xr
 
 
 def is_cuda_array(array: Any) -> bool:
@@ -83,3 +86,27 @@ def to_numpy(array: Any) -> np.ndarray:
     if hasattr(array, "__cuda_array_interface__"):
         return array.get()
     return np.asarray(array)
+
+
+def move_to_host(data: "xr.DataArray") -> "xr.DataArray":
+    """Return a DataArray whose samples live on the host.
+
+    CuPy samples are copied to NumPy, lazily when they are Dask chunks. Coordinates,
+    attributes, and VoxelData geometry are kept. Host data are returned unchanged.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        DataArray backed by a NumPy or CuPy array, or a Dask array of either.
+
+    Returns
+    -------
+    xarray.DataArray
+        The same DataArray backed by NumPy, or by a Dask array of NumPy chunks.
+    """
+    if not is_cuda_array(data.data):
+        return data
+    if hasattr(data.data, "map_blocks"):
+        meta = np.empty((0,) * data.ndim, dtype=data.dtype)
+        return data.copy(data=data.data.map_blocks(to_numpy, meta=meta))
+    return data.copy(data=to_numpy(data.data))

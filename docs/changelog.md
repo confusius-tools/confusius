@@ -144,6 +144,19 @@ Current development version for the next ConfUSIus release.
   [`compute_svd_cumulative_energy_threshold`][confusius.iq.compute_svd_cumulative_energy_threshold],
   and every clutter filter keep the data on the GPU and return CuPy-backed results
   ([#660](https://github.com/confusius-tools/confusius/pull/660)).
+- Most of ConfUSIus now accepts GPU data: signal processing, quality control, spatial
+  smoothing, connectivity, general linear models, decomposition, decoding,
+  statistical thresholding, multi-pose stacking and consolidation, and plotting work
+  on VoxelData arrays backed by CuPy arrays or Dask arrays of CuPy chunks. Voxel-wise
+  computations stay on the GPU; functions built on SciPy, scikit-learn, Matplotlib, or
+  napari copy what they need to the host. See the new [GPU
+  Processing](user-guide/gpu.md) guide for what runs where
+  ([#TODO](https://github.com/confusius-tools/confusius/pull/TODO)).
+- [`compute_compcor_confounds`][confusius.signal.compute_compcor_confounds] gives each
+  component a deterministic sign, its largest-magnitude entry being positive, so
+  results agree across machines and array backends. Components may change sign
+  compared with earlier versions, which does not affect confound regression
+  ([#TODO](https://github.com/confusius-tools/confusius/pull/TODO)).
 
 ### :bug: Fixes
 
