@@ -225,7 +225,7 @@ Current development version for the next ConfUSIus release.
   the JSON sidecar, such as the `lab` and `probe` transforms of SCAN data, relative to
   the world space it loads. Before, a file saved with an `sform` transform reloaded
   them unchanged, relative to the wrong world space
-  ([#PR](https://github.com/confusius-tools/confusius/pull/PR)).
+  ([#666](https://github.com/confusius-tools/confusius/pull/666)).
 
 ### :books: Documentation
 
