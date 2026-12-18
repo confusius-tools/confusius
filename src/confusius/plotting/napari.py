@@ -217,11 +217,12 @@ def plot_napari(
     The layer's `scale` and `translate` come from the array's voxel-to-world
     geometry: the world spacing of each voxel dimension (`.vd.spacing`), including
     singleton ones such as the elevation axis of a single-slice acquisition, and
-    the world origin (`.vd.origin`). Datasets with different fields of view
-    therefore overlay correctly when added to the same viewer. Other displayed
-    dimensions, such as `time`, use the median step and first value of their own
-    coordinate, with a warning when it is not uniformly sampled; a single-point
-    coordinate gets unit spacing.
+    the world origin (`.vd.origin`). `scale` is negative along a voxel dimension that
+    runs against its world axis, such as after a flip or a 180° rotation. Datasets with
+    different fields of view therefore overlay correctly when added to the same viewer.
+    Other displayed dimensions, such as `time`, use the median step and first value of
+    their own coordinate, with a warning when it is not uniformly sampled; a
+    single-point coordinate gets unit spacing.
 
     The world units (`.vd.world_units`) and the `time` coordinate's units are
     forwarded to napari as the `units` layer parameter, which populates the status
