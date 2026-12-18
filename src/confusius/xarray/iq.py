@@ -41,6 +41,7 @@ class FUSIIQAccessor:
         filter_method: Literal[
             "svd_indices", "svd_energy", "svd_cumulative_energy", "butterworth"
         ] = "svd_indices",
+        svd_solver: Literal["evd_double", "svd_single", "evd_mixed"] = "evd_double",
         clutter_mask: xr.DataArray | None = None,
         low_cutoff: float | None = None,
         high_cutoff: float | None = None,
@@ -74,6 +75,11 @@ class FUSIIQAccessor:
             - `"svd_energy"`: Adaptive SVD filter using singular vector energies.
             - `"svd_cumulative_energy"`: Adaptive SVD filter using cumulative energies.
             - `"butterworth"`: Butterworth frequency-domain filter.
+        svd_solver : {"evd_double", "svd_single", "evd_mixed"}, default: "evd_double"
+            How SVD clutter filters compute singular vectors. Ignored by the
+            Butterworth filter. See
+            [`clutter_filter_svd_from_indices`][confusius.iq.clutter_filters.clutter_filter_svd_from_indices]
+            for the options and their accuracy.
         clutter_mask : (k, j, i) xarray.DataArray, optional
             Boolean mask to define clutter regions. Only used by SVD-based clutter
             filters to compute clutter vectors from masked voxels. If not provided,
@@ -123,6 +129,7 @@ class FUSIIQAccessor:
             clutter_window_width=clutter_window_width,
             clutter_window_stride=clutter_window_stride,
             filter_method=filter_method,
+            svd_solver=svd_solver,
             clutter_mask=clutter_mask,
             low_cutoff=low_cutoff,
             high_cutoff=high_cutoff,
@@ -141,6 +148,7 @@ class FUSIIQAccessor:
         filter_method: Literal[
             "svd_indices", "svd_energy", "svd_cumulative_energy", "butterworth"
         ] = "svd_indices",
+        svd_solver: Literal["evd_double", "svd_single", "evd_mixed"] = "evd_double",
         clutter_mask: xr.DataArray | None = None,
         low_cutoff: float | None = None,
         high_cutoff: float | None = None,
@@ -176,6 +184,11 @@ class FUSIIQAccessor:
             - `"svd_energy"`: Adaptive SVD filter using singular vector energies.
             - `"svd_cumulative_energy"`: Adaptive SVD filter using cumulative energies.
             - `"butterworth"`: Butterworth frequency-domain filter.
+        svd_solver : {"evd_double", "svd_single", "evd_mixed"}, default: "evd_double"
+            How SVD clutter filters compute singular vectors. Ignored by the
+            Butterworth filter. See
+            [`clutter_filter_svd_from_indices`][confusius.iq.clutter_filters.clutter_filter_svd_from_indices]
+            for the options and their accuracy.
         clutter_mask : (k, j, i) xarray.DataArray, optional
             Boolean mask to define clutter regions. Only used by SVD-based clutter
             filters to compute clutter vectors from masked voxels. If not provided,
@@ -233,6 +246,7 @@ class FUSIIQAccessor:
             clutter_window_width=clutter_window_width,
             clutter_window_stride=clutter_window_stride,
             filter_method=filter_method,
+            svd_solver=svd_solver,
             clutter_mask=clutter_mask,
             low_cutoff=low_cutoff,
             high_cutoff=high_cutoff,

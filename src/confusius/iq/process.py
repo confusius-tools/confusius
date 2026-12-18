@@ -48,6 +48,7 @@ def _format_clutter_filter_spec(
     ],
     low_cutoff: float | None,
     high_cutoff: float | None,
+    svd_solver: Literal["evd_double", "svd_single", "evd_mixed"] = "evd_double",
 ) -> str:
     """Format a human-readable BIDS clutter filter specification.
 
@@ -59,6 +60,9 @@ def _format_clutter_filter_spec(
         Lower filter cutoff, when applicable.
     high_cutoff : int or float or None
         Upper filter cutoff, when applicable.
+    svd_solver : {"evd_double", "svd_single", "evd_mixed"}, default: "evd_double"
+        SVD solver, named in the specification unless it is the default or the
+        filter is Butterworth.
 
     Returns
     -------
@@ -73,6 +77,8 @@ def _format_clutter_filter_spec(
         "butterworth": "Butterworth",
     }
     label = labels[filter_method]
+    if filter_method != "butterworth" and svd_solver != "evd_double":
+        label = f"{label} ({svd_solver} solver)"
 
     if low_cutoff is None and high_cutoff is None:
         return label
@@ -555,6 +561,7 @@ def process_iq_block_with_clutter_filter(
     filter_method: Literal[
         "svd_indices", "svd_energy", "svd_cumulative_energy", "butterworth"
     ] = "svd_indices",
+    svd_solver: Literal["evd_double", "svd_single", "evd_mixed"] = "evd_double",
     fs: float | None = None,
     butterworth_order: int = 4,
     butterworth_padtype: str | None = "odd",
@@ -615,6 +622,11 @@ def process_iq_block_with_clutter_filter(
         `"butterworth"`:
             The `"butterworth"` clutter filter uses a Butterworth low-pass, high-pass,
             or band-pass filter.
+    svd_solver : {"evd_double", "svd_single", "evd_mixed"}, default: "evd_double"
+        How SVD clutter filters compute singular vectors. Ignored by the Butterworth
+        filter. See
+        [`clutter_filter_svd_from_indices`][confusius.iq.clutter_filters.clutter_filter_svd_from_indices]
+        for the options and their accuracy.
     fs : float, optional
         When using the Butterworth clutter filter, the sampling frequency, in hertz.
     butterworth_order : int, default: 4
@@ -680,6 +692,7 @@ def process_iq_block_with_clutter_filter(
             mask=clutter_mask,
             low_cutoff=low_cutoff,
             high_cutoff=high_cutoff,
+            svd_solver=svd_solver,
         )
     elif filter_method == "svd_energy":
         filtered_block = clutter_filter_svd_from_energy(
@@ -687,6 +700,7 @@ def process_iq_block_with_clutter_filter(
             mask=clutter_mask,
             low_cutoff=low_cutoff,
             high_cutoff=high_cutoff,
+            svd_solver=svd_solver,
         )
     elif filter_method == "svd_cumulative_energy":
         filtered_block = clutter_filter_svd_from_cumulative_energy(
@@ -694,6 +708,7 @@ def process_iq_block_with_clutter_filter(
             mask=clutter_mask,
             low_cutoff=low_cutoff,
             high_cutoff=high_cutoff,
+            svd_solver=svd_solver,
         )
     else:
         raise ValueError(f"Unknown clutter filter method: {filter_method}.")
@@ -715,6 +730,7 @@ def compute_power_doppler_volume(
     filter_method: Literal[
         "svd_indices", "svd_energy", "svd_cumulative_energy", "butterworth"
     ] = "svd_indices",
+    svd_solver: Literal["evd_double", "svd_single", "evd_mixed"] = "evd_double",
     clutter_mask: npt.NDArray | None = None,
     low_cutoff: float | None = None,
     high_cutoff: float | None = None,
@@ -745,6 +761,11 @@ def compute_power_doppler_volume(
         - `"svd_cumulative_energy"`: Adaptive SVD filter using cumulative energies.
         - `"butterworth"`: Butterworth frequency-domain filter.
 
+    svd_solver : {"evd_double", "svd_single", "evd_mixed"}, default: "evd_double"
+        How SVD clutter filters compute singular vectors. Ignored by the Butterworth
+        filter. See
+        [`clutter_filter_svd_from_indices`][confusius.iq.clutter_filters.clutter_filter_svd_from_indices]
+        for the options and their accuracy.
     clutter_mask : (k, j, i) numpy.ndarray, optional
         Boolean mask to define clutter regions. Only used by SVD-based clutter filters
         to compute clutter vectors from masked voxels. If not provided, all voxels are
@@ -805,6 +826,7 @@ def compute_power_doppler_volume(
         window_width=doppler_window_width,
         window_stride=doppler_window_stride,
         filter_method=filter_method,
+        svd_solver=svd_solver,
         fs=fs,
         butterworth_order=butterworth_order,
         butterworth_padtype=butterworth_padtype,
@@ -876,6 +898,7 @@ def compute_axial_velocity_volume(
     filter_method: Literal[
         "svd_indices", "svd_energy", "svd_cumulative_energy", "butterworth"
     ] = "svd_indices",
+    svd_solver: Literal["evd_double", "svd_single", "evd_mixed"] = "evd_double",
     clutter_mask: npt.NDArray | None = None,
     low_cutoff: float | None = None,
     high_cutoff: float | None = None,
@@ -912,6 +935,11 @@ def compute_axial_velocity_volume(
         - `"svd_cumulative_energy"`: Adaptive SVD filter using cumulative energies
         - `"butterworth"`: Butterworth frequency-domain filter
 
+    svd_solver : {"evd_double", "svd_single", "evd_mixed"}, default: "evd_double"
+        How SVD clutter filters compute singular vectors. Ignored by the Butterworth
+        filter. See
+        [`clutter_filter_svd_from_indices`][confusius.iq.clutter_filters.clutter_filter_svd_from_indices]
+        for the options and their accuracy.
     clutter_mask : (k, j, i) numpy.ndarray, optional
         Boolean mask to define clutter regions. Only used by SVD-based clutter filters
         to compute clutter vectors from masked voxels. If not provided, all voxels are
@@ -1028,6 +1056,7 @@ def compute_axial_velocity_volume(
         window_width=velocity_window_width,
         window_stride=velocity_window_stride,
         filter_method=filter_method,
+        svd_solver=svd_solver,
         butterworth_order=butterworth_order,
         butterworth_padtype=butterworth_padtype,
         butterworth_padlen=butterworth_padlen,
@@ -1287,6 +1316,7 @@ def process_iq_to_power_doppler(
     filter_method: Literal[
         "svd_indices", "svd_energy", "svd_cumulative_energy", "butterworth"
     ] = "svd_indices",
+    svd_solver: Literal["evd_double", "svd_single", "evd_mixed"] = "evd_double",
     clutter_mask: xr.DataArray | None = None,
     low_cutoff: float | None = None,
     high_cutoff: float | None = None,
@@ -1327,6 +1357,11 @@ def process_iq_to_power_doppler(
         - `"svd_cumulative_energy"`: Adaptive SVD filter using cumulative energies.
         - `"butterworth"`: Butterworth frequency-domain filter.
 
+    svd_solver : {"evd_double", "svd_single", "evd_mixed"}, default: "evd_double"
+        How SVD clutter filters compute singular vectors. Ignored by the Butterworth
+        filter. See
+        [`clutter_filter_svd_from_indices`][confusius.iq.clutter_filters.clutter_filter_svd_from_indices]
+        for the options and their accuracy.
     clutter_mask : (k, j, i) xarray.DataArray, optional
         Boolean mask to define clutter regions. Only used by SVD-based clutter filters
         to compute clutter vectors from masked voxels. If not provided, all voxels are
@@ -1430,6 +1465,7 @@ def process_iq_to_power_doppler(
         int(clutter_mask_array.sum())
         if clutter_mask_array is not None
         else int(np.prod(dask_iq.shape[1:])),
+        svd_solver=svd_solver,
     )
 
     fs = None
@@ -1453,6 +1489,7 @@ def process_iq_to_power_doppler(
         partial(
             compute_power_doppler_volume,
             filter_method=filter_method,
+            svd_solver=svd_solver,
             clutter_mask=clutter_mask_array,
             low_cutoff=low_cutoff,
             high_cutoff=high_cutoff,
@@ -1502,7 +1539,7 @@ def process_iq_to_power_doppler(
         "long_name": "Power Doppler intensity",
         "cmap": "gray",
         "clutter_filters": _format_clutter_filter_spec(
-            filter_method, low_cutoff, high_cutoff
+            filter_method, low_cutoff, high_cutoff, svd_solver
         ),
         "clutter_filter_window_duration": clutter_window_duration,
         "clutter_filter_window_stride": clutter_window_stride_duration,
@@ -1615,6 +1652,7 @@ def process_iq_to_axial_velocity(
     filter_method: Literal[
         "svd_indices", "svd_energy", "svd_cumulative_energy", "butterworth"
     ] = "svd_indices",
+    svd_solver: Literal["evd_double", "svd_single", "evd_mixed"] = "evd_double",
     clutter_mask: xr.DataArray | None = None,
     low_cutoff: float | None = None,
     high_cutoff: float | None = None,
@@ -1661,6 +1699,11 @@ def process_iq_to_axial_velocity(
         - `"svd_cumulative_energy"`: Adaptive SVD filter using cumulative energies.
         - `"butterworth"`: Butterworth frequency-domain filter.
 
+    svd_solver : {"evd_double", "svd_single", "evd_mixed"}, default: "evd_double"
+        How SVD clutter filters compute singular vectors. Ignored by the Butterworth
+        filter. See
+        [`clutter_filter_svd_from_indices`][confusius.iq.clutter_filters.clutter_filter_svd_from_indices]
+        for the options and their accuracy.
     clutter_mask : (k, j, i) xarray.DataArray, optional
         Boolean mask to define clutter regions. Only used by SVD-based clutter filters
         to compute clutter vectors from masked voxels. If not provided, all voxels are
@@ -1774,6 +1817,7 @@ def process_iq_to_axial_velocity(
         int(clutter_mask_array.sum())
         if clutter_mask_array is not None
         else int(np.prod(dask_iq.shape[1:])),
+        svd_solver=svd_solver,
     )
     lag = _validate_velocity_lag(lag, velocity_window_width)
     # `compute_axial_velocity_volume` normalizes the kernel per block; this call only
@@ -1802,6 +1846,7 @@ def process_iq_to_axial_velocity(
             compute_axial_velocity_volume,
             fs=cast(float, fs),
             filter_method=filter_method,
+            svd_solver=svd_solver,
             clutter_mask=clutter_mask_array,
             low_cutoff=low_cutoff,
             high_cutoff=high_cutoff,
@@ -1859,7 +1904,7 @@ def process_iq_to_axial_velocity(
         "long_name": "Axial velocity",
         "cmap": "berlin",
         "clutter_filters": _format_clutter_filter_spec(
-            filter_method, low_cutoff, high_cutoff
+            filter_method, low_cutoff, high_cutoff, svd_solver
         ),
         "clutter_filter_window_duration": clutter_window_duration,
         "clutter_filter_window_stride": clutter_window_stride_duration,

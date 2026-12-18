@@ -492,3 +492,220 @@ class TestComputeSvdCumulativeEnergyThreshold:
         # Their projection onto the filtered signal should be zero.
         filtered_signals = filtered.reshape(n_volumes, -1)
         assert_allclose(np.abs(clutter_vecs.conj().T @ filtered_signals), 0, atol=1e-8)
+
+
+SVD_SOLVERS = ["evd_double", "svd_single", "evd_mixed"]
+"""Every SVD clutter-filter solver."""
+
+SVD_SOLVER_TOLERANCES = {"evd_double": 1e-10, "svd_single": 1e-4, "evd_mixed": 1e-4}
+"""Relative error to a complex128 SVD that each solver must stay under on
+well-conditioned data."""
+
+
+def _relative_error(result, expected):
+    """Relative Frobenius error of `result` to `expected`."""
+    return np.linalg.norm(result - expected) / np.linalg.norm(expected)
+
+
+def _reference_svd_filter(block, keep, mask=None):
+    """Project `block` onto the kept left singular vectors of a complex128 SVD.
+
+    `keep` covers all `time` components in decreasing energy order. A full SVD spans
+    every temporal direction, so components past the rank of the masked signals are
+    the zero-energy directions they do not reach.
+    """
+    signals = block.reshape(len(block), -1).astype(np.complex128)
+    masked_signals = signals if mask is None else signals[:, mask.ravel()]
+    vectors = np.linalg.svd(masked_signals, full_matrices=True)[0][:, keep]
+    return (vectors @ (vectors.conj().T @ signals)).reshape(block.shape)
+
+
+class TestSvdSolver:
+    """Tests for the `svd_solver` option of the SVD clutter filters."""
+
+    @pytest.fixture
+    def block(self, rng):
+        """Complex64 `(time, k, j, i)` block with more voxels than time points."""
+        shape = (40, 2, 5, 6)
+        return (rng.standard_normal(shape) + 1j * rng.standard_normal(shape)).astype(
+            np.complex64
+        )
+
+    @pytest.fixture
+    def few_voxels_mask(self, block):
+        """Mask selecting 10 voxels, at most half as many as the block's 40 volumes."""
+        mask = np.zeros(block.shape[1:], dtype=bool)
+        mask.flat[::6] = True
+        return mask
+
+    @pytest.mark.parametrize("svd_solver", SVD_SOLVERS)
+    @pytest.mark.parametrize(
+        ("low_cutoff", "high_cutoff"),
+        [(5, 40), (5, 10)],
+        ids=["remove_fewer", "keep_fewer"],
+    )
+    def test_index_filter_matches_reference_svd(
+        self, block, svd_solver, low_cutoff, high_cutoff
+    ):
+        """Every solver keeps the indexed components of a complex128 SVD."""
+        keep = np.zeros(len(block), dtype=bool)
+        keep[low_cutoff:high_cutoff] = True
+
+        result = clutter_filter_svd_from_indices(
+            block,
+            low_cutoff=low_cutoff,
+            high_cutoff=high_cutoff,
+            svd_solver=svd_solver,
+        )
+
+        error = _relative_error(result, _reference_svd_filter(block, keep))
+        assert error < SVD_SOLVER_TOLERANCES[svd_solver]
+
+    @pytest.mark.parametrize("svd_solver", SVD_SOLVERS)
+    def test_index_filter_with_few_masked_voxels_matches_reference_svd(
+        self, block, few_voxels_mask, svd_solver
+    ):
+        """With few masked voxels, every voxel is projected onto the kept components.
+
+        The 10 masked voxels span 10 of the 40 temporal directions: the others are
+        components past every cutoff, so they are removed from unmasked voxels too.
+        """
+        keep = np.zeros(len(block), dtype=bool)
+        keep[2:6] = True
+
+        result = clutter_filter_svd_from_indices(
+            block,
+            mask=few_voxels_mask,
+            low_cutoff=2,
+            high_cutoff=6,
+            svd_solver=svd_solver,
+        )
+
+        expected = _reference_svd_filter(block, keep, few_voxels_mask)
+        assert _relative_error(result, expected) < SVD_SOLVER_TOLERANCES[svd_solver]
+
+    @pytest.mark.parametrize("svd_solver", SVD_SOLVERS)
+    def test_energy_filter_with_few_masked_voxels_keeps_unreached_directions(
+        self, block, few_voxels_mask, svd_solver
+    ):
+        """Without a low cutoff, zero-energy directions stay in unmasked voxels."""
+        signals = block.reshape(len(block), -1).astype(np.complex128)
+        singular_values = np.linalg.svd(
+            signals[:, few_voxels_mask.ravel()], compute_uv=False
+        )
+        # Remove the 3 strongest components only.
+        high_cutoff = float(singular_values[2] ** 2 + singular_values[3] ** 2) / 2
+        keep = np.ones(len(block), dtype=bool)
+        keep[:3] = False
+
+        result = clutter_filter_svd_from_energy(
+            block,
+            mask=few_voxels_mask,
+            high_cutoff=high_cutoff,
+            svd_solver=svd_solver,
+        )
+
+        expected = _reference_svd_filter(block, keep, few_voxels_mask)
+        assert _relative_error(result, expected) < SVD_SOLVER_TOLERANCES[svd_solver]
+
+    @pytest.mark.parametrize("svd_solver", SVD_SOLVERS)
+    def test_cumulative_energy_filter_matches_reference_svd(self, block, svd_solver):
+        """Every solver removes the components below a cumulative energy."""
+        signals = block.reshape(len(block), -1).astype(np.complex128)
+        energies = np.linalg.svd(signals, compute_uv=False) ** 2
+        cumulative_energy = np.cumsum(energies[::-1])[::-1]
+        # Midway between two cumulative energies, robust to single-precision energies.
+        low_cutoff = float(cumulative_energy[30] + cumulative_energy[31]) / 2
+
+        result = clutter_filter_svd_from_cumulative_energy(
+            block, low_cutoff=low_cutoff, svd_solver=svd_solver
+        )
+
+        expected = _reference_svd_filter(block, cumulative_energy >= low_cutoff)
+        assert _relative_error(result, expected) < SVD_SOLVER_TOLERANCES[svd_solver]
+
+    def test_svd_single_is_accurate_at_high_dynamic_range(self, rng):
+        """`"svd_single"` resolves components 1e7 times weaker in energy.
+
+        Singular values decay geometrically, like tissue clutter, so the components
+        around the cutoff hold about 1e-7 of the strongest one's energy, with small
+        gaps between them. This fails if the solver squares the data in single
+        precision, as a single-precision Gram matrix does.
+        """
+        n_volumes, n_voxels = 40, 60
+        temporal, _ = np.linalg.qr(
+            rng.standard_normal((n_volumes, n_volumes))
+            + 1j * rng.standard_normal((n_volumes, n_volumes))
+        )
+        spatial, _ = np.linalg.qr(rng.standard_normal((n_voxels, n_volumes)))
+        singular_values = 1e4 * 10 ** (-4 * np.arange(n_volumes) / (n_volumes - 1))
+        signals = (temporal * singular_values) @ spatial.T
+        block = signals.astype(np.complex64).reshape(n_volumes, 6, 10, 1)
+        keep = np.arange(n_volumes) >= 34
+
+        result = clutter_filter_svd_from_indices(
+            block, low_cutoff=34, svd_solver="svd_single"
+        )
+
+        assert _relative_error(result, _reference_svd_filter(block, keep)) < 1e-2
+
+    @pytest.mark.parametrize(
+        ("svd_solver", "input_dtype", "expected_dtype"),
+        [
+            ("evd_double", np.complex64, np.complex128),
+            ("svd_single", np.complex64, np.complex64),
+            ("evd_mixed", np.complex64, np.complex64),
+            ("svd_single", np.complex128, np.complex128),
+        ],
+    )
+    def test_output_precision(self, block, svd_solver, input_dtype, expected_dtype):
+        """Single-precision solvers keep single-precision input in single precision."""
+        result = clutter_filter_svd_from_indices(
+            block.astype(input_dtype), low_cutoff=1, svd_solver=svd_solver
+        )
+
+        assert result.dtype == expected_dtype
+
+    @pytest.mark.parametrize(
+        "clutter_filter",
+        [
+            clutter_filter_svd_from_indices,
+            clutter_filter_svd_from_energy,
+            clutter_filter_svd_from_cumulative_energy,
+        ],
+    )
+    def test_unknown_solver_raises(self, block, clutter_filter):
+        """An unknown solver raises, even when the cutoffs make the filter a no-op."""
+        with pytest.raises(ValueError, match="svd_solver must be one of"):
+            clutter_filter(block, svd_solver="svd_double")
+
+    @pytest.mark.parametrize("svd_solver", SVD_SOLVERS)
+    def test_cumulative_energy_threshold_matches_reference_svd(
+        self, sample_voxeldata_iq_dataarray, svd_solver
+    ):
+        """Every solver gives the cumulative energy below the top components."""
+        singular_value_index = 3
+        n_volumes = sample_voxeldata_iq_dataarray.sizes["time"]
+        signals = sample_voxeldata_iq_dataarray.values.reshape(n_volumes, -1)
+        energies = np.linalg.svd(signals.astype(np.complex128), compute_uv=False) ** 2
+        expected = energies[singular_value_index:].sum()
+
+        result = compute_svd_cumulative_energy_threshold(
+            sample_voxeldata_iq_dataarray,
+            singular_value_index=singular_value_index,
+            window_width=n_volumes,
+            svd_solver=svd_solver,
+        ).compute()
+
+        assert_allclose(result, expected, rtol=SVD_SOLVER_TOLERANCES[svd_solver])
+
+    def test_cumulative_energy_threshold_unknown_solver_raises(
+        self, sample_voxeldata_iq_dataarray
+    ):
+        """An unknown solver raises before any IQ is read."""
+        with pytest.raises(ValueError, match="svd_solver must be one of"):
+            compute_svd_cumulative_energy_threshold(
+                sample_voxeldata_iq_dataarray,
+                singular_value_index=1,
+                svd_solver="svd",  # ty: ignore[invalid-argument-type]
+            )

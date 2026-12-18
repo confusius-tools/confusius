@@ -70,6 +70,17 @@ adaptive method based on spatial singular-vector similarity; this method is not 
 available in ConfUSIus but can be implemented with `process_iq_blocks` and a custom
 callback.
 
+## SVD solver
+
+`svd_solver` picks how SVD filters decompose each window. Keep the default
+`"evd_double"` unless speed matters: it matches a double-precision SVD. On a GPU,
+`"svd_single"` is faster at nearly the same accuracy (power Doppler within about `1e-5`
+in median), but on a CPU it is much slower than the default. `"evd_mixed"` is faster
+still but approximate (0.7% median power Doppler error in one awake-mouse recording,
+worse with stronger clutter or more removed components); compare it with the default
+before using it. Pass the same solver to `compute_svd_cumulative_energy_threshold` as to
+the filter.
+
 ## Masking and checking artifacts
 
 A boolean VoxelData `clutter_mask` matching the IQ grid selects voxels for estimating

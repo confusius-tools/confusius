@@ -162,6 +162,14 @@ Current development version for the next ConfUSIus release.
   results agree across machines and array backends. Components may change sign
   compared with earlier versions, which does not affect confound regression
   ([#661](https://github.com/confusius-tools/confusius/pull/661)).
+- The SVD clutter filters, [`process_iq_to_power_doppler`][confusius.iq.process_iq_to_power_doppler],
+  [`process_iq_to_axial_velocity`][confusius.iq.process_iq_to_axial_velocity], and
+  [`compute_svd_cumulative_energy_threshold`][confusius.iq.compute_svd_cumulative_energy_threshold]
+  take an `svd_solver` argument. `"svd_single"` computes a single-precision SVD, faster
+  than the default on consumer GPUs at nearly the same accuracy; `"evd_mixed"` is faster
+  still but approximate. Both keep single-precision IQ in single precision. See [SVD
+  solvers](user-guide/beamformed-iq.md#svd-solvers)
+  ([#PR](https://github.com/confusius-tools/confusius/pull/PR)).
 
 ### :zap: Performance
 
