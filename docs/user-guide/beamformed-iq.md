@@ -283,10 +283,12 @@ The SVD filters accept an `svd_solver` argument that trades accuracy for speed:
 `"svd_single"` and `"evd_mixed"` also keep single-precision IQ in single precision, which
 halves the memory of each clutter window.
 
-!!! note "Speed depends on the device"
-    `"svd_single"` is faster than the default on a GPU, but much slower on a CPU: an
-    SVD of a clutter window costs far more than the eigendecomposition of its Gram
-    matrix. Use it on the CPU only when the default is not accurate enough.
+!!! note "Speed depends on the hardware"
+    `"evd_mixed"` was the fastest solver on every CPU and GPU we tested. `"svd_single"`
+    was faster than the default on a laptop GPU but slower on a workstation GPU, and
+    much slower on CPUs: an SVD of a clutter window costs far more than the
+    eigendecomposition of its Gram matrix. Time the solvers on a few windows of your
+    data before switching.
 
 The Gram matrix squares the dynamic range of the data, and weak blood components can
 hold less than a millionth of the strongest tissue component's energy. In single
@@ -530,10 +532,10 @@ cf.save(pwd, "power_doppler.zarr")
 For an in-memory recording, `iq.copy(data=cp.asarray(iq.data))` copies it to the GPU
 at once. Results match the CPU computation to floating-point precision. SVD clutter
 filters run in double precision by default, which consumer GPUs compute much more
-slowly than single precision; data-center GPUs gain the most. On consumer GPUs,
-`svd_solver="svd_single"` is faster at nearly the same accuracy (see
-[SVD solvers](#svd-solvers)). Each Dask task holds one clutter window on the GPU, so
-lower `num_workers` if the GPU runs out of memory.
+slowly than single precision; data-center GPUs gain the most. A single-precision
+`svd_solver` may be faster on your GPU (see [SVD solvers](#svd-solvers)). Each Dask
+task holds one clutter window on the GPU, so lower `num_workers` if the GPU runs out of
+memory.
 
 Most other ConfUSIus functions also accept GPU data. See [GPU Processing](gpu.md)
 for what runs where, and how to move results back to the host.

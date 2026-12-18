@@ -247,11 +247,11 @@ def clutter_filter_svd_from_indices(
 
         - `"evd_double"`: eigendecomposition of the temporal Gram matrix in double
           precision. As accurate as a double-precision SVD.
-        - `"svd_single"`: SVD of the data in single precision. Faster than
-          `"evd_double"` on GPUs, much slower on CPUs, and accurate to about `1e-5`
-          in power Doppler.
+        - `"svd_single"`: SVD of the data in single precision, accurate to about
+          `1e-5` in power Doppler. Faster than `"evd_double"` on some GPUs, slower
+          on others, and much slower on CPUs.
         - `"evd_mixed"`: Gram matrix in single precision, eigendecomposition in
-          double precision. The fastest on GPUs, but approximate: see the notes.
+          double precision. The fastest, but approximate: see the notes.
 
     Returns
     -------
