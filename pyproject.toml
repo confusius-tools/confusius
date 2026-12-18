@@ -53,7 +53,7 @@ dependencies = [
     "llvmlite>=0.46; python_version >= '3.14' and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
     "yarl>=1.18.0",
     "zarr>=3.1.3",
-    "voxeldata[all]>=0.0.18",
+    "voxeldata[all]>=0.0.19",
 ]
 
 [project.scripts]
@@ -86,6 +86,13 @@ dev = [
     "pytest-qt>=4.5.0",
     "nilearn>=0.14.1",
 ]
+# CuPy for the GPU cases of the tests, built for the driver's CUDA major version.
+cuda12 = ["cupy-cuda12x>=14.0; sys_platform != 'darwin'"]
+cuda13 = ["cupy-cuda13x>=14.0; sys_platform != 'darwin'"]
+
+[tool.uv]
+# CuPy wheels for different CUDA versions install the same `cupy` module.
+conflicts = [[{ group = "cuda12" }, { group = "cuda13" }]]
 
 [tool.numpydoc_validation]
 exclude = [
@@ -116,6 +123,10 @@ ignore-words-list = "hart,portugues"
 
 [tool.ty.src]
 include = ["src", "tests"]
+
+[tool.ty.analysis]
+# CuPy is an optional GPU backend, absent from the default environment and from CI.
+allowed-unresolved-imports = ["cupy", "cupyx.**"]
 
 [tool.pytest.ini_options]
 minversion = "8.0"
