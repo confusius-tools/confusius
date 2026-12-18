@@ -79,6 +79,17 @@ def confounds(rng):
             ),
             id="censor",
         ),
+        *(
+            pytest.param(
+                lambda s, method=method: sig.interpolate_samples(
+                    s,
+                    xr.DataArray(np.arange(120) % 10 != 0, coords={"time": s.time}),
+                    method=method,
+                ),
+                id=f"interpolate-{method}",
+            )
+            for method in ("linear", "nearest", "cubic", "pchip", "akima")
+        ),
     ],
 )
 def test_signal_processing_matches_cpu(signals, gpu_backend, process):
@@ -127,3 +138,13 @@ def test_compcor_matches_cpu(signals, gpu_backend):
     assert_allclose(
         result.explained_variance_ratio, expected.explained_variance_ratio, rtol=1e-8
     )
+
+
+def test_interpolate_makima_rejects_gpu_data(signals, gpu_backend):
+    """CuPy has no modified Akima interpolator, so `"makima"` fails clearly."""
+    mask = xr.DataArray(np.arange(120) % 10 != 0, coords={"time": signals.time})
+
+    with pytest.raises(ValueError, match="'makima' is not available for CuPy"):
+        sig.interpolate_samples(
+            gpu_backend.to_device(signals), mask, method="makima"
+        ).compute()

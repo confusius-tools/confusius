@@ -2,14 +2,14 @@
 
 import warnings
 from numbers import Real
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
-from scipy.interpolate import interp1d
 
 from confusius._dims import TIME_DIM
+from confusius._utils.backends import get_array_modules
 
 
 def get_positive_duration(value: object) -> float | None:
@@ -98,84 +98,126 @@ def infer_multidimensional_duration(
     return float(steps.min()) if steps.size else dt_fallback
 
 
+INTERPOLANT_METHODS = {
+    "barycentric": "BarycentricInterpolator",
+    "krogh": "KroghInterpolator",
+    "pchip": "PchipInterpolator",
+    "akima": "Akima1DInterpolator",
+    "makima": "Akima1DInterpolator",
+}
+"""Interpolation methods served by a SciPy interpolant class rather than `interp1d`."""
+
+
 def interpolate_timeseries(
-    ts: npt.NDArray[np.floating],
+    ts: npt.NDArray[np.number],
     acq_times: npt.NDArray[np.floating],
-    *,
     target_times: npt.NDArray[np.floating],
-    method: Literal[
-        "linear",
-        "nearest",
-        "nearest-up",
-        "zero",
-        "slinear",
-        "quadratic",
-        "cubic",
-        "previous",
-        "next",
-    ] = "linear",
+    *,
+    method: str = "linear",
     fill_value: float
     | tuple[float, float]
     | Literal["extrapolate", "nan"] = "extrapolate",
+    **kwargs: Any,
 ) -> npt.NDArray[np.floating]:
-    """Interpolate a 1D time series from acquisition times to target times.
+    """Interpolate time series along their last axis, on their own array backend.
+
+    Series sharing their timestamps are interpolated by one vectorized call, so an
+    array of many voxels sampled at the same times costs one call. Timestamps may
+    differ along some leading axes, such as the pose or slice axis of multi-pose data:
+    one call is then made per distinct set of timestamps. The methods and their
+    defaults mirror `xarray.DataArray.interp`.
 
     Parameters
     ----------
-    ts : (time,) numpy.ndarray
+    ts : (..., time) numpy.ndarray or cupy.ndarray
         Signal values at acquisition times.
-    acq_times : (time,) numpy.ndarray
-        Acquisition timestamps.
-    target_times : (time,) numpy.ndarray
-        Target timestamps to interpolate to.
-    method : {"linear", "nearest", "nearest-up", "zero", "slinear", "quadratic", "cubic", "previous", "next"}, default: "linear"
-        Interpolation method passed to `scipy.interpolate.interp1d`.
+    acq_times : (..., time) numpy.ndarray
+        Acquisition timestamps. Leading axes, if any, align with the trailing leading
+        axes of `ts` and have either its size or size one.
+    target_times : (..., new_time) numpy.ndarray
+        Target timestamps to interpolate to, with leading axes like `acq_times`.
+    method : str, default: "linear"
+        A `scipy.interpolate.interp1d` kind, `"polynomial"` (with an `order`
+        keyword), `"quintic"`, or one of `"barycentric"`, `"krogh"`, `"pchip"`,
+        `"akima"` and `"makima"`.
     fill_value : float or tuple[float, float] or {"extrapolate", "nan"}, default: "extrapolate"
-        How to handle target times that fall outside the range of the input
-        time coordinates.
+        How to handle target times that fall outside the range of the input time
+        coordinates, for the `interp1d` methods. The interpolant classes follow their
+        own `extrapolate` keyword instead.
+    **kwargs
+        Additional keyword arguments passed to the interpolator.
 
     Returns
     -------
-    numpy.ndarray
-        Interpolated signal at `target_times`.
+    (..., new_time) numpy.ndarray or cupy.ndarray
+        Interpolated signal at `target_times`, on the backend of `ts`.
+
+    Raises
+    ------
+    ValueError
+        If `method` is `"makima"` and `ts` is a CuPy array.
     """
+    xp, xp_scipy = get_array_modules(ts)
     output_dtype = (
         ts.dtype
         if np.issubdtype(ts.dtype, np.floating)
         else np.result_type(ts.dtype, np.float64)
     )
+    ts = ts.astype(output_dtype, copy=False)
 
-    interp_fill_value: float | tuple[float, float] | Literal["extrapolate"]
-    if fill_value == "nan":
-        interp_fill_value = np.nan
-    else:
-        interp_fill_value = fill_value
+    # xarray's apply_ufunc drops leading size-one axes; restore them so that the axes
+    # of the timestamps line up with those of `ts`.
+    def _pad(times: npt.ArrayLike) -> Any:
+        times = xp.asarray(times, dtype=np.float64)
+        return times.reshape((1,) * (ts.ndim - times.ndim) + times.shape)
 
-    try:
-        result = interp1d(
-            acq_times,
-            ts,
-            kind=method,
-            bounds_error=False,
-            fill_value=interp_fill_value,
-            copy=False,
-            assume_sorted=True,
-        )(target_times)
-        return result.astype(output_dtype, copy=False)
-    except ValueError as e:
-        if "derivatives at boundaries" in str(e):
-            warnings.warn(
-                f"{e}; falling back to 'linear'.",
-                stacklevel=2,
+    acq_times, target_times = _pad(acq_times), _pad(target_times)
+
+    interp1d_kwargs = {
+        "bounds_error": False,
+        "fill_value": np.nan if fill_value == "nan" else fill_value,
+        "assume_sorted": True,
+        "copy": False,
+    }
+    kind: str | int = method
+    if method == "polynomial":
+        kind = kwargs.pop("order")
+    elif method == "quintic":
+        kind = 5
+    elif method == "pchip":
+        kwargs.setdefault("extrapolate", False)
+    elif method == "makima":
+        if xp is not np:
+            raise ValueError(
+                "method='makima' is not available for CuPy arrays: CuPy's Akima "
+                "interpolator implements 'akima' only."
             )
-            result = interp1d(
-                acq_times,
-                ts,
-                kind="linear",
-                bounds_error=False,
-                fill_value=interp_fill_value,
-                copy=False,
-                assume_sorted=True,
-            )(target_times)
-            return result.astype(output_dtype, copy=False)
-        raise
+        kwargs["method"] = "makima"
+
+    def _interpolate(values: Any, times: Any, new_times: Any, kind: str | int) -> Any:
+        if method in INTERPOLANT_METHODS:
+            interpolant = getattr(xp_scipy.interpolate, INTERPOLANT_METHODS[method])
+            return interpolant(times, values, axis=-1, **kwargs)(new_times)
+        return xp_scipy.interpolate.interp1d(
+            times, values, kind=kind, axis=-1, **{**interp1d_kwargs, **kwargs}
+        )(new_times)
+
+    lead_shape = np.broadcast_shapes(acq_times.shape[:-1], target_times.shape[:-1])
+    result = xp.empty(ts.shape[:-1] + target_times.shape[-1:], dtype=output_dtype)
+    for index in np.ndindex(lead_shape):
+        # Axes where the timestamps have size one are interpolated in the same call.
+        selection = tuple(
+            i if n > 1 else slice(None) for i, n in zip(index, lead_shape, strict=True)
+        )
+        times = acq_times[tuple(i % n for i, n in zip(index, acq_times.shape))]
+        new_times = target_times[
+            tuple(i % n for i, n in zip(index, target_times.shape))
+        ]
+        try:
+            result[selection] = _interpolate(ts[selection], times, new_times, kind)
+        except ValueError as e:
+            if "derivatives at boundaries" not in str(e):
+                raise
+            warnings.warn(f"{e}; falling back to 'linear'.", stacklevel=2)
+            result[selection] = _interpolate(ts[selection], times, new_times, "linear")
+    return result

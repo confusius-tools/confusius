@@ -65,8 +65,13 @@ Functions fall into three groups.
   [`SecondLevelModel`][confusius.glm.SecondLevelModel]. Fitting and contrasts run on
   the GPU; only the conversion of statistics to *p*-values and *z*-scores, one value
   per voxel, goes through the host.
-- Multi-pose imaging: [`stack_poses`][confusius.multipose.stack_poses] and
-  [`consolidate_poses`][confusius.multipose.consolidate_poses].
+- Multi-pose imaging: [`stack_poses`][confusius.multipose.stack_poses],
+  [`consolidate_poses`][confusius.multipose.consolidate_poses], and
+  [`correct_slice_timings`][confusius.multipose.correct_slice_timings].
+- Temporal interpolation:
+  [`interpolate_samples`][confusius.signal.interpolate_samples], except with
+  `method="makima"`, which CuPy lacks, and
+  [`resample_time`][confusius.timing.resample_time].
 - Signal extraction with
   [`.vd.extract_with_mask`][voxeldata.accessors.VoxelDataAccessor.extract_with_mask],
   [`.vd.extract_with_labels`][voxeldata.accessors.VoxelDataAccessor.extract_with_labels],
@@ -92,10 +97,8 @@ need to the host and return host results.
   [`plot_carpet`][confusius.plotting.plot_carpet], and
   [`plot_napari`][confusius.plotting.plot_napari].
 
-**CPU only:** [`interpolate_samples`][confusius.signal.interpolate_samples],
-[`correct_slice_timings`][confusius.multipose.correct_slice_timings], and
-[registration](registration.md) raise an error on GPU data. Move the data back to the
-host first.
+**CPU only:** [registration](registration.md) raises an error on GPU data. Move the
+data back to the host first.
 
 ## Moving Results Back to the Host
 

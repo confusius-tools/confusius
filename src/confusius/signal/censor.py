@@ -7,6 +7,7 @@ import xarray as xr
 from xarray.core.types import InterpOptions
 
 from confusius._utils.stack import find_stack_level
+from confusius._utils.timing import interpolate_timeseries
 from confusius.validation import ensure_time_aligned
 
 
@@ -80,15 +81,17 @@ def interpolate_samples(
     method : {"linear", "nearest", "zero", "slinear", "quadratic", "cubic", "quintic", \
             "polynomial", "pchip", "barycentric", "krogh", "akima", "makima"}, \
             default: "linear"
-        Interpolation method passed to `xarray.DataArray.interp`. Common options:
+        Interpolation method, with the meaning and defaults it has in
+        `xarray.DataArray.interp`; `"makima"` is not available for CuPy arrays.
+        Common options:
 
         - `"nearest"`: Nearest-neighbor interpolation (fastest, least smooth).
         - `"linear"`: Linear interpolation (faster, less smooth).
         - `"cubic"`: Cubic spline interpolation (slower, smooth).
 
-        See `xarray.DataArray.interp` for all available methods.
     **kwargs
-        Additional keyword arguments passed to `xarray.DataArray.interp`.
+        Additional keyword arguments passed to the SciPy interpolator, such as
+        `fill_value` (NaN by default) or `order` for `method="polynomial"`.
 
     Returns
     -------
@@ -107,6 +110,8 @@ def interpolate_samples(
         coordinates.
     ValueError
         If all samples are censored (cannot interpolate).
+    ValueError
+        If `signals` is chunked along `time`.
 
     Warns
     -----
@@ -119,8 +124,8 @@ def interpolate_samples(
     -----
     - Kept samples (`sample_mask=True`) are unchanged; only censored samples
       (`sample_mask=False`) are replaced with interpolated values.
-    - Uses `xarray.DataArray.interp` which handles coordinates and Dask arrays
-      automatically.
+    - Dask-backed signals stay lazy; all voxels sampled at the same times are
+      interpolated in one vectorized call per chunk.
     - Signals with pose-dependent `(time, pose)` `time` coordinates are interpolated
       pose by pose, each on its own timestamps, but using the same `sample_mask`.
 
@@ -181,21 +186,36 @@ def interpolate_samples(
         )
         return signals
 
-    if signals.coords["time"].dims == ("time",):
-        return signals.isel(time=boolean_mask).interp(
-            time=signals.coords["time"], method=method, kwargs=kwargs
+    if signals.chunksizes.get("time", (0,))[1:]:
+        raise ValueError(
+            "signals must not be chunked along 'time' to interpolate samples; rechunk "
+            "with signals.chunk(time=-1)."
         )
-    # Pose-dependent (time, pose) timestamps: xarray interpolates along a 1D index
-    # only, so interpolate each pose on its own timestamps and reassemble.
-    interpolated = []
-    for pose in range(signals.sizes["pose"]):
-        pose_signals = signals.isel(pose=pose)
-        interpolated.append(
-            pose_signals.isel(time=boolean_mask)
-            .interp(time=pose_signals.coords["time"], method=method, kwargs=kwargs)
-            .data
-        )
-    return signals.copy(data=np.stack(interpolated, axis=signals.get_axis_num("pose")))
+
+    kept = signals.isel(time=boolean_mask)
+    output_dtype = (
+        signals.dtype
+        if np.issubdtype(signals.dtype, np.floating)
+        else np.result_type(signals.dtype, np.float64)
+    )
+    # Kept and target samples share the `time` dim but not its length, hence
+    # exclude_dims. Pose-dependent `(time, pose)` timestamps are passed along with the
+    # data, so that each pose is interpolated on its own timestamps.
+    interpolated = xr.apply_ufunc(
+        interpolate_timeseries,
+        kept,
+        kept.coords["time"].variable,
+        signals.coords["time"].variable,
+        input_core_dims=[["time"]] * 3,
+        output_core_dims=[["time"]],
+        exclude_dims={"time"},
+        dask="parallelized",
+        dask_gufunc_kwargs={"output_sizes": {"time": signals.sizes["time"]}},
+        output_dtypes=[output_dtype],
+        kwargs={"method": method, "fill_value": kwargs.pop("fill_value", "nan")}
+        | kwargs,
+    )
+    return signals.copy(data=interpolated.transpose(*signals.dims).data)
 
 
 def censor_samples(

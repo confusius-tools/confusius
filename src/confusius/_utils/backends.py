@@ -41,8 +41,8 @@ def get_array_modules(array: Any) -> tuple[ModuleType, ModuleType]:
     xp : module
         `numpy`, or `cupy` for arrays on a CUDA device.
     xp_scipy : module
-        `scipy`, or `cupyx.scipy` for arrays on a CUDA device. Its `linalg`,
-        `ndimage`, `signal` and `special` submodules are imported.
+        `scipy`, or `cupyx.scipy` for arrays on a CUDA device. Its `interpolate`,
+        `linalg`, `ndimage`, `signal` and `special` submodules are imported.
     """
     if is_cuda_array(array):
         import cupy
@@ -50,6 +50,7 @@ def get_array_modules(array: Any) -> tuple[ModuleType, ModuleType]:
         # cupyx.scipy.signal imports cupyx.jit, which warns that it is experimental.
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", "cupyx.jit", FutureWarning)
+            import cupyx.scipy.interpolate
             import cupyx.scipy.linalg
             import cupyx.scipy.ndimage
             import cupyx.scipy.signal
@@ -57,6 +58,7 @@ def get_array_modules(array: Any) -> tuple[ModuleType, ModuleType]:
 
         return cupy, cupyx.scipy
 
+    import scipy.interpolate
     import scipy.linalg
     import scipy.ndimage
     import scipy.signal

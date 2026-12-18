@@ -101,6 +101,55 @@ def test_interpolate_matches_reference_interpolation(
     xr.testing.assert_identical(result.coords.to_dataset(), signals.coords.to_dataset())
 
 
+@pytest.mark.parametrize(
+    ("method", "kwargs"),
+    [
+        ("linear", {}),
+        ("nearest", {}),
+        ("cubic", {}),
+        ("quintic", {}),
+        ("polynomial", {"order": 2}),
+        ("pchip", {}),
+        ("akima", {}),
+        ("makima", {}),
+        ("barycentric", {}),
+        ("krogh", {}),
+        ("linear", {"fill_value": "extrapolate"}),
+    ],
+)
+def test_interpolate_matches_xarray_interp(make_sample_timeseries, method, kwargs):
+    """Every method interpolates, and fills the boundaries, as `DataArray.interp` does.
+
+    The series is short because barycentric and Krogh interpolation fit one polynomial
+    through every kept sample, which is ill-conditioned for long series.
+    """
+    signals = make_sample_timeseries(n_time=12)
+    mask = np.ones(12, dtype=bool)
+    mask[[0, 4, 5, 11]] = False
+    expected = (
+        signals.isel(time=mask)
+        .interp(time=signals.coords["time"], method=method, kwargs=kwargs)
+        .values
+    )
+
+    result = interpolate_samples(
+        signals,
+        xr.DataArray(mask, coords={"time": signals.coords["time"]}),
+        method,
+        **kwargs,
+    )
+
+    assert_allclose(result.values, expected, rtol=1e-9, atol=1e-9)
+
+
+def test_interpolate_rejects_time_chunks(make_sample_timeseries, sample_mask_with_gaps):
+    """Every series needs all its samples, so `time` must hold one chunk."""
+    signals = make_sample_timeseries(n_time=100).chunk(time=20)
+
+    with pytest.raises(ValueError, match="chunked along 'time'"):
+        interpolate_samples(signals, sample_mask_with_gaps)
+
+
 def test_interpolate_voxeldata_matches_reference_interpolation(sample_voxeldata_3dt):
     """A `(time, k, j, i)` array is interpolated along `time`, voxel by voxel."""
     mask_values = np.ones(sample_voxeldata_3dt.sizes["time"], dtype=bool)
