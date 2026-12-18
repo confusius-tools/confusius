@@ -76,6 +76,7 @@ from confusius._napari._registration._panel_transforms import (
 )
 from confusius._napari._registration._panel_utils import (
     ScientificDoubleSpinBox,
+    _get_mask_dataarray,
     _get_source_dataarray,
     _is_registration_source_layer,
     _parse_comma_separated_ints,
@@ -1728,17 +1729,21 @@ class RegistrationPanel(QWidget):
 
             fixed_mask = None
             fixed_mask_layer_name = None
-            fixed_mask_layer = self._selected_layer(self._fixed_mask_combo)
-            if fixed_mask_layer is not None:
-                fixed_mask = _get_source_dataarray(fixed_mask_layer) > 0
-                fixed_mask_layer_name = fixed_mask_layer.name
-
             moving_mask = None
             moving_mask_layer_name = None
-            moving_mask_layer = self._selected_layer(self._moving_mask_combo)
-            if moving_mask_layer is not None:
-                moving_mask = _get_source_dataarray(moving_mask_layer) > 0
-                moving_mask_layer_name = moving_mask_layer.name
+            try:
+                fixed_mask_layer = self._selected_layer(self._fixed_mask_combo)
+                if fixed_mask_layer is not None:
+                    fixed_mask = _get_mask_dataarray(fixed_mask_layer, fixed)
+                    fixed_mask_layer_name = fixed_mask_layer.name
+
+                moving_mask_layer = self._selected_layer(self._moving_mask_combo)
+                if moving_mask_layer is not None:
+                    moving_mask = _get_mask_dataarray(moving_mask_layer, moving)
+                    moving_mask_layer_name = moving_mask_layer.name
+            except ValueError as exc:
+                self._set_error(str(exc))
+                return
 
             moving = _prepare_between_scan_data(moving)
             fixed = _prepare_between_scan_data(fixed)

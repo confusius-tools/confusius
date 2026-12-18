@@ -23,6 +23,27 @@ from confusius._utils.coordinates import (
 from confusius._utils.stack import find_stack_level
 
 
+def format_napari_unit(unit: Any) -> str | None:
+    """Format a napari axis unit for a VoxelData array.
+
+    Parameters
+    ----------
+    unit : pint.Unit or str or None
+        Unit reported by the layer for one axis.
+
+    Returns
+    -------
+    str or None
+        Short symbol for a Pint unit, such as `mm` or `um`, or the original
+        string. Missing units and napari's default `pixel` yield `None`.
+    """
+    if unit is None or str(unit) == "pixel":
+        return None
+    if isinstance(unit, str):
+        return unit
+    return format(unit, "~").replace("\u00b5", "u").replace("\u03bc", "u")
+
+
 def load_voxeldata_arrays(path: str | Path) -> dict[str, xr.DataArray]:
     """Load every VoxelData array a file holds, keyed by layer name.
 

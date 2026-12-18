@@ -29,11 +29,13 @@ from confusius._napari._registration._transform_payloads import (
     make_bspline_transform_payload,
     save_transform_payload,
 )
+from confusius.plotting import plot_napari
 from confusius.registration import (
     RegistrationDiagnostics,
     resample_like,
     resample_volume,
 )
+from confusius.validation import canonicalize_mask
 from confusius.xarray import create_voxeldata
 
 PANEL = "confusius._napari._registration._panel"
@@ -586,6 +588,135 @@ class TestRunRegistration:
         # create_voxeldata always sets "mm" world-coordinate units by default.
         assert tuple(str(u) for u in fixed_mask.units) == ("millimeter",) * 3
 
+    @pytest.mark.parametrize(
+        "indexers",
+        [{}, {"k": slice(2, None)}, {"i": slice(None, None, 2)}],
+        ids=["full", "cropped", "strided"],
+    )
+    def test_run_uses_painted_masks_on_image_grids(
+        self,
+        viewer,
+        registration_panel,
+        captured_run,
+        sample_voxeldata_3d,
+        sample_voxeldata_3dt,
+        indexers,
+    ):
+        """Both masks created with + match their respective images after painting.
+
+        Parameters
+        ----------
+        viewer : napari.components.ViewerModel
+            Viewer holding the images and masks.
+        registration_panel : RegistrationPanel
+            Panel attached to the viewer.
+        captured_run : dict
+            Arguments passed to the registration worker.
+        sample_voxeldata_3d : xarray.DataArray
+            Fixed image.
+        sample_voxeldata_3dt : xarray.DataArray
+            Moving time series.
+        indexers : dict
+            Voxel slices applied to both images.
+        """
+        fixed = sample_voxeldata_3d.isel(indexers)
+        moving = sample_voxeldata_3dt.isel(indexers).isel(j=slice(1, None))
+        plot_napari(moving, viewer=viewer, name="moving")
+        plot_napari(fixed, viewer=viewer, name="fixed")
+        registration_panel._moving_combo.setCurrentText("moving")
+        registration_panel._fixed_combo.setCurrentText("fixed")
+        registration_panel._new_fixed_mask_btn.click()
+        registration_panel._new_moving_mask_btn.click()
+        fixed_layer = viewer.layers["Fixed mask"]
+        moving_layer = viewer.layers["Moving mask"]
+        fixed_layer.data[0, :2, :2] = 2
+        moving_layer.data[-1, -2:, -2:] = 3
+        registration_panel._fixed_mask_combo.setCurrentText(fixed_layer.name)
+        registration_panel._moving_mask_combo.setCurrentText(moving_layer.name)
+
+        registration_panel._run_btn.click()
+
+        moving_image, fixed_image = captured_run["args"]
+        for name, image, layer in (
+            ("fixed_mask", fixed_image, fixed_layer),
+            ("moving_mask", moving_image, moving_layer),
+        ):
+            mask = captured_run["kwargs"][name]
+            canonicalize_mask(mask, image, name)
+            np.testing.assert_array_equal(mask.values, layer.data > 0)
+
+        # Replacing the array between runs must also replace the mask.
+        registration_panel._worker.finished.emit()
+        fixed_layer.data = np.flip(fixed_layer.data, axis=0).copy()
+        registration_panel._run_btn.click()
+        np.testing.assert_array_equal(
+            captured_run["kwargs"]["fixed_mask"].values, fixed_layer.data > 0
+        )
+
+    def test_run_uses_painted_edits_to_loaded_mask(
+        self, viewer, registration_panel, captured_run, sample_voxeldata_3d
+    ):
+        """A mask opened with its own VoxelData array reflects subsequent painting.
+
+        Parameters
+        ----------
+        viewer : napari.components.ViewerModel
+            Viewer holding the images and mask.
+        registration_panel : RegistrationPanel
+            Panel attached to the viewer.
+        captured_run : dict
+            Arguments passed to the registration worker.
+        sample_voxeldata_3d : xarray.DataArray
+            Image defining the mask grid.
+        """
+        plot_napari(sample_voxeldata_3d, viewer=viewer, name="moving")
+        plot_napari(sample_voxeldata_3d, viewer=viewer, name="fixed")
+        mask = xr.zeros_like(sample_voxeldata_3d, dtype=bool)
+        _, [layer] = plot_napari(mask, viewer=viewer, name="mask")
+        painted = np.asarray(layer.data)
+        painted[1:3] = 2
+        registration_panel._moving_combo.setCurrentText("moving")
+        registration_panel._fixed_combo.setCurrentText("fixed")
+        registration_panel._moving_mask_combo.setCurrentText(layer.name)
+
+        registration_panel._run_btn.click()
+
+        np.testing.assert_array_equal(
+            captured_run["kwargs"]["moving_mask"].values, painted > 0
+        )
+
+    def test_run_rejects_mismatched_mask(
+        self, viewer, registration_panel, captured_run, sample_voxeldata_3d
+    ):
+        """A mask with the wrong shape is flagged before building the worker.
+
+        Parameters
+        ----------
+        viewer : napari.components.ViewerModel
+            Viewer holding the images and mask.
+        registration_panel : RegistrationPanel
+            Panel attached to the viewer.
+        captured_run : dict
+            Arguments passed to the registration worker.
+        sample_voxeldata_3d : xarray.DataArray
+            Image whose full grid is required for the mask.
+        """
+        plot_napari(sample_voxeldata_3d, viewer=viewer, name="moving")
+        plot_napari(sample_voxeldata_3d, viewer=viewer, name="fixed")
+        mask = sample_voxeldata_3d.isel(k=slice(None, 2)) > 0
+        plot_napari(mask, viewer=viewer, name="short mask")
+        registration_panel._moving_combo.setCurrentText("moving")
+        registration_panel._fixed_combo.setCurrentText("fixed")
+        registration_panel._fixed_mask_combo.setCurrentText("short mask")
+
+        registration_panel._run_btn.click()
+
+        assert "Mask layer 'short mask' does not match the grid" in (
+            registration_panel._status.text()
+        )
+        assert not registration_panel._status.isHidden()
+        assert not captured_run
+
     def test_mask_buttons_use_affine_spacing_and_origin_for_oblique_reference(
         self, viewer, registration_panel
     ):
@@ -772,12 +903,22 @@ class TestRunRegistration:
                 spacing=(0.3, 0.2, 0.1),
             )
             fixed = moving.copy(data=np.ones((4, 6, 8), dtype=np.float32))
-            viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
-            viewer.add_image(fixed.values, name="fixed", metadata={"xarray": fixed})
+            _, [moving_layer] = plot_napari(moving, viewer=viewer, name="moving")
+            _, [fixed_layer] = plot_napari(fixed, viewer=viewer, name="fixed")
             fixed_mask = np.zeros((4, 6, 8), dtype=np.int32)
             fixed_mask[1:3] = 2
-            viewer.add_labels(fixed_mask, name="fixed mask")
-            viewer.add_labels(np.ones((4, 6, 8), dtype=np.int32), name="moving mask")
+            viewer.add_labels(
+                fixed_mask,
+                name="fixed mask",
+                scale=fixed_layer.scale,
+                translate=fixed_layer.translate,
+            )
+            viewer.add_labels(
+                np.ones_like(fixed_mask),
+                name="moving mask",
+                scale=moving_layer.scale,
+                translate=moving_layer.translate,
+            )
             registration_panel._moving_combo.setCurrentText("moving")
             registration_panel._fixed_combo.setCurrentText("fixed")
             registration_panel._fixed_mask_combo.setCurrentText("fixed mask")
