@@ -224,7 +224,7 @@ Current development version for the next ConfUSIus release.
 - The napari registration panel uses the latest edits to fixed and moving masks,
   including masks drawn on cropped or strided images. It now flags masks on a
   different grid before registration starts
-  ([#659](https://github.com/confusius-tools/confusius/issues/659)).
+  ([#670](https://github.com/confusius-tools/confusius/pull/670)).
 
 ### :books: Documentation
 
