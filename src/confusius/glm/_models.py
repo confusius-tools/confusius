@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 import scipy.linalg as spl
 
+from confusius._utils.backends import get_array_modules
+
 if TYPE_CHECKING:
     import numpy.typing as npt
 
@@ -32,8 +34,10 @@ def _positive_reciprocal(x: npt.NDArray[np.floating]) -> npt.NDArray[np.floating
         Element-wise reciprocal with zeros preserved as zeros.
     """
     # `np.where` evaluates both branches, so `1.0 / x` would warn on the zeros the
-    # select is there to discard. `np.divide` skips them instead.
-    return np.divide(1.0, x, out=np.zeros_like(x), where=x != 0)
+    # select is there to discard. Dividing by one there gives zero without warning,
+    # and works on CuPy arrays, whose ufuncs lack `where=`.
+    nonzero = x != 0
+    return nonzero / (x + ~nonzero)
 
 
 class OLSModel:
@@ -131,12 +135,14 @@ class OLSModel:
             Fitted model results containing parameter estimates, residuals, and
             statistics.
         """
+        xp, _ = get_array_modules(Y)
         whitened_Y = self.whiten(Y)
 
-        # Estimate parameters: beta = (X^T X)^-1 X^T Y.
-        beta = self.pinv_design @ whitened_Y
+        # Estimate parameters: beta = (X^T X)^-1 X^T Y. The design-only matrices are
+        # small and computed on the host; they follow Y to the GPU when it lives there.
+        beta = xp.asarray(self.pinv_design) @ whitened_Y
 
-        whitened_residuals = whitened_Y - self.whitened_design @ beta
+        whitened_residuals = whitened_Y - xp.asarray(self.whitened_design) @ beta
 
         # Estimate dispersion (variance): sigma^2 = RSS / (n - p). Sum the residuals
         # rather than using `||Y||² - beta·(X'Y)`; see `ARModel.fit` for why that
@@ -207,7 +213,8 @@ class ARModel:
     ) -> None:
         """Initialize AR model with design and per-voxel AR coefficients."""
         self.design = design
-        rho = np.asarray(rho, dtype=np.float64)
+        xp, _ = get_array_modules(rho)
+        rho = xp.asarray(rho, dtype=np.float64)
         if rho.ndim != 2:
             raise ValueError(
                 f"rho must be 2D with shape (order, n_voxels), got shape {rho.shape}"
@@ -266,6 +273,7 @@ class ARModel:
         """
         T, K = self.design.shape
         V = Y.shape[1]
+        xp, _ = get_array_modules(Y)
 
         if self.rho.shape[1] != V:
             raise ValueError(
@@ -297,6 +305,10 @@ class ARModel:
 
         B_sym = B + B.transpose(0, 2, 1)  # B[i] + B[i].T for each lag.
 
+        # The design-only arrays above are small and computed on the host; they follow
+        # Y and rho to the GPU when those live there.
+        X, L, A, B_sym, C = (xp.asarray(array) for array in (X, L, A, B_sym, C))
+
         # `XtX[v] = A - sum_i rho[i,v]·B_sym[i] + sum_{ij} rho[i,v]·rho[j,v]·C[i,j]`.
         # The three-operand term needs `optimize=True` to contract pairwise; einsum's
         # default builds the whole `(order, order, V, K, K)` intermediate, which costs
@@ -304,8 +316,8 @@ class ARModel:
         # without it.
         XtX = (
             A[np.newaxis]
-            - np.einsum("iv,ikl->vkl", self.rho, B_sym)
-            + np.einsum("iv,jv,ijkl->vkl", self.rho, self.rho, C, optimize=True)
+            - xp.einsum("iv,ikl->vkl", self.rho, B_sym)
+            + xp.einsum("iv,jv,ijkl->vkl", self.rho, self.rho, C, optimize=True)
         )  # (V, K, K)
 
         # P = X.T @ whitened_Y — clean cross of X with whitened Y. (K, V).
@@ -313,9 +325,9 @@ class ARModel:
         # Q[i] = L[i].T @ whitened_Y — lagged cross with whitened Y. (order, K, V).
         # `optimize=True` routes this through BLAS instead of einsum's own loop; on a
         # (600, 15) design and 147k voxels that is ~30x faster.
-        Q = np.einsum("itk,tv->ikv", L, whitened_Y, optimize=True)
+        Q = xp.einsum("itk,tv->ikv", L, whitened_Y, optimize=True)
         # `XtY[v] = P[:, v] - sum_i rho[i,v] · Q[i, :, v]`.
-        XtY = P.T - np.einsum("iv,ikv->vk", self.rho, Q)  # (V, K)
+        XtY = P.T - xp.einsum("iv,ikv->vk", self.rho, Q)  # (V, K)
 
         # Per-voxel normalized covariance and beta. `pinv` is the general answer: a
         # rank-deficient design gives a min-norm solution instead of a `LinAlgError`
@@ -329,11 +341,11 @@ class ARModel:
         # is safe there. `pinv` stays for the rank-deficient case, where `inv` would
         # silently return garbage rather than raise.
         if self.df_model == K:
-            cov_beta = np.linalg.inv(XtX)  # (V, K, K)
+            cov_beta = xp.linalg.inv(XtX)  # (V, K, K)
         else:
-            cov_beta = np.linalg.pinv(XtX)  # (V, K, K)
+            cov_beta = xp.linalg.pinv(XtX)  # (V, K, K)
         # beta: (V, K) transposed to (K, V) to match convention.
-        beta = np.einsum("vij,vj->vi", cov_beta, XtY).T
+        beta = xp.einsum("vij,vj->vi", cov_beta, XtY).T
 
         # Whitened residuals: wresid = wY - wX @ beta, computed without wX.
         # wX[v] @ beta[:,v] = X @ beta[:,v] - sum_i rho[i,v] * L[i] @ beta[:,v]
@@ -352,7 +364,7 @@ class ARModel:
         if self.df_residuals > 0:
             dispersion: npt.NDArray[np.float64] = rss / self.df_residuals
         else:
-            dispersion = np.full(V, np.nan)
+            dispersion = xp.full(V, np.nan)
 
         return RegressionResults(
             theta=beta,
@@ -492,7 +504,8 @@ class RegressionResults:
                 "model was dropped by minimize_memory=True; refit with "
                 "minimize_memory=False to access predicted."
             )
-        return self.model.design @ self.theta
+        xp, _ = get_array_modules(self.theta)
+        return xp.asarray(self.model.design) @ self.theta
 
     @property
     def sse(self) -> npt.NDArray[np.float64]:
@@ -545,6 +558,9 @@ class RegressionResults:
             - `"t"`: *t*-statistic (scalar or `(n_voxels,)`).
             - `"df_den"`: Denominator degrees of freedom.
         """
+        # Contrasts and an OLS covariance live on the host; move them to theta's device.
+        xp, _ = get_array_modules(self.theta)
+        contrast, cov = xp.asarray(contrast), xp.asarray(self.cov)
         if contrast.ndim == 1:
             contrast = contrast[np.newaxis, :]
 
@@ -557,11 +573,11 @@ class RegressionResults:
 
         # Compute variance: c^T @ cov_v @ c * dispersion_v.
         # cov is (V, K, K) for per-voxel AR, (K, K) for OLS.
-        if self.cov.ndim == 3:
+        if cov.ndim == 3:
             c = contrast.ravel()
-            var = np.einsum("k,vkl,l->v", c, self.cov, c)  # (V,)
+            var = xp.einsum("k,vkl,l->v", c, cov, c)  # (V,)
         else:
-            var = np.dot(np.dot(contrast, self.cov), contrast.T).squeeze()
+            var = (contrast @ cov @ contrast.T).squeeze()
         sd = np.sqrt(var * self.dispersion)
 
         t = effect * _positive_reciprocal(sd)
@@ -601,7 +617,9 @@ class RegressionResults:
             - `"df_num"`: Numerator degrees of freedom (`q`).
             - `"df_den"`: Denominator degrees of freedom.
         """
-        contrast = np.atleast_2d(np.asarray(contrast))
+        # Contrasts and an OLS covariance live on the host; move them to theta's device.
+        xp, _ = get_array_modules(self.theta)
+        contrast, cov = xp.atleast_2d(xp.asarray(contrast)), xp.asarray(self.cov)
         q = contrast.shape[0]
 
         ctheta = contrast @ self.theta  # (q, n_voxels)
@@ -613,16 +631,16 @@ class RegressionResults:
         # form that defines the F-statistic. This is the trick nilearn uses
         # (with sqrtm) so that downstream code only needs the standard
         # `sum(effect²) / dim / variance` formula to recover the correct F.
-        if self.cov.ndim == 3:
-            cov_q = np.einsum("qk,vkl,pl->vqp", contrast, self.cov, contrast)
-            invcov = np.linalg.inv(cov_q)
-            L = np.linalg.cholesky(invcov)  # (V, q, q)
-            whitened = np.einsum("vpq,pv->qv", L, ctheta)  # (q, V)
+        if cov.ndim == 3:
+            cov_q = xp.einsum("qk,vkl,pl->vqp", contrast, cov, contrast)
+            invcov = xp.linalg.inv(cov_q)
+            L = xp.linalg.cholesky(invcov)  # (V, q, q)
+            whitened = xp.einsum("vpq,pv->qv", L, ctheta)  # (q, V)
             cov_full = cov_q * self.dispersion[:, None, None]
         else:
-            cov_q = contrast @ self.cov @ contrast.T  # (q, q)
-            invcov = spl.inv(cov_q)
-            L = np.linalg.cholesky(invcov)  # (q, q)
+            cov_q = contrast @ cov @ contrast.T  # (q, q)
+            invcov = xp.linalg.inv(cov_q)
+            L = xp.linalg.cholesky(invcov)  # (q, q)
             whitened = L.T @ ctheta  # (q, V)
             cov_full = cov_q[None, ...] * self.dispersion[:, None, None]
 

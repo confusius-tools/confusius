@@ -22,6 +22,7 @@ from sklearn.model_selection import (
 from voxeldata.extract import extract_with_mask, unmask
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
+from confusius._utils.backends import to_numpy
 from confusius._utils.io import is_h5py_backed
 from confusius._utils.progress import progress_bar
 from confusius._utils.stack import find_stack_level
@@ -558,7 +559,8 @@ class SearchLight(BaseEstimator):
                     f"{y_array.shape[0]} samples."
                 )
 
-        features = np.asarray(extract_with_mask(X_ordered, mask).values)
+        # scikit-learn estimators need NumPy, so GPU samples are copied to the host.
+        features = to_numpy(extract_with_mask(X_ordered, mask).data)
         if not np.isfinite(features).all():
             raise ValueError(
                 "The masked data contains non-finite values (NaN or inf), so every "

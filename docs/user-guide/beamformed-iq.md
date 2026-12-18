@@ -501,16 +501,8 @@ single precision; data-center GPUs gain the most. Each Dask task holds one clutt
 window in double precision on the GPU, so lower `num_workers` if the GPU runs out of
 memory.
 
-Other ConfUSIus functions do not all support GPU arrays yet, and those that don't raise
-an error. Move a result back to the CPU before using them. Both ways keep its geometry:
-
-```python
-# Lazy: each chunk is copied back when the graph executes.
-pwd_cpu = pwd.copy(data=pwd.data.map_blocks(cp.asnumpy))
-
-# Eager: computes the result and copies it back at once.
-pwd_cpu = pwd.as_numpy()
-```
+Most other ConfUSIus functions also accept GPU data. See [GPU Processing](gpu.md)
+for what runs where, and how to move results back to the host.
 
 ### Processing remote recordings
 

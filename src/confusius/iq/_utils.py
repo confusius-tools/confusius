@@ -1,8 +1,6 @@
 """Shared helpers for confusius.iq.process and confusius.iq.clutter_filters."""
 
-import warnings
-from types import ModuleType
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 from uuid import uuid4
 
 import numpy as np
@@ -13,40 +11,6 @@ from confusius.validation import canonicalize_mask, canonicalize_voxeldata
 
 if TYPE_CHECKING:
     from dask.array import Array
-
-
-def get_array_modules(array: Any) -> tuple[ModuleType, ModuleType]:
-    """Return the array and SciPy-like modules matching an array's device.
-
-    Parameters
-    ----------
-    array : Any
-        NumPy or CuPy array, or a Dask array of either.
-
-    Returns
-    -------
-    xp : module
-        `numpy`, or `cupy` for arrays on a CUDA device.
-    xp_scipy : module
-        `scipy`, or `cupyx.scipy` for arrays on a CUDA device. Its `linalg` and
-        `signal` submodules are imported.
-    """
-    # Dask arrays declare their chunk type through `_meta`.
-    if hasattr(getattr(array, "_meta", array), "__cuda_array_interface__"):
-        import cupy
-
-        # cupyx.scipy.signal imports cupyx.jit, which warns that it is experimental.
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", "cupyx.jit", FutureWarning)
-            import cupyx.scipy.linalg
-            import cupyx.scipy.signal
-
-        return cupy, cupyx.scipy
-
-    import scipy.linalg
-    import scipy.signal
-
-    return np, scipy
 
 
 def get_chunked_iq_data(iq: xr.DataArray) -> "Array":

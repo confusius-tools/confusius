@@ -120,6 +120,10 @@ Current development version for the next ConfUSIus release.
   Voxel names (`k`, `j`, `i`) now raise; for oblique data they used to select axes of
   the resampled display grid rather than the array's own voxel axes
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- [`interpolate_samples`][confusius.signal.interpolate_samples] requires Dask-backed
+  signals to hold `time` in one chunk, like the other temporal filters, and raises
+  otherwise; rechunk with `signals.chunk(time=-1)`
+  ([#661](https://github.com/confusius-tools/confusius/pull/661)).
 
 ### :sparkles: Enhancements
 
@@ -144,6 +148,27 @@ Current development version for the next ConfUSIus release.
   [`compute_svd_cumulative_energy_threshold`][confusius.iq.compute_svd_cumulative_energy_threshold],
   and every clutter filter keep the data on the GPU and return CuPy-backed results
   ([#660](https://github.com/confusius-tools/confusius/pull/660)).
+- Most of ConfUSIus now accepts GPU data: signal processing, quality control, spatial
+  smoothing, connectivity, general linear models, decomposition, decoding,
+  statistical thresholding, multi-pose processing, temporal interpolation, and
+  plotting work
+  on VoxelData arrays backed by CuPy arrays or Dask arrays of CuPy chunks. Voxel-wise
+  computations stay on the GPU; functions built on SciPy, scikit-learn, Matplotlib, or
+  napari copy what they need to the host. See the new [GPU
+  Processing](user-guide/gpu.md) guide for what runs where
+  ([#661](https://github.com/confusius-tools/confusius/pull/661)).
+- [`compute_compcor_confounds`][confusius.signal.compute_compcor_confounds] gives each
+  component a deterministic sign, its largest-magnitude entry being positive, so
+  results agree across machines and array backends. Components may change sign
+  compared with earlier versions, which does not affect confound regression
+  ([#661](https://github.com/confusius-tools/confusius/pull/661)).
+
+### :zap: Performance
+
+- [`correct_slice_timings`][confusius.multipose.correct_slice_timings] interpolates all
+  voxels of a slice or pose in one call instead of one call per voxel, about 20 times
+  faster on a single core for a few thousand voxels
+  ([#661](https://github.com/confusius-tools/confusius/pull/661)).
 
 ### :bug: Fixes
 

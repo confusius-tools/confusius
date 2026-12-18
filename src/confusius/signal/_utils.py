@@ -3,6 +3,8 @@
 import numpy as np
 import xarray as xr
 
+from confusius._utils.backends import to_numpy
+
 
 def remove_zero_variance_voxels(
     signals: xr.DataArray,
@@ -39,7 +41,7 @@ def remove_zero_variance_voxels(
     """
     voxel_std = signals.std(dim="time", ddof=1)
 
-    nonzero_mask = voxel_std.values > variance_tolerance
+    nonzero_mask = to_numpy(voxel_std.data) > variance_tolerance
 
     if not np.any(nonzero_mask):
         raise ValueError(

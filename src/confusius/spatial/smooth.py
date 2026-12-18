@@ -3,10 +3,10 @@
 import warnings
 
 import numpy as np
-import scipy.ndimage
 import xarray as xr
 
 from confusius._dims import VOXEL_DIMS
+from confusius._utils.backends import get_array_modules
 from confusius.validation import canonicalize_voxeldata
 
 _FWHM_TO_SIGMA = 1.0 / (2.0 * np.sqrt(2.0 * np.log(2.0)))
@@ -16,21 +16,22 @@ _FWHM_TO_SIGMA = 1.0 / (2.0 * np.sqrt(2.0 * np.log(2.0)))
 def _gaussian_smooth(
     arr: np.ndarray, sigmas: list[float], ensure_finite: bool
 ) -> np.ndarray:
-    """Apply a Gaussian filter to a NumPy array.
+    """Apply a Gaussian filter to a NumPy or CuPy array.
 
     Parameters
     ----------
-    arr : numpy.ndarray
+    arr : numpy.ndarray or cupy.ndarray
         Input array.
     sigmas : list of float
         Gaussian sigma in voxel units for each axis. Zero means no smoothing.
     ensure_finite : bool
         If True, replace non-finite values with zero before filtering.
     """
+    _, xp_scipy = get_array_modules(arr)
     if ensure_finite:
         arr = arr.copy()
         arr[~np.isfinite(arr)] = 0.0
-    return scipy.ndimage.gaussian_filter(arr, sigma=sigmas)
+    return xp_scipy.ndimage.gaussian_filter(arr, sigma=sigmas)
 
 
 def smooth_volume(

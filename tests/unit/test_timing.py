@@ -350,3 +350,17 @@ def test_resample_to_uniform_time_rejects_invalid_auto_step() -> None:
 
     with pytest.raises(ValueError, match="Cannot compute representative time step"):
         resample_to_uniform_time(data)
+
+
+@pytest.mark.parametrize("method", ["linear", "cubic"])
+def test_resample_time_matches_cpu_on_gpu(sample_voxeldata_3dt, gpu_backend, method):
+    """Resampling CuPy data equals NumPy and keeps the result on the GPU."""
+    time = sample_voxeldata_3dt.coords["time"].values
+    new_time = np.linspace(time[0], time[-1], 2 * time.size)
+    expected = resample_time(sample_voxeldata_3dt, new_time, method=method)
+
+    result = resample_time(
+        gpu_backend.to_device(sample_voxeldata_3dt), new_time, method=method
+    )
+
+    assert_allclose(gpu_backend.to_host(result), expected.values, rtol=1e-10)

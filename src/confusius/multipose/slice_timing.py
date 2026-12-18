@@ -150,18 +150,16 @@ def correct_slice_timings(
 
     target_times = target_time_coord.values
 
-    # apply_ufunc vectorizes over all dims except "time" (the core dim), calling
-    # interpolate_timeseries once per (sweep_pos, *other_dims) element.
-    # dask="parallelized" keeps the computation lazy when da is dask-backed. The time
-    # dimension must not be chunked for interp1d to receive full series;
-    # validate_time_series enforces this above.
+    # interpolate_timeseries interpolates all voxels sharing a sweep position in one
+    # call. dask="parallelized" keeps the computation lazy when da is dask-backed; the
+    # time dimension must not be chunked for every call to receive full series, which
+    # canonicalize_voxeldata enforces above.
     result = xr.apply_ufunc(
         interpolate_timeseries,
         da,
         timing_coord,
         input_core_dims=[["time"], ["time"]],
         output_core_dims=[["time"]],
-        vectorize=True,
         dask="parallelized",
         output_dtypes=[da.dtype],
         kwargs={

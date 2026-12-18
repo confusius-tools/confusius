@@ -80,7 +80,8 @@ def _fit_run(
     # FirstLevelModel.fit), so extract_with_mask's data.stack(space=...) stacks away
     # everything but time. xarray.stack always appends the new stacked dim at the
     # end, so the result is already (time, space); no transpose needed.
-    data_2d = extract_with_mask(run, mask).values
+    # `.compute().data` keeps CuPy samples on the GPU, where `.values` would not.
+    data_2d = extract_with_mask(run, mask).compute().data
 
     if ar_order == 0:
         # Pure OLS.

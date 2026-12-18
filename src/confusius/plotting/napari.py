@@ -16,6 +16,7 @@ import numpy as np
 import xarray as xr
 
 from confusius._dims import CORE_DIMS, POSE_DIM, TIME_DIM, VOXEL_DIMS, WORLD_DIMS
+from confusius._utils.backends import move_to_host
 from confusius._utils.napari import (
     build_napari_layer_data,
     get_napari_layer_geometry,
@@ -252,6 +253,8 @@ def plot_napari(
     >>> viewer, layers = plot_napari(data)
     >>> viewer, layers = plot_napari(roi_mask, viewer=viewer, layer_type="labels")
     """
+    # napari needs host arrays; GPU samples are copied here.
+    data = move_to_host(data)
     built_layers = build_napari_layer_data(
         data,
         name=layer_kwargs.pop("name", None),
