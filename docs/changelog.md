@@ -169,7 +169,7 @@ Current development version for the next ConfUSIus release.
   than the default on consumer GPUs at nearly the same accuracy; `"evd_mixed"` is faster
   still but approximate. Both keep single-precision IQ in single precision. See [SVD
   solvers](user-guide/beamformed-iq.md#svd-solvers)
-  ([#PR](https://github.com/confusius-tools/confusius/pull/PR)).
+  ([#664](https://github.com/confusius-tools/confusius/pull/664)).
 
 ### :zap: Performance
 
