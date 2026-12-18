@@ -622,6 +622,26 @@ class TestRunRegistration:
             [expected_origin[world_dim[d]] for d in ("k", "j", "i")],
         )
 
+    def test_mask_button_follows_reversed_reference_axes(
+        self, viewer, registration_panel
+    ):
+        """The mask covers a reference whose axes run against the world axes (#658)."""
+        moving = create_voxeldata(
+            np.zeros((4, 6, 8), dtype=np.float32),
+            dims=("k", "j", "i"),
+            spacing=(0.3, 0.2, 0.1),
+            origin=(1.0, 2.0, 3.0),
+        ).vd.rotate(180, "z")
+        viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
+        registration_panel._moving_combo.setCurrentText("moving")
+
+        registration_panel._new_moving_mask_btn.click()
+
+        mask = viewer.layers["Moving mask"]
+        affine = moving.vd.voxel_to_world
+        np.testing.assert_allclose(mask.scale, np.diag(affine)[:3])
+        np.testing.assert_allclose(mask.translate, affine[:3, 3])
+
     def test_mask_buttons_require_selected_reference_layer(
         self, viewer, registration_panel
     ):

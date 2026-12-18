@@ -221,6 +221,10 @@ Current development version for the next ConfUSIus release.
 - Hovering a plot drawn from a label map or mask that holds NaN or infinite values,
   such as a mask resampled with NaN fill, no longer raises; those voxels show no
   label ([#648](https://github.com/confusius-tools/confusius/pull/648)).
+- [`plot_napari`][confusius.plotting.plot_napari] and the napari plugin draw volumes
+  with reversed axes, such as after a flip or a 180° rotation, at their world position
+  and orientation. The `scale` of these layers is negative along reversed axes
+  ([#667](https://github.com/confusius-tools/confusius/pull/667)).
 
 ### :books: Documentation
 

@@ -166,6 +166,28 @@ class TestPlotNapari:
         npt.assert_allclose(layer.translate, [1.0, 2.0, 3.0], rtol=1e-5)
         viewer.close()
 
+    def test_half_turn_draws_voxels_at_their_world_position(
+        self, sample_voxeldata_3d, make_napari_viewer
+    ):
+        """Axes running against their world axis are drawn in that direction.
+
+        Regression test for #658: a half turn about `z` reverses `y` and `x` only, and
+        the volume was drawn unrotated, starting from its first voxel.
+        """
+        data = sample_voxeldata_3d.vd.rotate(180, "z")
+        viewer = make_napari_viewer()
+        _, [layer] = plot_napari(data, viewer=viewer)
+
+        voxels = np.indices(data.shape).reshape(3, -1)
+        affine = data.vd.voxel_to_world
+        npt.assert_array_equal(np.asarray(layer.data), data.values)
+        npt.assert_allclose(
+            np.diag(layer.scale) @ voxels + layer.translate[:, None],
+            affine[:3, :3] @ voxels + affine[:3, 3:],
+            atol=1e-10,
+        )
+        viewer.close()
+
     def test_length_three_spatial_axis_not_treated_as_rgb(
         self, sample_voxeldata_3d, make_napari_viewer
     ):
