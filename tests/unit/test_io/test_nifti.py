@@ -1114,6 +1114,28 @@ class TestLoadNifti:
             loaded.vd.transforms["bspline_initialization"], extra_affine
         )
 
+    def test_load_nifti_warns_when_sidecar_reference_form_is_invalid(
+        self, tmp_path: Path
+    ) -> None:
+        """Sidecar transforms relative to a form missing from the header stay as-is."""
+        extra_affine = np.diag([2.0, 2.0, 2.0, 1.0]).tolist()
+        image = _make_image((8, 6, 4))
+        image.set_qform(np.eye(4), code=1)
+        image.set_sform(None, code=0)
+        path = _write_nifti(
+            tmp_path / "invalid_reference.nii.gz",
+            image,
+            {
+                "ConfUSIusAffines": {"lab": extra_affine},
+                "ConfUSIusAffinesReference": "sform",
+            },
+        )
+
+        with pytest.warns(UserWarning, match="relative to the sform, which is not"):
+            loaded = load_nifti(path)
+
+        np.testing.assert_array_equal(loaded.vd.transforms["lab"], extra_affine)
+
     def test_load_nifti_renames_former_sidecar_transforms(self, tmp_path: Path) -> None:
         """Sidecars saved before 0.11.0 name transforms `world_to_<space>`."""
         brain = np.diag([2.0, 2.0, 2.0, 1.0]).tolist()
@@ -2077,7 +2099,12 @@ class TestSaveNifti:
             qform, _swap_axis_order(scanner @ voxel_to_world), atol=1e-5
         )
         assert (qform_code, sform_code) == (2, 2)
-        assert _read_sidecar(path)["ConfUSIusAffines"] == {"lab": lab.tolist()}
+        sidecar = _read_sidecar(path)
+        # Sidecar transforms are stored relative to the sform's world space.
+        assert sidecar["ConfUSIusAffinesReference"] == "sform"
+        np.testing.assert_allclose(
+            sidecar["ConfUSIusAffines"]["lab"], lab @ np.linalg.inv(template)
+        )
 
     @pytest.mark.parametrize("form", ["qform", "sform"])
     def test_save_missing_affine_key_raises(self, tmp_path, spatial_volume, form):
@@ -2163,9 +2190,11 @@ class TestSaveNifti:
             _swap_axis_order(world_to_template @ data.vd.voxel_to_world),
             atol=1e-5,
         )
-        assert _read_sidecar(path)["ConfUSIusAffines"] == {
-            "qform": sheared_affine.tolist()
-        }
+        sidecar_affines = _read_sidecar(path)["ConfUSIusAffines"]
+        assert set(sidecar_affines) == {"qform"}
+        np.testing.assert_allclose(
+            sidecar_affines["qform"], sheared_affine @ np.linalg.inv(world_to_template)
+        )
 
 
 class TestConvertToNifti:
@@ -2580,6 +2609,37 @@ class TestRoundtrip:
         np.testing.assert_allclose(
             reloaded.header.get_sform(coded=True)[0], sform, atol=1e-4
         )
+
+    @pytest.mark.parametrize("coordinate_affine", ["auto", "qform"])
+    def test_roundtrip_reexpresses_sidecar_transforms_in_loaded_world(
+        self, tmp_path, spatial_volume, coordinate_affine
+    ):
+        """Sidecar transforms follow the world space the loader picks.
+
+        Regression (#665): saving with an `sform` transform and reloading with
+        the sform as world space returned the sidecar `lab` transform unchanged, i.e.
+        relative to the old (lab) world instead of the new (sform) one.
+        """
+        probe = np.eye(4)
+        probe[:3, 3] = [0.5, -1.0, 2.0]
+        moving_to_atlas = np.eye(4)
+        moving_to_atlas[0, 1] = 0.2
+        moving_to_atlas[:3, 3] = [1.0, 2.0, 3.0]
+        data = spatial_volume.vd.assign_transforms(
+            lab=np.eye(4), probe=probe, sform=moving_to_atlas
+        )
+        path = tmp_path / "registered.nii.gz"
+        save_nifti(data, path)
+
+        loaded = load_nifti(path, coordinate_affine=coordinate_affine)
+
+        # Every transform must place a voxel where it was before saving.
+        for name in ("lab", "probe", "sform"):
+            np.testing.assert_allclose(
+                loaded.vd.transforms[name] @ loaded.vd.voxel_to_world,
+                data.vd.transforms[name] @ data.vd.voxel_to_world,
+                atol=1e-5,
+            )
 
     def test_roundtrip_qform_after_applying_added_sform_key(self, tmp_path):
         """Applying a user-added `sform` by key keeps the original qform.

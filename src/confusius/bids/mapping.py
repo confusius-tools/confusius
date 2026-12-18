@@ -86,6 +86,7 @@ CONFUSIUS_INTERNAL_FIELDS: Final[frozenset[str]] = frozenset(
         "sform_code",
         "qform_code",
         "affines",
+        "affines_reference",
         "units",
         "long_name",
         "cmap",

@@ -221,6 +221,11 @@ Current development version for the next ConfUSIus release.
 - Hovering a plot drawn from a label map or mask that holds NaN or infinite values,
   such as a mask resampled with NaN fill, no longer raises; those voxels show no
   label ([#648](https://github.com/confusius-tools/confusius/pull/648)).
+- [`load_nifti`][confusius.io.load_nifti] re-expresses the space transforms kept in
+  the JSON sidecar, such as the `lab` and `probe` transforms of SCAN data, relative to
+  the world space it loads. Before, a file saved with an `sform` transform reloaded
+  them unchanged, relative to the wrong world space
+  ([#PR](https://github.com/confusius-tools/confusius/pull/PR)).
 
 ### :books: Documentation
 
