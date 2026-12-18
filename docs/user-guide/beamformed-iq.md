@@ -270,6 +270,41 @@ pwd = iq.fusi.iq.process_to_power_doppler(
 )
 ```
 
+### SVD solvers
+
+The SVD filters accept an `svd_solver` argument that trades accuracy for speed:
+
+| `svd_solver` | Computation | Accuracy |
+| --- | --- | --- |
+| `"evd_double"` (default) | Eigendecomposition of the temporal Gram matrix, in double precision. | Matches a double-precision SVD. |
+| `"svd_single"` | SVD of the data, in single precision. | Power Doppler within about `1e-5` of a double-precision SVD, in median relative error. |
+| `"evd_mixed"` | Gram matrix in single precision, eigendecomposition in double precision. | Approximate; see below. |
+
+`"svd_single"` and `"evd_mixed"` also keep single-precision IQ in single precision, which
+halves the memory of each clutter window.
+
+!!! note "Speed depends on the hardware"
+    `"evd_mixed"` was the fastest solver on every CPU and GPU we tested. `"svd_single"`
+    was faster than the default on a laptop GPU but slower on a workstation GPU, and
+    much slower on CPUs: an SVD of a clutter window costs far more than the
+    eigendecomposition of its Gram matrix. Time the solvers on a few windows of your
+    data before switching.
+
+The Gram matrix squares the dynamic range of the data, and weak blood components can
+hold less than a millionth of the strongest tissue component's energy. In single
+precision, `"evd_mixed"` resolves these components only approximately: on an awake
+mouse recording with 40 of 300 components removed, power Doppler differed from a
+double-precision SVD by 0.7% in median. Its error grows with stronger clutter or a
+higher `low_cutoff`, so compare it with the default on your data before relying on it.
+
+```python
+pwd = iq.fusi.iq.process_to_power_doppler(low_cutoff=40, svd_solver="svd_single")
+```
+
+When computing a threshold with
+[`compute_svd_cumulative_energy_threshold`][confusius.iq.compute_svd_cumulative_energy_threshold],
+pass the same `svd_solver` as the filter that will use it.
+
 ## Processing Windows and Custom Functions
 
 ### Nested Sliding Windows
@@ -496,9 +531,10 @@ cf.save(pwd, "power_doppler.zarr")
 
 For an in-memory recording, `iq.copy(data=cp.asarray(iq.data))` copies it to the GPU
 at once. Results match the CPU computation to floating-point precision. SVD clutter
-filters run in double precision, which consumer GPUs compute much more slowly than
-single precision; data-center GPUs gain the most. Each Dask task holds one clutter
-window in double precision on the GPU, so lower `num_workers` if the GPU runs out of
+filters run in double precision by default, which consumer GPUs compute much more
+slowly than single precision; data-center GPUs gain the most. A single-precision
+`svd_solver` may be faster on your GPU (see [SVD solvers](#svd-solvers)). Each Dask
+task holds one clutter window on the GPU, so lower `num_workers` if the GPU runs out of
 memory.
 
 Most other ConfUSIus functions also accept GPU data. See [GPU Processing](gpu.md)

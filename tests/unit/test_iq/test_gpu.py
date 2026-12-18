@@ -57,6 +57,35 @@ def test_power_doppler_matches_cpu(
     assert_allclose(gpu_backend.to_host(result), expected.values, rtol=1e-10)
 
 
+@pytest.mark.parametrize("svd_solver", ["evd_double", "svd_single", "evd_mixed"])
+@pytest.mark.parametrize("few_voxels", [False, True], ids=["gram", "svd_fallback"])
+def test_svd_solvers_match_cpu(
+    sample_voxeldata_iq_dataarray, gpu_backend, svd_solver, few_voxels
+):
+    """Every SVD solver gives the NumPy power Doppler on CuPy data.
+
+    A 3-voxel mask, under half the 10-volume window, takes the SVD fallback of the
+    Gram eigendecomposition solvers.
+    """
+    iq = sample_voxeldata_iq_dataarray.astype(np.complex64)
+    clutter_mask = None
+    if few_voxels:
+        clutter_mask = iq.isel(time=0, drop=True).real > 2
+        clutter_mask[0, 0, :3] = True
+    kwargs: dict[str, Any] = {
+        "low_cutoff": 2,
+        "clutter_window_width": 10,
+        "clutter_mask": clutter_mask,
+        "svd_solver": svd_solver,
+    }
+
+    expected = process_iq_to_power_doppler(iq, **kwargs)
+    result = process_iq_to_power_doppler(gpu_backend.to_device(iq), **kwargs)
+
+    rtol = 1e-10 if svd_solver == "evd_double" else 1e-4
+    assert_allclose(gpu_backend.to_host(result), expected.values, rtol=rtol)
+
+
 @pytest.mark.parametrize("spatial_kernel", [1, 3])
 def test_axial_velocity_matches_cpu(
     sample_voxeldata_iq_dataarray, gpu_backend, spatial_kernel
