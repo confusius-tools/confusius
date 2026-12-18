@@ -229,6 +229,10 @@ Current development version for the next ConfUSIus release.
   them, right-multiply each sidecar transform by `da.vd.transforms["qform"]`, and
   save them again
   ([#666](https://github.com/confusius-tools/confusius/pull/666)).
+- [`plot_napari`][confusius.plotting.plot_napari] and the napari plugin draw volumes
+  with reversed axes, such as after a flip or a 180° rotation, at their world position
+  and orientation. The `scale` of these layers is negative along reversed axes
+  ([#658](https://github.com/confusius-tools/confusius/issues/658)).
 
 ### :books: Documentation
 

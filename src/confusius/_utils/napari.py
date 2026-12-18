@@ -14,7 +14,7 @@ from napari.types import FullLayerData
 from napari.utils.colormaps import DirectLabelColormap, ensure_colormap
 from napari.utils.notifications import show_warning
 
-from confusius._dims import POSE_DIM, TIME_DIM
+from confusius._dims import POSE_DIM, TIME_DIM, VOXEL_DIMS
 from confusius._utils.atlas import build_atlas_cmap_and_norm
 from confusius._utils.coordinates import (
     get_coordinate_origins,
@@ -171,7 +171,8 @@ def get_napari_layer_geometry(
     Returns
     -------
     scale : list[float]
-        Per-dimension scale, in `data.dims` order.
+        Per-dimension scale, in `data.dims` order. Negative for a voxel dimension that
+        runs against its world axis, such as after a flip or a 180° rotation.
     translate : list[float]
         Per-dimension translation, in `data.dims` order.
     axis_labels : list[str]
@@ -183,7 +184,7 @@ def get_napari_layer_geometry(
     non_uniform : list[str]
         Dimension names whose coordinates were non-uniform (median spacing used).
     spacing : dict[str, float]
-        Spacing per dimension name, as used to compute `scale`.
+        Spacing per dimension name, the magnitude of `scale`.
     """
     all_dims = [str(dim) for dim in data.dims]
 
@@ -192,6 +193,13 @@ def get_napari_layer_geometry(
     spacing = {
         dim: fusi_spacing[dim] if fusi_spacing.get(dim) is not None else fallback
         for dim, fallback in coordinate_spacing.items()
+    }
+    # `.vd.spacing` is a length, so the direction of each axis has to come from
+    # `.vd.direction`: without it, flipped axes were drawn the wrong way from their
+    # first voxel (#658).
+    signs = {
+        dim: -1 if cosine < 0 else 1
+        for dim, cosine in zip(VOXEL_DIMS, np.diag(data.vd.direction), strict=True)
     }
     origin = {**get_coordinate_origins(data), **data.vd.origin}
     world_dim = {"k": "z", "j": "y", "i": "x"}
@@ -208,7 +216,7 @@ def get_napari_layer_geometry(
             and coord.dims == (dim,)
             and np.issubdtype(coord.dtype, np.number)
         )
-        scale.append(spacing[dim])
+        scale.append(signs.get(dim, 1) * spacing[dim])
         translate.append(
             np.float64(coord.values[0]).item() if is_world_coord else origin[coord_name]
         )
