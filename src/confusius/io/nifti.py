@@ -1403,6 +1403,17 @@ def convert_from_nifti(
         attrs["affines"] = rename_legacy_transforms(
             attrs["affines"], hint="Save the file again to store the new names."
         )
+    # Sidecar transforms are relative to the world space of the default header form
+    # (sform if valid, else qform, as `coordinate_affine="auto"` selects). Re-express
+    # them relative to the world selected above, which differs when
+    # `coordinate_affine` forces the other form.
+    header_transforms = affine_attrs.get("affines", {})
+    reference = "sform" if "sform" in header_transforms else "qform"
+    if "affines" in attrs and reference in header_transforms:
+        attrs["affines"] = {
+            k: np.asarray(v) @ header_transforms[reference]
+            for k, v in attrs["affines"].items()
+        }
     # Merge NIfTI-header-derived affines with any pre-existing affines (e.g. loaded
     # from the sidecar) so sidecar entries like `bspline_initialization` are not
     # clobbered by the qform/sform keys coming from the file header.
@@ -1601,6 +1612,10 @@ def load_nifti(
 
     If both codes are zero, a warning is emitted, coordinates are built from `pixdim`
     only (origin 0, step = voxel size), and `da.vd.transforms` stays empty.
+
+    Transforms stored in the JSON sidecar (`ConfUSIusAffines`) are relative to the
+    world space of the form `coordinate_affine="auto"` selects. They are re-expressed
+    relative to the loaded world space, whichever header form defines it.
 
     Choosing `coordinate_affine="sform"` or `"qform"` *forces* that header affine:
     unlike `"auto"`, there is no fallback to the other form or to `pixdim` when the
@@ -2408,6 +2423,7 @@ def _build_nifti_sidecar_metadata(
     timing_metadata: dict[str, Any],
     stored_affines: dict[str, Any],
     written_header_affine_keys: set[str],
+    header_affines: dict[str, npt.NDArray[np.floating]],
 ) -> dict[str, Any]:
     """Build the JSON sidecar payload before BIDS field conversion.
 
@@ -2422,12 +2438,17 @@ def _build_nifti_sidecar_metadata(
     written_header_affine_keys : set of str
         Keys from `data_array.vd.transforms` that were actually written into the
         NIfTI qform and/or sform header fields.
+    header_affines : dict[str, numpy.ndarray]
+        NIfTI-ordered `(4, 4)` affines actually written to the header, keyed by form
+        name (`"qform"`, `"sform"`). Only forms with a positive code are included.
 
     Returns
     -------
     dict[str, Any]
         Metadata dictionary combining serializable DataArray attrs, non-header affines,
-        and timing metadata.
+        and timing metadata. Non-header affines are re-expressed relative to the
+        world space of the header form `load_nifti` selects by default: sform if
+        written, else qform.
     """
 
     sidecar_attrs = {
@@ -2444,12 +2465,26 @@ def _build_nifti_sidecar_metadata(
             sidecar_attrs[key] = float(convert_time_units(value, from_unit, "ms"))
 
     extra_affines = {
-        k: np.asarray(v).tolist()
+        k: np.asarray(v)
         for k, v in stored_affines.items()
         if k not in written_header_affine_keys
     }
+    # The loader rebuilds world space from a header form, which may differ from the
+    # current world (e.g. after assigning an `sform` transform). Re-express sidecar
+    # transforms relative to the world of the form it selects by default, following
+    # the usual NIfTI reader rule (sform if valid, else qform), so it can map them
+    # back to whichever world it picks.
+    reference = "sform" if "sform" in header_affines else "qform"
+    if extra_affines and reference in header_affines:
+        world_to_reference = header_affines[reference] @ np.linalg.inv(
+            _build_nifti_voxel_to_world_affine(data_array)
+        )
+        reference_to_world = np.linalg.inv(
+            world_to_reference[[2, 1, 0, 3]][:, [2, 1, 0, 3]]
+        )
+        extra_affines = {k: v @ reference_to_world for k, v in extra_affines.items()}
     if extra_affines:
-        sidecar_attrs["affines"] = extra_affines
+        sidecar_attrs["affines"] = {k: v.tolist() for k, v in extra_affines.items()}
 
     sidecar_attrs.update(_build_extra_dim_sidecar_metadata(data_array))
     sidecar_attrs.update(timing_metadata)
@@ -2700,8 +2735,20 @@ def convert_to_nifti(
         resolved_qform_code=resolved_qform_code,
         resolved_sform_code=resolved_sform_code,
     )
+    written_header_affines = {
+        name: affine
+        for name, affine, code in (
+            ("qform", qform_affine, resolved_qform_code),
+            ("sform", sform_affine, resolved_sform_code),
+        )
+        if affine is not None and code > 0
+    }
     sidecar_attrs = _build_nifti_sidecar_metadata(
-        data_array, timing_metadata, stored_affines, written_header_affine_keys
+        data_array,
+        timing_metadata,
+        stored_affines,
+        written_header_affine_keys,
+        written_header_affines,
     )
     metadata = to_bids(sidecar_attrs)
     direction = metadata.get("SliceEncodingDirection")
