@@ -1114,28 +1114,6 @@ class TestLoadNifti:
             loaded.vd.transforms["bspline_initialization"], extra_affine
         )
 
-    def test_load_nifti_warns_when_sidecar_reference_form_is_invalid(
-        self, tmp_path: Path
-    ) -> None:
-        """Sidecar transforms relative to a form missing from the header stay as-is."""
-        extra_affine = np.diag([2.0, 2.0, 2.0, 1.0]).tolist()
-        image = _make_image((8, 6, 4))
-        image.set_qform(np.eye(4), code=1)
-        image.set_sform(None, code=0)
-        path = _write_nifti(
-            tmp_path / "invalid_reference.nii.gz",
-            image,
-            {
-                "ConfUSIusAffines": {"lab": extra_affine},
-                "ConfUSIusAffinesReference": "sform",
-            },
-        )
-
-        with pytest.warns(UserWarning, match="relative to the sform, which is not"):
-            loaded = load_nifti(path)
-
-        np.testing.assert_array_equal(loaded.vd.transforms["lab"], extra_affine)
-
     def test_load_nifti_renames_former_sidecar_transforms(self, tmp_path: Path) -> None:
         """Sidecars saved before 0.11.0 name transforms `world_to_<space>`."""
         brain = np.diag([2.0, 2.0, 2.0, 1.0]).tolist()
@@ -2099,11 +2077,10 @@ class TestSaveNifti:
             qform, _swap_axis_order(scanner @ voxel_to_world), atol=1e-5
         )
         assert (qform_code, sform_code) == (2, 2)
-        sidecar = _read_sidecar(path)
         # Sidecar transforms are stored relative to the sform's world space.
-        assert sidecar["ConfUSIusAffinesReference"] == "sform"
         np.testing.assert_allclose(
-            sidecar["ConfUSIusAffines"]["lab"], lab @ np.linalg.inv(template)
+            _read_sidecar(path)["ConfUSIusAffines"]["lab"],
+            lab @ np.linalg.inv(template),
         )
 
     @pytest.mark.parametrize("form", ["qform", "sform"])

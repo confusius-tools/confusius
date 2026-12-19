@@ -1403,23 +1403,17 @@ def convert_from_nifti(
         attrs["affines"] = rename_legacy_transforms(
             attrs["affines"], hint="Save the file again to store the new names."
         )
-    # Sidecar transforms are stored relative to one header form's world; re-express
-    # them relative to the world selected above. Sidecars without a reference
-    # predate this and are kept as-is.
-    reference = attrs.pop("affines_reference", None)
-    if reference is not None and "affines" in attrs:
-        header_transforms = affine_attrs.get("affines", {})
-        if reference in header_transforms:
-            attrs["affines"] = {
-                k: np.asarray(v) @ header_transforms[reference]
-                for k, v in attrs["affines"].items()
-            }
-        else:
-            warnings.warn(
-                f"Sidecar transforms are relative to the {reference}, which is not "
-                "valid in the NIfTI header. Loading them unchanged.",
-                stacklevel=find_stack_level(),
-            )
+    # Sidecar transforms are relative to the world space of the default header form
+    # (sform if valid, else qform, as `coordinate_affine="auto"` selects). Re-express
+    # them relative to the world selected above, which differs when
+    # `coordinate_affine` forces the other form.
+    header_transforms = affine_attrs.get("affines", {})
+    reference = "sform" if "sform" in header_transforms else "qform"
+    if "affines" in attrs and reference in header_transforms:
+        attrs["affines"] = {
+            k: np.asarray(v) @ header_transforms[reference]
+            for k, v in attrs["affines"].items()
+        }
     # Merge NIfTI-header-derived affines with any pre-existing affines (e.g. loaded
     # from the sidecar) so sidecar entries like `bspline_initialization` are not
     # clobbered by the qform/sform keys coming from the file header.
@@ -1619,7 +1613,8 @@ def load_nifti(
     If both codes are zero, a warning is emitted, coordinates are built from `pixdim`
     only (origin 0, step = voxel size), and `da.vd.transforms` stays empty.
 
-    Transforms stored in the JSON sidecar (`ConfUSIusAffines`) are re-expressed
+    Transforms stored in the JSON sidecar (`ConfUSIusAffines`) are relative to the
+    world space of the form `coordinate_affine="auto"` selects. They are re-expressed
     relative to the loaded world space, whichever header form defines it.
 
     Choosing `coordinate_affine="sform"` or `"qform"` *forces* that header affine:
@@ -2452,7 +2447,8 @@ def _build_nifti_sidecar_metadata(
     dict[str, Any]
         Metadata dictionary combining serializable DataArray attrs, non-header affines,
         and timing metadata. Non-header affines are re-expressed relative to the
-        world space of one header form, named in `"affines_reference"`.
+        world space of the header form `load_nifti` selects by default: sform if
+        written, else qform.
     """
 
     sidecar_attrs = {
@@ -2475,8 +2471,9 @@ def _build_nifti_sidecar_metadata(
     }
     # The loader rebuilds world space from a header form, which may differ from the
     # current world (e.g. after assigning an `sform` transform). Re-express sidecar
-    # transforms relative to one header form's world so the loader can map them back
-    # to whichever world it picks.
+    # transforms relative to the world of the form it selects by default, following
+    # the usual NIfTI reader rule (sform if valid, else qform), so it can map them
+    # back to whichever world it picks.
     reference = "sform" if "sform" in header_affines else "qform"
     if extra_affines and reference in header_affines:
         world_to_reference = header_affines[reference] @ np.linalg.inv(
@@ -2486,7 +2483,6 @@ def _build_nifti_sidecar_metadata(
             world_to_reference[[2, 1, 0, 3]][:, [2, 1, 0, 3]]
         )
         extra_affines = {k: v @ reference_to_world for k, v in extra_affines.items()}
-        sidecar_attrs["affines_reference"] = reference
     if extra_affines:
         sidecar_attrs["affines"] = {k: v.tolist() for k, v in extra_affines.items()}
 
