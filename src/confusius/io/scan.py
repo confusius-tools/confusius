@@ -302,13 +302,13 @@ def _build_voxel_to_probe(
 def _build_scan_affines(
     probe_to_lab: npt.NDArray[np.float64],
 ) -> dict[str, npt.NDArray[np.float64]]:
-    """Build the named affines stored in `attrs["affines"]` for SCAN data.
+    """Build the space transforms stored in `.vd.transforms` for SCAN data.
 
-    Lab space is the world space, so `world_to_lab` is the identity (like the
-    `world_to_sform`/`world_to_qform` entry of the selected NIfTI affine), and
-    `world_to_probe` maps world coordinates to the first pose's probe space (`z`
+    Lab space is the world space, so `lab` is the identity (like the
+    `sform`/`qform` entry of the selected NIfTI affine), and
+    `probe` maps world coordinates to the first pose's probe space (`z`
     elevation, `y` depth, `x` lateral). Both are single `(4, 4)` affines so that
-    `.fusi.affine.apply("world_to_probe")` places every pose relative to the first one
+    `.vd.set_world_space("probe")` places every pose relative to the first one
     and pose consolidation passes them through.
 
     Parameters
@@ -320,10 +320,10 @@ def _build_scan_affines(
     Returns
     -------
     dict[str, numpy.ndarray]
-        `world_to_lab` and `world_to_probe` affines.
+        `lab` and `probe` affines.
     """
     first_pose = probe_to_lab if probe_to_lab.ndim == 2 else probe_to_lab[0]
-    return {"world_to_lab": np.eye(4), "world_to_probe": np.linalg.inv(first_pose)}
+    return {"lab": np.eye(4), "probe": np.linalg.inv(first_pose)}
 
 
 def _swap_depth_elevation_axes(arr):
@@ -443,15 +443,15 @@ def load_bps(bps_path: str | Path) -> npt.NDArray[np.float64]:
 
 
 def _add_world_to_brain(affines: dict[str, Any], bps_path: str | Path) -> None:
-    """Compose a `world_to_brain` affine from a BPS sidecar and store it in `affines`.
+    """Compose a `brain` affine from a BPS sidecar and store it in `affines`.
 
     ConfUSIus world coordinates for SCAN data are already lab space, so
-    `world_to_brain = inv(load_bps(bps_path))`.
+    `brain = inv(load_bps(bps_path))`.
 
     Parameters
     ----------
     affines : dict
-        The DataArray's `affines` attribute; mutated in place to add `world_to_brain`.
+        Space transforms of the DataArray; mutated in place to add `brain`.
     bps_path : str or pathlib.Path
         Path to the BPS file (`.bps`).
 
@@ -461,7 +461,7 @@ def _add_world_to_brain(affines: dict[str, Any], bps_path: str | Path) -> None:
         `affines` is updated in place.
     """
     brain_to_lab = load_bps(bps_path)
-    affines["world_to_brain"] = np.linalg.inv(brain_to_lab)
+    affines["brain"] = np.linalg.inv(brain_to_lab)
 
 
 def load_scan(
@@ -482,15 +482,15 @@ def load_scan(
       payload). Each Dask chunk opens its own read-only memory map.
 
     When a `bps_path` is provided, the returned VoxelData array includes a
-    `world_to_brain` affine (see [`load_bps`][confusius.io.load_bps]).
+    `brain` affine (see [`load_bps`][confusius.io.load_bps]).
 
     Parameters
     ----------
     path : str or pathlib.Path
         Path to the SCAN file (`.scan`).
     bps_path : str or pathlib.Path, optional
-        Path to the corresponding BPS file (`.bps`). If provided, a `world_to_brain`
-        affine is added to `da.attrs["affines"]`.
+        Path to the corresponding BPS file (`.bps`). If provided, a `brain`
+        affine is added to `da.vd.transforms`.
     chunks : int or tuple[int, ...] or str or None, default: "auto"
         Dask chunk specification. Accepted forms:
 
@@ -510,7 +510,7 @@ def load_scan(
         - v1 `3Dscan` → `(pose, k, j, i)`.
         - v1 `4Dscan`/`4DscanCustom` → `(time, pose, k, j, i)`.
         - v2 single-pose → `(time, k, j, i)`.
-        - v2 multi-pose → `(time, pose, k, j, i)`.
+        - v2 multi-pose → `(pose, time, k, j, i)`.
         - v2 dim6 payloads prepend a `dim6` dimension.
 
         World coordinates `z`, `y`, `x` are in millimeters. The `time` coordinate is in
@@ -529,13 +529,13 @@ def load_scan(
     -----
     Both formats use the same world coordinate system: the Iconeus laboratory space,
     reordered to ConfUSIus `(z, y, x)` conventions (millimeters) and rotated by 90°
-    about the y-axis to align typical coronal recordings have `z` elevation, `y` depth,
+    about the y-axis so that typical coronal recordings have `z` elevation, `y` depth,
     and `x` lateral. This space is shared across poses and scans, while each pose
     retains its own voxel-to-world geometry.
 
-    `da.attrs["affines"]` contains `world_to_lab` (identity) and `world_to_probe`
+    `da.vd.transforms` contains `lab` (identity) and `probe`
     (relative to the first probe pose). These can be applied with
-    `da.fusi.affine.apply(...)`. If `bps_path` is provided, `world_to_brain` is also
+    `da.vd.apply_affine(...)`. If `bps_path` is provided, `brain` is also
     stored, mapping world coordinates to native Iconeus brain coordinates.
 
     Provenance metadata (`iconeus_*`, `software_version`, `device_serial_number`) are
@@ -569,7 +569,13 @@ def load_scan(
             ) from error
 
         if bps_path is not None:
-            _add_world_to_brain(data_array.attrs["affines"], bps_path)
+            affines = dict(data_array.vd.transforms)
+            _add_world_to_brain(affines, bps_path)
+            data_array = data_array.vd.set_voxel_to_world(
+                data_array.vd.voxel_to_world,
+                geometry_dims=data_array.vd.geometry_dims,
+                transforms=affines,
+            )
         return data_array
 
     raise ValueError(
@@ -591,8 +597,8 @@ def _load_scan_v1(
     path : pathlib.Path
         Path to the v1 SCAN file, already validated as HDF5.
     bps_path : str or pathlib.Path, optional
-        Path to the corresponding BPS file (`.bps`). If provided, a `world_to_brain`
-        affine is added to `da.attrs["affines"]`.
+        Path to the corresponding BPS file (`.bps`). If provided, a `brain`
+        affine is added to `da.vd.transforms`.
     chunks : int or tuple[int, ...] or str or None
         Dask chunk specification passed to `dask.array.from_array`.
 
@@ -626,12 +632,12 @@ def _load_scan_v1(
 
         voxel_to_probe = _build_voxel_to_probe(voxels_to_probe)
         probe_to_lab = _build_probe_to_lab(probe_to_lab)
-        # Lab is the canonical VoxelData world frame for SCAN data, so composing these
+        # Lab is the canonical VoxelData world space for SCAN data, so composing these
         # physical transforms produces the VoxelData geometry directly.
         voxel_to_world = probe_to_lab @ voxel_to_probe
 
+        affines = _build_scan_affines(probe_to_lab)
         attrs: dict[str, Any] = {
-            "affines": _build_scan_affines(probe_to_lab),
             "device_serial_number": _read_scan_str(h5, "/scanMetaData/Machine_SN"),
             "software_version": _read_scan_str(h5, "/scanMetaData/Neuroscan_version"),
             "iconeus_acquisition_mode": mode,
@@ -667,7 +673,12 @@ def _load_scan_v1(
 
         data_array.name = attrs["iconeus_scan"] or path.stem
         if bps_path is not None:
-            _add_world_to_brain(data_array.attrs["affines"], bps_path)
+            _add_world_to_brain(affines, bps_path)
+        data_array = data_array.vd.set_voxel_to_world(
+            data_array.vd.voxel_to_world,
+            geometry_dims=data_array.vd.geometry_dims,
+            transforms=affines,
+        )
     except Exception:
         h5.close()
         raise
@@ -1042,8 +1053,8 @@ def _load_scan_v2(
 
     The header stores Iconeus-ordered dimensions `(size_x=lateral, size_y=elevation,
     size_z=depth, n_time, npose, dim6)`. The payload is Fortran-ordered with the same
-    axis order. Output dims are VoxelData-ordered: optional `dim6`, optional `time`,
-    optional `pose`, then `(k, j, i)`.
+    axis order. Output dims keep the payload's nonspatial order: optional `dim6`,
+    optional `pose`, optional `time`, then `(k, j, i)`.
 
     Parameters
     ----------
@@ -1056,7 +1067,7 @@ def _load_scan_v2(
     -------
     xarray.DataArray
         Lazy VoxelData array with dims `(time, k, j, i)` or
-        `(time, pose, k, j, i)` and
+        `(pose, time, k, j, i)` and
         world coordinates derived from a `VoxelToWorldIndex` affine (depth origin
         from the header when found; lateral/elevation centered on zero — see
         `load_scan` Notes).
@@ -1101,22 +1112,24 @@ def _load_scan_v2(
         chunks,
         order="F",
     )
-    data_lazy = da.transpose(raw_lazy, [5, 3, 4, 1, 2, 0])
+    # Nonspatial axes keep the payload's memory order (pose varies slower than time);
+    # only the spatial axes move to (k=elevation, j=depth, i=lateral).
+    data_lazy = da.transpose(raw_lazy, [5, 4, 3, 1, 2, 0])
 
     scan_mode = _scan_v2_mode(meta)
     include_time = n_time > 1 or scan_mode == "2Dscan"
     include_pose = npose > 1
-    dims_list = ["dim6", "time", "pose", "k", "j", "i"]
+    dims_list = ["dim6", "pose", "time", "k", "j", "i"]
     squeeze_axes = []
     if dim6_count == 1:
         squeeze_axes.append(0)
         dims_list.remove("dim6")
-    if not include_time:
-        squeeze_axes.append(1)
-        dims_list.remove("time")
     if not include_pose:
-        squeeze_axes.append(2)
+        squeeze_axes.append(1)
         dims_list.remove("pose")
+    if not include_time:
+        squeeze_axes.append(2)
+        dims_list.remove("time")
     if squeeze_axes:
         data_lazy = da.squeeze(data_lazy, axis=tuple(squeeze_axes))
 
@@ -1125,7 +1138,7 @@ def _load_scan_v2(
 
     probe_to_lab = _build_scan_v2_probe_to_lab(meta)
     voxel_to_world = probe_to_lab @ _build_scan_v2_voxel_to_probe(meta)
-    attrs["affines"] = _build_scan_affines(probe_to_lab)
+    affines = _build_scan_affines(probe_to_lab)
 
     data_array = create_voxeldata(
         data_lazy,
@@ -1133,6 +1146,7 @@ def _load_scan_v2(
         time=_build_scan_v2_time_coord(meta) if include_time else None,
         pose=np.arange(npose) if include_pose else None,
         voxel_to_world=voxel_to_world,
+        transforms=affines,
         attrs=attrs,
         name=attrs.get("iconeus_scan") or path.stem,
     )
@@ -1179,7 +1193,7 @@ def _build_scan_v2_probe_to_lab(meta: dict[str, Any]) -> npt.NDArray[np.float64]
     """Build `probe_to_lab` affine(s) from SCAN v2 6DOF pose arrays.
 
     The stored Euler angles are negated before composing each rotation, as Iconeus
-    readers do, so that the lab frame matches SCAN v1 for the same acquisition.
+    readers do, so that the lab space matches SCAN v1 for the same acquisition.
 
     Parameters
     ----------
@@ -1304,7 +1318,6 @@ def _scan_v2_public_attrs(meta: dict[str, Any], scan_mode: str) -> dict[str, Any
     }
     attrs.update(
         {
-            "affines": {},
             "iconeus_scan_format": "v2",
             "iconeus_acquisition_mode": scan_mode,
         }

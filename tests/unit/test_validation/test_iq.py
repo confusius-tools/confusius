@@ -17,7 +17,9 @@ class TestValidateVoxeldataVelocityAttrs:
         return create_voxeldata(
             np.ones((10, 4, 6, 8), dtype=np.complex64),
             dims=("time", "k", "j", "i"),
-            time=xr.DataArray(np.arange(10) * 0.1, dims=("time",), attrs={"units": "s"}),
+            time=xr.DataArray(
+                np.arange(10) * 0.1, dims=("time",), attrs={"units": "s"}
+            ),
             attrs={
                 "transmit_frequency": 15.625e6,
                 "beamforming_sound_velocity": 1540.0,
@@ -69,5 +71,7 @@ class TestValidateVoxeldataVelocityAttrs:
         iq = valid_iq_dataarray.copy()
         iq.attrs["transmit_frequency"] = value
 
-        with pytest.raises(ValueError, match="transmit_frequency must be positive and finite"):
+        with pytest.raises(
+            ValueError, match="transmit_frequency must be positive and finite"
+        ):
             validate_voxeldata(iq, require_velocity_attrs=True)

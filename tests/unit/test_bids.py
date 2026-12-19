@@ -193,7 +193,11 @@ class TestValidation:
             ({"VolumeTiming": []}, "strictly increasing"),
             ({"VolumeTiming": [0, float("nan")]}, "finite"),
             (
-                {"VolumeTiming": [0, 1], "FrameAcquisitionDuration": 0.3, "DelayTime": 0},
+                {
+                    "VolumeTiming": [0, 1],
+                    "FrameAcquisitionDuration": 0.3,
+                    "DelayTime": 0,
+                },
                 "VolumeTiming and DelayTime are mutually exclusive",
             ),
             (

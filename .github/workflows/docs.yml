@@ -269,10 +269,10 @@ jobs:
             exit 1
           fi
 
-      - name: Clone confusius-docs
+      - name: Clone the docs site repository
         run: |
           git clone --depth 1 \
-            "https://x-access-token:${{ secrets.DOCS_DEPLOY_TOKEN }}@github.com/confusius-tools/confusius-docs.git" \
+            "https://x-access-token:${{ secrets.DOCS_DEPLOY_TOKEN }}@github.com/confusius-tools/confusius-tools.github.io.git" \
             /tmp/confusius-docs
           git -C /tmp/confusius-docs config user.name "github-actions[bot]"
           git -C /tmp/confusius-docs config user.email "github-actions[bot]@users.noreply.github.com"

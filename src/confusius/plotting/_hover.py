@@ -173,6 +173,10 @@ class _HoverManager:
         if layer.role == "volume":
             return _format_volume(sample, layer)
         # role == "labels": skip background voxels and append the ROI name when known.
+        # Non-finite samples (e.g. NaN fill outside a resampled mask) carry no label
+        # and would make `int` raise.
+        if not np.isfinite(sample):
+            return None
         label = int(sample)
         if label == 0:
             return None

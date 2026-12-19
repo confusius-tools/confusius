@@ -6,11 +6,14 @@ from typing import Literal
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
+from voxeldata.coordinates import get_representative_step
 
 from confusius._dims import TIME_DIM
-from confusius._utils.coordinates import get_representative_step
 from confusius._utils.stack import find_stack_level
-from confusius._utils.timing import interpolate_timeseries
+from confusius._utils.timing import (
+    infer_multidimensional_duration,
+    interpolate_timeseries,
+)
 from confusius.validation.time_series import validate_time_series
 
 VolumeAcquisitionReference = Literal["start", "center", "end"]
@@ -237,7 +240,8 @@ def ensure_time_acquisition_attrs(data: xr.DataArray) -> xr.DataArray:
     [create_voxeldata][confusius.xarray.create_voxeldata] or an I/O loader
     (e.g. a `time` coordinate assembled by hand) may still be missing them; this fills
     in `"start"` and `"s"`, respectively. `volume_acquisition_duration` is inferred from
-    the representative `time` step.
+    the representative step for shared time or the smallest positive offset between
+    series at the same time point for dependent timestamps.
 
     Parameters
     ----------
@@ -278,7 +282,11 @@ def ensure_time_acquisition_attrs(data: xr.DataArray) -> xr.DataArray:
         new_attrs["units"] = "s"
         defaulted.append("units")
     if "volume_acquisition_duration" not in new_attrs:
-        duration, _ = get_representative_time_step(data)
+        coord = data.coords[TIME_DIM]
+        if coord.ndim == 1:
+            duration, _ = get_representative_time_step(data)
+        else:
+            duration = infer_multidimensional_duration(coord, None)
         if duration is not None and duration > 0:
             new_attrs["volume_acquisition_duration"] = duration
             defaulted.append("volume_acquisition_duration")
@@ -430,7 +438,7 @@ def resample_time(
     Parameters
     ----------
     data : xarray.DataArray
-        DataArray with a `time` coordinate.
+        DataArray with a `time` coordinate of dimensions `(time,)`.
     new_time : array_like
         New time coordinates to resample to.
     method : {"linear", "nearest", "nearest-up", "zero", "slinear", "quadratic", "cubic", "previous", "next"}, default: "linear"
@@ -460,10 +468,15 @@ def resample_time(
     Raises
     ------
     ValueError
-        If `data` does not have a `time` dimension, has only 1 timepoint, or its `time`
-        coordinate is not strictly increasing.
+        If `data` does not have a `time` dimension, has only 1 timepoint, its `time`
+        coordinate is not strictly increasing, or its `time` coordinate has dimensions
+        other than `(time,)` (e.g. pose-dependent multi-pose data, which
+        [`correct_slice_timings`][confusius.multipose.correct_slice_timings]
+        resamples onto a shared 1D `time`).
     """
-    validate_time_series(data, "time resampling", require_sorted_time=True)
+    validate_time_series(
+        data, "time resampling", require_sorted_time=True, require_1d_time=True
+    )
 
     time_coord = data.coords[TIME_DIM].values
     new_time_arr = np.asarray(new_time)
@@ -530,7 +543,7 @@ def resample_to_uniform_time(
     Parameters
     ----------
     data : xarray.DataArray
-        DataArray with a `time` coordinate.
+        DataArray with a `time` coordinate of dimensions `(time,)`.
     start : float, optional
         Start of the new time grid. If not provided, use the first time point.
     stop : float, optional
@@ -568,7 +581,11 @@ def resample_to_uniform_time(
     Raises
     ------
     ValueError
-        If `data` does not have a `time` dimension or has only 1 timepoint.
+        If `data` does not have a `time` dimension, has only 1 timepoint, or its `time`
+        coordinate has dimensions other than `(time,)` (e.g. pose-dependent multi-pose
+        data, which
+        [`correct_slice_timings`][confusius.multipose.correct_slice_timings]
+        resamples onto a shared 1D `time`).
     ValueError
         If `start` is greater than or equal to `stop`, if `step` is not positive,
         or if no valid representative step can be derived.
@@ -579,7 +596,7 @@ def resample_to_uniform_time(
         If the original time coordinate is not uniform and `step` is not provided.
         In that case the median step is used.
     """
-    validate_time_series(data, "uniform time resampling")
+    validate_time_series(data, "uniform time resampling", require_1d_time=True)
 
     time_values = data.coords[TIME_DIM].values
 

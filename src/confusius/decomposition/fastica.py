@@ -23,8 +23,7 @@ class FastICA(_BaseFUSIDecomposer):
 
     - Input data are expected as `(time, ...)` where `...` are spatial dimensions.
     - `transform` returns a `(time, component)` DataArray of IC time courses.
-    - `inverse_transform` reconstructs to `(time, ...)` using the fitted spatial
-      coordinates.
+    - `inverse_transform` reconstructs to `(time, ...)` on the fitted voxel grid.
 
     Two ICA modes are supported, selected via the `mode` parameter.
 

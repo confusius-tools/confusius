@@ -41,7 +41,8 @@ preprocessing, and statistical analysis of functional ultrasound imaging (fUSI) 
 - **Napari Plugin**: Interactive data loading, live signals inspection, and quality
   control directly in the napari viewer—no scripting required.
 - **Xarray Integration**: Seamless integration with Xarray for labeled multi-dimensional
-  arrays.
+  arrays, built on the [VoxelData](https://github.com/confusius-tools/voxeldata) model
+  that keeps voxel-to-world geometry attached to every array.
 
 ## Installation
 

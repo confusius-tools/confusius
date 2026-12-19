@@ -92,11 +92,14 @@ def test_cached_files_are_trusted_until_deleted(
             lambda *args, **kwargs: pytest.fail("Cached file was rehashed"),
         )
         for refresh in (False, True):
-            assert datasets.fetch_pereira_2025(
-                data_dir=tmp_path / "cache",
-                refresh=refresh,
-                print_citation=False,
-            ) == root
+            assert (
+                datasets.fetch_pereira_2025(
+                    data_dir=tmp_path / "cache",
+                    refresh=refresh,
+                    print_citation=False,
+                )
+                == root
+            )
         assert (root / "README.md").read_bytes() == b"modified"
     assert calls == ["/last_versions.conf", f"/datasets/{_NAME}/1.0.0/manifest.json"]
     (root / "README.md").unlink()

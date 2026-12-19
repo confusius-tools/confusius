@@ -386,7 +386,7 @@ def validate_registration_selection(panel: RegistrationPanel) -> bool:
             set_layer_validation_style(
                 panel,
                 moving_invalid=True,
-                message="Within-scan registration requires a layer with a time dimension.",
+                message="Motion correction requires a layer with a time dimension.",
             )
             set_run_btn_enabled(panel, False)
             return False
@@ -435,7 +435,7 @@ def validate_registration_selection(panel: RegistrationPanel) -> bool:
             panel,
             moving_invalid=moving_invalid,
             fixed_invalid=True,
-            message="Between-scans registration requires different moving and fixed layers.",
+            message="Aligning layers requires different moving and fixed layers.",
         )
         set_run_btn_enabled(panel, False)
         return False

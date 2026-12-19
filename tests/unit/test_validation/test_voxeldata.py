@@ -4,9 +4,10 @@ from typing import Any
 
 import numpy as np
 import pytest
+import voxeldata
 import xarray as xr
+from voxeldata import assign_index
 
-from confusius._utils.geometry import attach_voxel_to_world_index
 from confusius.validation import canonicalize_voxeldata, validate_voxeldata
 from confusius.xarray import create_voxeldata
 
@@ -28,7 +29,7 @@ def _make_voxel_to_world_volume() -> xr.DataArray:
             "i": xr.DataArray([0, 1, 2, 3], dims=("i",)),
         },
     )
-    return attach_voxel_to_world_index(
+    return assign_index(
         base,
         np.array(
             [
@@ -221,7 +222,7 @@ def test_validate_voxeldata_rejects_scalar_indexed_voxel_dim() -> None:
             [0.0, 0.0, 0.0, 1.0],
         ]
     )
-    data = attach_voxel_to_world_index(base, oblique)
+    data = assign_index(base, oblique)
     fixed = data.isel(k=0)
 
     with pytest.raises(ValueError, match="must include all native voxel dimensions"):
@@ -240,7 +241,6 @@ def test_validate_voxeldata_can_forbid_extra_dims() -> None:
 
     with pytest.raises(ValueError, match="Unexpected dimensions"):
         validate_voxeldata(data, allow_extra_dims=False)
-
 
 
 def test_validate_voxeldata_can_require_time() -> None:
@@ -264,6 +264,16 @@ def test_validate_voxeldata_can_forbid_pose() -> None:
 
     with pytest.raises(ValueError, match="must not have a 'pose' dimension"):
         validate_voxeldata(data, allow_pose=False)
+
+
+def test_validate_voxeldata_rejects_pose_without_labels() -> None:
+    """Poses are identified by label, so a `pose` dimension needs a coordinate."""
+    unlabeled = _make_pose_dependent_time_volume().drop_vars("pose")
+
+    with pytest.raises(
+        ValueError, match="Missing required coordinate for dimension 'pose'"
+    ):
+        validate_voxeldata(unlabeled)
 
 
 def test_validate_voxeldata_rejects_missing_dimension_coordinate() -> None:
@@ -300,7 +310,7 @@ def test_validate_voxeldata_rejects_noncanonical_dim_order() -> None:
     """VoxelData dimensions must follow the canonical order."""
     reordered = _make_voxel_to_world_time_series().transpose("j", "i", "time", "k")
 
-    with pytest.raises(ValueError, match="not in canonical ConfUSIus order"):
+    with pytest.raises(ValueError, match="dimensions must end with"):
         validate_voxeldata(reordered)
 
 
@@ -312,6 +322,38 @@ def test_canonicalize_voxeldata_reorders_dimensions() -> None:
     result = canonicalize_voxeldata(reordered)
 
     assert result.dims == ("component", "time", "k", "j", "i")
+
+
+def test_validate_voxeldata_rejects_geometry_depending_on_other_dims() -> None:
+    """Only `pose` may index the affine stack in ConfUSIus, unlike in VoxelData."""
+    affines = np.tile(np.eye(4), (3, 1, 1))
+    affines[:, 2, 3] = [0.0, 0.3, 0.6]
+    data = voxeldata.create_voxeldata(
+        np.zeros((3, 1, 4, 4)),
+        dims=("time", "k", "j", "i"),
+        time=[0.0, 1.0, 2.0],
+        voxel_to_world=affines,
+        geometry_dims=("time",),
+    )
+
+    with pytest.raises(ValueError, match=r"one per label of \['time'\]"):
+        validate_voxeldata(data)
+
+
+def test_canonicalize_voxeldata_reorders_slice_time() -> None:
+    """`slice_time` is made time-first again along with the array."""
+    time_values = _make_voxel_to_world_time_series().coords["time"].values
+    data = _make_voxel_to_world_time_series().assign_coords(
+        slice_time=xr.DataArray(
+            time_values[:, np.newaxis] + np.array([0.0, 0.2]),
+            dims=("time", "k"),
+            attrs=_SLICE_TIME_ATTRS,
+        )
+    )
+
+    result = canonicalize_voxeldata(data.transpose("k", "j", "i", "time"))
+
+    assert result["slice_time"].dims == ("time", "k")
 
 
 def test_validate_voxeldata_can_require_regular_spacing() -> None:

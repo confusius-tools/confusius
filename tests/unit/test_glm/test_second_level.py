@@ -109,6 +109,16 @@ class TestSecondLevelModelFit:
         assert z_map.attrs["long_name"] == "zscore"
         assert z_map.attrs["cmap"] == "berlin"
 
+    def test_maps_with_different_transforms_raise(self, spatial_maps):
+        """Maps registered differently can't share one group map."""
+        frame = np.eye(4)
+        frame[:3, 3] = [1.0, 2.0, 3.0]
+        maps = [da.vd.assign_transforms(brain=np.eye(4)) for da in spatial_maps]
+        maps[1] = maps[1].vd.assign_transforms(brain=frame)
+
+        with pytest.raises(ValueError, match=r"maps have different space transforms"):
+            SecondLevelModel().fit(maps)
+
     def test_sklearn_is_fitted(self, spatial_maps):
         model = SecondLevelModel()
         assert not model.__sklearn_is_fitted__()

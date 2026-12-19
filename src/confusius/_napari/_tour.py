@@ -942,10 +942,10 @@ def build_default_tour(
             target=_panel_attr(
                 "Registration", RegistrationPanel, "_single_volume_radio"
             ),
-            title="Between scans and Within-scan",
+            title="Align Layers and Correct Motion",
             body=(
-                "Pick <b>Between scans</b> to align one layer to another, or "
-                "<b>Within-scan</b> to motion-correct a time series against one "
+                "Pick <b>Align layers</b> to align one layer to another, or "
+                "<b>Correct motion</b> to motion-correct a time series against one "
                 "reference frame or fixed layer."
             ),
             anchor="left",
@@ -967,7 +967,7 @@ def build_default_tour(
             target=_panel_attr("Registration", RegistrationPanel, "_moving_combo"),
             title="Moving, Masks, and Fixed Layers",
             body=(
-                "For <b>Between scans</b>, choose the <b>Moving layer</b> to align, "
+                "For <b>Align layers</b>, choose the <b>Moving layer</b> to align, "
                 "optional <b>Moving/Fixed mask</b> label layers to restrict the "
                 "metric, and the <b>Fixed layer</b> that defines the target space."
             ),
@@ -1051,9 +1051,9 @@ def build_default_tour(
             target=_panel_attr(
                 "Registration", RegistrationPanel, "_reference_time_spin"
             ),
-            title="Within-scan Inputs",
+            title="Motion Correction Inputs",
             body=(
-                "For <b>Within-scan</b>, choose one layer with a time dimension, then "
+                "For <b>Correct motion</b>, choose one layer with a time dimension, then "
                 "pick <b>Reference time</b> to align every frame to one of its own "
                 "frames, or <b>Fixed layer</b> to align them to another layer "
                 "instead."
@@ -1077,9 +1077,9 @@ def build_default_tour(
         ),
         TourStep(
             target=_panel_attr("Registration", RegistrationPanel, "_transform_combo"),
-            title="Within-scan Parameters",
+            title="Motion Correction Parameters",
             body=(
-                "The parameter box is similar in <b>Within-scan</b> mode, but some "
+                "The parameter box is similar in <b>Correct motion</b> mode, but some "
                 "defaults are adjusted for motion correction."
             ),
             anchor="left",
