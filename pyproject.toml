@@ -81,7 +81,7 @@ dev = [
     "mkdocstrings[python]>=1.0.4",
     "pytest-qt>=4.5.0",
     "nilearn>=0.14.1",
-    "zallery>=0.0.8",
+    "zallery>=0.0.9",
 ]
 
 [tool.zallery]
