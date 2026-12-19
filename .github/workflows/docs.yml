@@ -158,7 +158,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .zallery-cache
-          key: ${{ runner.os }}-gallery-${{ hashFiles('.dataset-versions.conf', 'src/confusius/datasets/*.py', 'uv.lock', 'docs/examples/**/*.py') }}
+          key: ${{ runner.os }}-gallery-${{ hashFiles('.dataset-versions.conf', 'src/confusius/datasets/*.py', 'uv.lock', 'docs/examples/**/*.py', 'tools/gallery.py') }}
 
       - name: Build example gallery
         env:

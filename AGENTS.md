@@ -105,11 +105,11 @@ Docs are built on CI and deployed to a separate `confusius-docs` repo; see
 for the human contributor workflow.
 
 The example gallery is built by [zallery](https://confusius.tools/zallery/) (a dev
-dependency, `uv run zallery`), configured in `[tool.zallery]` of `pyproject.toml`.
-Prefer zallery's defaults: set a key or a style here only when zallery has none for it.
-The site uses the stylesheet and the mkdocstrings templates that a gallery build
-writes, so it does not build before the gallery has been built once (`just docs` does
-both).
+dependency, `uv run zallery`), configured in `[tool.zallery]` of `pyproject.toml` and
+in `tools/gallery.py`. Prefer zallery's defaults: set a key, an attribute or a style
+here only when zallery has none for it. The site uses the stylesheet and the
+mkdocstrings templates that a gallery build writes, so it does not build before the
+gallery has been built once (`just docs` does both).
 
 Use the `/release NEW_VERSION` skill (`.claude/skills/release/SKILL.md`) for the full
 release process (version bumps, changelog, tag, push, announcements).

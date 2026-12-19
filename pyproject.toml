@@ -84,6 +84,8 @@ dev = [
 # Examples gallery in `docs/examples`, built by the zallery package with
 # `uv run zallery`.
 binder_repo = "confusius-tools/confusius"
+# What ConfUSIus adds to the default look of the figures.
+integrations = ["tools.gallery:Figures"]
 # Each example page lists the ConfUSIus objects it uses, linked to the API reference.
 # The template that lists those examples back under each object is written to
 # `.zallery-cache/mkdocstrings`, which `zensical.toml` names as `custom_templates`.

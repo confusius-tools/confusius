@@ -121,6 +121,9 @@ What is specific to ConfUSIus:
   pure-white data colors included.
 - Leave `cmap` unset on `plot_stat_map` and `plot_matrix` so the library's
   background-aware default applies.
+- `inferno_r` becomes `inferno` on the dark page. To add another colormap pair, extend
+  the `Figures` class of `tools/gallery.py`, a zallery
+  [integration class](https://confusius.tools/zallery/user-guide/integrations/).
 
 ### Reporting Issues
 
