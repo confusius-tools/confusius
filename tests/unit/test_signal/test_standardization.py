@@ -1,71 +1,60 @@
 """Tests for standardization functions."""
 
 import dask.array as da
+import nilearn.signal
 import numpy as np
 import pytest
+import scipy.stats
 import xarray as xr
 from numpy.testing import assert_allclose
 
 from confusius.signal import standardize
 
 
-def test_standardize_zscore(make_sample_timeseries):
-    """Test z-score standardization produces mean=0, std=1."""
-    random_signals = make_sample_timeseries(n_time=100, n_voxels=50)
-    result = standardize(random_signals, method="zscore")
+@pytest.mark.parametrize(
+    ("method", "nilearn_method", "units"),
+    [("zscore", "zscore_sample", "z-score"), ("psc", "psc", "%")],
+)
+def test_standardize_matches_nilearn(
+    make_sample_timeseries, method, nilearn_method, units
+):
+    """Z-scoring and percent signal change match `nilearn.signal.clean`."""
+    # A positive baseline keeps percent signal change well defined.
+    signals = make_sample_timeseries(n_time=100, n_voxels=50) + 10.0
 
-    # Check shape and coordinates preserved.
-    assert result.dims == random_signals.dims
-    assert result.shape == random_signals.shape
-    assert_allclose(result.coords["time"].values, random_signals.coords["time"].values)
+    result = standardize(signals, method=method)
+
+    expected = nilearn.signal.clean(
+        signals.values,
+        detrend=False,
+        standardize=nilearn_method,
+        standardize_confounds=False,
+    )
+    assert_allclose(result.values, expected, rtol=1e-10, atol=1e-12)
+    assert result.attrs["units"] == units
+    xr.testing.assert_identical(result.coords.to_dataset(), signals.coords.to_dataset())
+
+
+def test_standardize_default_method(make_sample_timeseries):
+    """Test default method is zscore."""
+    signals = make_sample_timeseries()
+    result = standardize(signals)
+
+    # Should be same as explicitly passing method='zscore'.
+    expected = standardize(signals, method="zscore")
+    assert_allclose(result.values, expected.values)
+
+
+def test_standardize_voxeldata_matches_scipy(sample_voxeldata_3dt):
+    """A `(time, k, j, i)` array is z-scored voxel by voxel, coordinates untouched."""
+    result = standardize(sample_voxeldata_3dt, method="zscore")
+
     assert_allclose(
-        result.coords["space"].values, random_signals.coords["space"].values
+        result.values, scipy.stats.zscore(sample_voxeldata_3dt.values, ddof=1)
     )
-
-    # Check mean ≈ 0 and std ≈ 1 per voxel.
-    mean_per_voxel = result.mean(dim="time")
-    std_per_voxel = result.std(dim="time", ddof=1)
-
-    assert_allclose(mean_per_voxel.values, 0.0, atol=1e-10)
-    assert_allclose(std_per_voxel.values, 1.0, rtol=1e-10)
-
-
-def test_standardize_psc(make_sample_timeseries):
-    """Test percent signal change standardization."""
-    random_signals = make_sample_timeseries(n_time=100, n_voxels=50)
-    result = standardize(random_signals, method="psc")
-
-    # Check shape and coordinates preserved.
-    assert result.dims == random_signals.dims
-    assert result.shape == random_signals.shape
-
-    # Check PSC formula: (x - mean) / |mean| * 100.
-    mean = random_signals.mean(dim="time")
-    expected = (random_signals - mean) / abs(mean) * 100
-
-    assert_allclose(result.values, expected.values, rtol=1e-10)
-
-    # Check that mean of result ≈ 0 (allow for floating-point precision).
-    result_mean = result.mean(dim="time")
-    assert_allclose(result_mean.values, 0.0, atol=1e-7)
-
-
-def test_standardize_invalid_method(make_sample_timeseries):
-    """Test error raised for invalid method."""
-    random_signals = make_sample_timeseries(n_time=100, n_voxels=50)
-    with pytest.raises(ValueError, match="method must be"):
-        standardize(random_signals, method="invalid")  # type: ignore
-
-
-def test_standardize_no_time_dimension(rng):
-    """Test error raised when signals have no time dimension."""
-    signals = xr.DataArray(
-        rng.standard_normal((50, 10, 20)),
-        dims=["sample", "feature", "replicate"],
+    xr.testing.assert_identical(
+        result.coords.to_dataset(), sample_voxeldata_3dt.coords.to_dataset()
     )
-
-    with pytest.raises(ValueError, match="must have a 'time' dimension"):
-        standardize(signals, method="zscore")
 
 
 def test_standardize_multipose_pose_dependent_time_matches_per_pose(
@@ -87,144 +76,55 @@ def test_standardize_multipose_pose_dependent_time_matches_per_pose(
         xr.testing.assert_allclose(result.sel(pose=grid), expected)
 
 
-def test_standardize_psc_zero_mean():
-    """Test NaN-setting for PSC with zero mean voxels."""
-    # Create signals with one voxel having zero mean.
+@pytest.mark.parametrize(
+    ("method", "degenerate", "expected"),
+    [
+        ("psc", [1.0, -1.0, 0.0], [-50.0, 0.0, 50.0]),
+        ("psc", [np.finfo(np.float64).eps / 2] * 3, [-50.0, 0.0, 50.0]),
+        ("zscore", [5.0, 5.0, 5.0], [-1.0, 0.0, 1.0]),
+    ],
+    ids=["psc_zero_mean", "psc_near_zero_mean", "zscore_zero_variance"],
+)
+def test_standardize_sets_degenerate_voxels_to_nan(method, degenerate, expected):
+    """Voxels with a (near-)zero mean for PSC or zero variance for z-scores are NaN."""
     signals = xr.DataArray(
-        np.array([[1.0, 1.0], [-1.0, 2.0], [0.0, 3.0]]),
-        dims=["time", "space"],
+        np.column_stack([degenerate, [1.0, 2.0, 3.0]]), dims=["time", "space"]
     )
-    # Voxel 0 has mean = (1 + -1 + 0) / 3 = 0.
 
-    result = standardize(signals, method="psc")
+    result = standardize(signals, method=method)
 
-    # Voxel 0 should be set to NaN.
     assert np.all(np.isnan(result.values[:, 0]))
-    # Voxel 1 should be computed normally.
-    mean_1 = 2.0
-    expected_1 = (np.array([1.0, 2.0, 3.0]) - mean_1) / abs(mean_1) * 100
-    assert_allclose(result.values[:, 1], expected_1)
+    assert_allclose(result.values[:, 1], expected)
 
 
-def test_standardize_psc_near_zero_mean():
-    """Test NaN-setting for PSC with near-zero mean voxels."""
-    # Create signals with one voxel having near-zero mean.
-    eps = np.finfo(np.float64).eps
-    signals = xr.DataArray(
-        np.array([[eps / 2, 1], [eps / 2, 2], [eps / 2, 3]]),
-        dims=["time", "space"],
-    )
+def test_standardize_dask_stays_lazy_and_matches_eager(make_sample_timeseries):
+    """Dask-backed signals, even chunked in time, stay lazy and match eager results."""
+    signals = make_sample_timeseries(n_time=100, n_voxels=50)
 
-    result = standardize(signals, method="psc")
+    result = standardize(signals.chunk({"time": 50, "space": 25}), method="zscore")
 
-    # Voxel 0 should be set to NaN.
-    assert np.all(np.isnan(result.values[:, 0]))
-
-
-def test_standardize_dask_compatibility(make_sample_timeseries):
-    """Test standardization works with Dask-backed arrays."""
-    signals = make_sample_timeseries(n_time=100, n_voxels=50).chunk(
-        {"time": 50, "space": 25}
-    )
-
-    # Should work without computing.
-    result = standardize(signals, method="zscore")
-
-    # Result should still be Dask-backed.
     assert isinstance(result.data, da.Array)
-
-    # Compute and check values.
-    result_computed = result.compute()
-    mean_per_voxel = result_computed.mean(dim="time")
-    std_per_voxel = result_computed.std(dim="time", ddof=1)
-
-    assert_allclose(mean_per_voxel.values, 0.0, atol=1e-10)
-    assert_allclose(std_per_voxel.values, 1.0, rtol=1e-10)
-
-
-def test_standardize_default_method(make_sample_timeseries):
-    """Test default method is zscore."""
-    signals = make_sample_timeseries()
-    result = standardize(signals)
-
-    # Should be same as explicitly passing method='zscore'.
-    expected = standardize(signals, method="zscore")
-    assert_allclose(result.values, expected.values)
-
-
-def test_standardize_single_timepoint():
-    """Test error raised for single timepoint."""
-    signals = xr.DataArray(
-        np.array([[1.0, 2.0, 3.0]]),
-        dims=["time", "space"],
-    )
-
-    with pytest.raises(ValueError, match="more than 1 timepoint"):
-        standardize(signals, method="zscore")
-
-
-def test_standardize_zscore_zero_variance():
-    """Test NaN-setting for zero-variance voxels."""
-    # Create signals where voxel 0 has zero variance.
-    signals = xr.DataArray(
-        np.array([[5.0, 1.0], [5.0, 2.0], [5.0, 3.0]]),
-        dims=["time", "space"],
-    )
-    # Voxel 0 is constant (zero variance).
-
-    result = standardize(signals, method="zscore")
-
-    # Voxel 0 should be set to NaN.
-    assert np.all(np.isnan(result.values[:, 0]))
-    # Voxel 1 should be computed normally.
-    mean_1 = 2.0
-    std_1 = np.std([1.0, 2.0, 3.0], ddof=1)
-    expected_1 = (np.array([1.0, 2.0, 3.0]) - mean_1) / std_1
-    assert_allclose(result.values[:, 1], expected_1)
-
-
-def test_standardize_zscore_psc_correlation(make_sample_timeseries):
-    """Test that zscore and psc are perfectly correlated (from nilearn)."""
-    signals = make_sample_timeseries()
-    z = standardize(signals, method="zscore")
-    psc = standardize(signals, method="psc")
-
-    # For each voxel, correlation between zscore and psc should be 1.
-    for i in range(signals.sizes["space"]):
-        corr = np.corrcoef(z.values[:, i], psc.values[:, i])[0, 1]
-        assert_allclose(corr, 1.0, rtol=1e-10)
-
-
-def test_standardize_4d_imaging_data(sample_voxeldata_3dt):
-    """Test that standardize works on 4D imaging data (time, z, y, x)."""
-    result = standardize(sample_voxeldata_3dt, method="zscore")
-
-    # Check shape and dimensions preserved.
-    assert result.dims == sample_voxeldata_3dt.dims
-    assert result.shape == sample_voxeldata_3dt.shape
-
-    # Check that each voxel (z, y, x) has mean≈0, std≈1 across time.
-    mean_per_voxel = result.mean(dim="time")
-    std_per_voxel = result.std(dim="time", ddof=1)
-
-    assert_allclose(mean_per_voxel.values, 0.0, atol=1e-10)
-    assert_allclose(std_per_voxel.values, 1.0, rtol=1e-10)
-
-    # Check coordinates preserved.
     assert_allclose(
-        result.coords["time"].values, sample_voxeldata_3dt.coords["time"].values
+        result.compute().values, standardize(signals, method="zscore").values
     )
-    assert_allclose(result.coords["z"].values, sample_voxeldata_3dt.coords["z"].values)
-    assert_allclose(result.coords["y"].values, sample_voxeldata_3dt.coords["y"].values)
-    assert_allclose(result.coords["x"].values, sample_voxeldata_3dt.coords["x"].values)
 
 
-def test_standardize_sets_units(make_sample_timeseries):
-    """Test that standardize sets the units attribute on the result."""
-    signals = make_sample_timeseries()
-
-    result_zscore = standardize(signals, method="zscore")
-    assert result_zscore.attrs["units"] == "z-score"
-
-    result_psc = standardize(signals, method="psc")
-    assert result_psc.attrs["units"] == "%"
+@pytest.mark.parametrize(
+    ("make_invalid", "method", "message"),
+    [
+        (lambda signals: signals, "invalid", "method must be"),
+        (
+            lambda signals: signals.rename(time="sample"),
+            "zscore",
+            "must have a 'time' dimension",
+        ),
+        (lambda signals: signals.isel(time=[0]), "zscore", "more than 1 timepoint"),
+    ],
+    ids=["unknown_method", "no_time_dimension", "single_timepoint"],
+)
+def test_standardize_rejects_invalid_input(
+    make_sample_timeseries, make_invalid, method, message
+):
+    """Unknown methods and signals without a usable time series are rejected."""
+    with pytest.raises(ValueError, match=message):
+        standardize(make_invalid(make_sample_timeseries()), method=method)

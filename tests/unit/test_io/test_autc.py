@@ -7,323 +7,158 @@ import pytest
 
 from confusius.io.autc import AUTCDAT, AUTCDATsLoader
 
+_BLOCK_SHAPE = (4, 6, 3)
+"""Shape `(n_x, n_z, n_frames)` of every synthetic block."""
 
-def _create_autc_dat_file(
-    path: Path,
-    n_blocks: int = 1,
-    n_x: int = 4,
-    n_z: int = 6,
-    n_frames: int = 3,
-    start_index: int = 1,
-    known_pattern: bool = False,
-) -> None:
-    """Create a synthetic AUTC DAT file for testing.
+
+def _block_values(acquisition_index: int) -> np.ndarray:
+    """Return the IQ samples of one synthetic block.
 
     Parameters
     ----------
-    path : Path
-        Path to create the DAT file.
-    n_blocks : int, default: 1
-        Number of blocks in the file.
-    n_x : int, default: 4
-        Number of lateral samples.
-    n_z : int, default: 6
-        Number of depth samples.
-    n_frames : int, default: 3
-        Number of frames per block.
-    start_index : int, default: 1
-        Starting acquisition block index (1-based in file).
-    known_pattern : bool, default: False
-        If True, fill each block with a constant complex value equal to
-        `complex(block_idx + 1, 1)` for deterministic value checks.
+    acquisition_index : int
+        One-based acquisition block index stored in the block header.
+
+    Returns
+    -------
+    (4, 6, 3) numpy.ndarray
+        Complex samples that differ for every block and every position in it, so that
+        a misplaced block or a swapped axis changes the values.
     """
-    header_dtype = np.dtype(
-        [
-            ("acquisition_block_index", np.int32),
-            ("n_data_items", np.int32),
-            ("n_z", np.int32),
-            ("n_x", np.int32),
-            ("n_frames", np.int32),
-            ("field5", np.int32),
-            ("field6", np.int32),
-            ("field7", np.int32),
-            ("field8", np.int32),
-            ("field9", np.int32),
-        ]
-    )
+    position = np.arange(np.prod(_BLOCK_SHAPE), dtype=np.float32).reshape(_BLOCK_SHAPE)
+    return (1000 * acquisition_index + position - 1j * position).astype(np.complex64)
 
-    n_data_items = n_x * n_z * n_frames
 
-    with open(path, "wb") as f:
-        for block_idx in range(n_blocks):
-            acquisition_index = start_index + block_idx * 4
+def _write_autc_dat(path: Path, acquisition_indices: list[int]) -> None:
+    """Write a synthetic AUTC DAT file holding one block per acquisition index.
 
-            header = np.array(
-                [
-                    (
-                        acquisition_index,
-                        n_data_items,
-                        n_z,
-                        n_x,
-                        n_frames,
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                    )
-                ],
-                dtype=header_dtype,
-            )
-
-            data = np.random.randn(n_x, n_z, n_frames).astype(np.complex64) * (1 + 1j)
-            if known_pattern:
-                data = np.full(
-                    (n_x, n_z, n_frames),
-                    complex(block_idx + 1.0, 1.0),
-                    dtype=np.complex64,
-                )
-
-            f.write(header.tobytes())
-            f.write(data.tobytes())
+    Parameters
+    ----------
+    path : pathlib.Path
+        File to create.
+    acquisition_indices : list[int]
+        One-based acquisition block indices, in file order.
+    """
+    n_x, n_z, n_frames = _BLOCK_SHAPE
+    with path.open("wb") as f:
+        for acquisition_index in acquisition_indices:
+            # Ten int32 header fields: block index, sample count, n_z, n_x, n_frames,
+            # then five unused ones.
+            header = [acquisition_index, n_x * n_z * n_frames, n_z, n_x, n_frames]
+            f.write(np.array(header + [0] * 5, dtype=np.int32).tobytes())
+            f.write(_block_values(acquisition_index).tobytes())
 
 
 @pytest.fixture
-def single_autc_dat_file(tmp_path):
-    """Create a single synthetic AUTC DAT file."""
-    dat_path = tmp_path / "bf0part000.dat"
-    _create_autc_dat_file(dat_path, n_blocks=2, n_x=4, n_z=6, n_frames=3, start_index=1)
-    return dat_path
+def autc_dat_path(tmp_path: Path) -> Path:
+    """AUTC DAT file holding acquisition blocks 1 and 5."""
+    path = tmp_path / "bf0part000.dat"
+    _write_autc_dat(path, [1, 5])
+    return path
 
 
 @pytest.fixture
-def single_autc_dat_file_known(tmp_path):
-    """Create a single synthetic AUTC DAT file with a known pattern."""
-    dat_path = tmp_path / "bf0part000.dat"
-    _create_autc_dat_file(
-        dat_path,
-        n_blocks=2,
-        n_x=4,
-        n_z=6,
-        n_frames=3,
-        start_index=1,
-        known_pattern=True,
-    )
-    return dat_path
+def autc_dats_root(tmp_path: Path) -> Path:
+    """Directory of three AUTC DAT files holding acquisition blocks 1 to 17.
 
-
-@pytest.fixture
-def multi_autc_dat_files(tmp_path):
-    """Create multiple synthetic AUTC DAT files."""
-    file1 = tmp_path / "bf0part000.dat"
-    file2 = tmp_path / "bf0part001.dat"
-    file3 = tmp_path / "bf0part002.dat"
-
-    _create_autc_dat_file(file1, n_blocks=2, n_x=4, n_z=6, n_frames=3, start_index=1)
-    _create_autc_dat_file(file2, n_blocks=2, n_x=4, n_z=6, n_frames=3, start_index=9)
-    _create_autc_dat_file(file3, n_blocks=1, n_x=4, n_z=6, n_frames=3, start_index=17)
-
+    The first file by name holds the middle blocks, so that reading files in name
+    order does not give acquisition order.
+    """
+    _write_autc_dat(tmp_path / "bf0part000.dat", [9, 13])
+    _write_autc_dat(tmp_path / "bf0part001.dat", [1, 5])
+    _write_autc_dat(tmp_path / "bf0part002.dat", [17])
     return tmp_path
-
-
-@pytest.fixture
-def empty_autc_dat_file(tmp_path):
-    """Create an empty AUTC DAT file (0 bytes)."""
-    dat_path = tmp_path / "bf0part000.dat"
-    dat_path.touch()
-    return dat_path
 
 
 class TestAUTCDAT:
     """Tests for `AUTCDAT` class."""
 
-    def test_autcdat_loads_file(self, single_autc_dat_file):
-        """`AUTCDAT` loads a valid DAT file successfully."""
-        autc = AUTCDAT(single_autc_dat_file)
+    def test_reports_block_layout_from_headers(self, autc_dat_path: Path) -> None:
+        """Shape, block counts, and acquisition indices are read from the headers."""
+        autc = AUTCDAT(autc_dat_path)
 
-        assert autc.path.is_file()
-        assert autc.n_blocks == 2
+        assert autc.shape == (2, 4, 6, 3)
+        assert autc.n_blocks == len(autc) == 2
         assert autc.n_frames_per_block == 3
+        np.testing.assert_array_equal(autc.acquisition_block_indices, [1, 5])
 
-    def test_autcdat_shape_property(self, single_autc_dat_file):
-        """`AUTCDAT` shape property returns correct tuple."""
-        autc = AUTCDAT(single_autc_dat_file)
+    @pytest.mark.parametrize(
+        "index",
+        [0, slice(0, 2), (1, slice(None), slice(None, 2), slice(1, 3)), (1, 2, 3, 1)],
+    )
+    def test_indexing_returns_block_samples(self, autc_dat_path: Path, index) -> None:
+        """NumPy-style indexing returns the complex64 samples, skipping headers."""
+        expected = np.stack([_block_values(1), _block_values(5)])
 
-        assert autc.shape == (2, 4, 6, 3)  # (n_blocks, n_x, n_z, n_frames)
+        data = AUTCDAT(autc_dat_path)[index]
 
-    def test_autcdat_len(self, single_autc_dat_file):
-        """`AUTCDAT` `__len__` returns number of blocks."""
-        autc = AUTCDAT(single_autc_dat_file)
-
-        assert len(autc) == 2
-
-    def test_autcdat_indexing_single_block(self, single_autc_dat_file):
-        """`AUTCDAT` indexing with int returns single block."""
-        autc = AUTCDAT(single_autc_dat_file)
-
-        data = autc[0]
-
-        assert data.shape == (4, 6, 3)
         assert data.dtype == np.complex64
+        np.testing.assert_array_equal(data, expected[index])
 
-    def test_autcdat_indexing_slice(self, single_autc_dat_file):
-        """`AUTCDAT` indexing with slice returns multiple blocks."""
-        autc = AUTCDAT(single_autc_dat_file)
-
-        data = autc[0:2]
-
-        assert data.shape == (2, 4, 6, 3)
-
-    def test_autcdat_indexing_tuple(self, single_autc_dat_file):
-        """`AUTCDAT` indexing with tuple returns sliced data."""
-        autc = AUTCDAT(single_autc_dat_file)
-
-        data = autc[0, :, :2, :2]
-
-        assert data.shape == (4, 2, 2)
-
-    def test_autcdat_acquisition_indices(self, single_autc_dat_file):
-        """`AUTCDAT` acquisition_block_indices property works."""
-        autc = AUTCDAT(single_autc_dat_file)
-
-        indices = autc.acquisition_block_indices
-
-        assert len(indices) == 2
-        # Indices are returned as stored in file (1-based).
-        # With start_index=1 and step=4: [1, 5].
-        assert indices[0] == 1
-        assert indices[1] == 5
-
-    def test_autcdat_nonexistent_file(self, tmp_path):
-        """`AUTCDAT` raises `ValueError` for non-existent file."""
-        non_existent = tmp_path / "nonexistent.dat"
-
-        with pytest.raises(ValueError):
-            AUTCDAT(non_existent)
-
-    def test_autcdat_indexing_values_known_pattern(self, single_autc_dat_file_known):
-        """`AUTCDAT` indexing returns correct values for a known pattern."""
-        autc = AUTCDAT(single_autc_dat_file_known)
-
-        # Block 0 was filled with complex(1, 1), block 1 with complex(2, 1).
-        block0 = autc[0]
-        block1 = autc[1]
-
-        assert block0[0, 0, 0] == complex(1.0, 1.0), "Block 0 value corrupted"
-        assert block1[0, 0, 0] == complex(2.0, 1.0), "Block 1 value corrupted"
+    def test_nonexistent_file_raises(self, tmp_path: Path) -> None:
+        """A missing DAT file is rejected."""
+        with pytest.raises(ValueError, match="path argument must be a valid file"):
+            AUTCDAT(tmp_path / "nonexistent.dat")
 
 
 class TestAUTCDATsLoader:
     """Tests for `AUTCDATsLoader` class."""
 
-    def test_autcdats_loader_loads_multiple_files(self, multi_autc_dat_files):
-        """`AUTCDATsLoader` indexes multiple DAT files."""
-        loader = AUTCDATsLoader(multi_autc_dat_files, show_progress=False)
+    def test_indexes_blocks_of_every_file(self, autc_dats_root: Path) -> None:
+        """Blocks of all files are listed once, sorted by acquisition index."""
+        loader = AUTCDATsLoader(autc_dats_root, show_progress=False)
 
         assert len(loader.dats) == 3
-        assert loader.shape[0] == 5  # Total blocks: 2 + 2 + 1
+        assert loader.shape == (5, 4, 6, 3)
+        np.testing.assert_array_equal(loader.blocks, [1, 5, 9, 13, 17])
 
-    def test_autcdats_loader_single_file(self, single_autc_dat_file):
-        """`AUTCDATsLoader` works with single DAT file in a directory."""
-        # AUTCDATsLoader expects a directory, so we use the parent directory
-        loader = AUTCDATsLoader(single_autc_dat_file.parent, show_progress=False)
+    @pytest.mark.parametrize(
+        ("index", "equivalent"),
+        [
+            # An integer keeps the block axis, unlike NumPy.
+            (0, np.s_[0:1]),
+            (slice(0, 3), np.s_[0:3]),
+            # Blocks 5, 9, and 13 span two files.
+            (slice(1, 4), np.s_[1:4]),
+            ((slice(0, 2), slice(None, 2), slice(None, 3)), np.s_[0:2, :2, :3]),
+            # An integer on a later axis also keeps that axis.
+            ((slice(3, 5), 1, slice(None), slice(1, 3)), np.s_[3:5, 1:2, :, 1:3]),
+        ],
+    )
+    def test_indexing_returns_blocks_in_acquisition_order(
+        self, autc_dats_root: Path, index, equivalent
+    ) -> None:
+        """Indexing reads across files as if blocks were one sorted array."""
+        full = np.stack([_block_values(block) for block in (1, 5, 9, 13, 17)])
 
-        assert len(loader.dats) == 1
-        assert loader.shape[0] == 2
+        data = AUTCDATsLoader(autc_dats_root, show_progress=False)[index]
 
-    def test_autcdats_loader_blocks_property(self, multi_autc_dat_files):
-        """`AUTCDATsLoader` blocks property returns sorted acquisition indices."""
-        loader = AUTCDATsLoader(multi_autc_dat_files, show_progress=False)
+        np.testing.assert_array_equal(data, full[equivalent])
 
-        blocks = loader.blocks
+    def test_empty_file_is_skipped_with_warning(self, autc_dats_root: Path) -> None:
+        """A zero-byte DAT file is reported and left out of the index."""
+        (autc_dats_root / "bf0part003.dat").touch()
 
-        assert len(blocks) == 5
-        # Blocks are returned as stored in file (1-based).
-        # File 1: [1, 5], File 2: [9, 13], File 3: [17].
-        assert np.array_equal(blocks, [1, 5, 9, 13, 17])
+        with pytest.warns(UserWarning, match="Skipping empty AUTC DAT file"):
+            loader = AUTCDATsLoader(autc_dats_root, show_progress=False)
 
-    def test_autcdats_loader_indexing_single_block(self, multi_autc_dat_files):
-        """`AUTCDATsLoader` indexing with int returns single block."""
-        loader = AUTCDATsLoader(multi_autc_dat_files, show_progress=False)
+        assert len(loader.dats) == 3
+        np.testing.assert_array_equal(loader.blocks, [1, 5, 9, 13, 17])
 
-        data = loader[0]
-
-        assert data.shape == (1, 4, 6, 3)
-
-    def test_autcdats_loader_indexing_slice(self, multi_autc_dat_files):
-        """`AUTCDATsLoader` indexing with slice returns multiple blocks."""
-        loader = AUTCDATsLoader(multi_autc_dat_files, show_progress=False)
-
-        data = loader[0:3]
-
-        assert data.shape == (3, 4, 6, 3)
-
-    def test_autcdats_loader_indexing_across_files(self, multi_autc_dat_files):
-        """`AUTCDATsLoader` indexing across file boundaries works."""
-        loader = AUTCDATsLoader(multi_autc_dat_files, show_progress=False)
-
-        data = loader[1:4]  # Block 1 (from file 1), blocks 8, 12 (from file 2).
-
-        assert data.shape == (3, 4, 6, 3)
-
-    def test_autcdats_loader_empty_file_warns(self, multi_autc_dat_files, monkeypatch):
-        """`AUTCDATsLoader` skips empty DAT files with warning."""
-        import warnings
-
-        empty_file = multi_autc_dat_files / "bf0part003.dat"
-        empty_file.touch()
-
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            loader = AUTCDATsLoader(multi_autc_dat_files, show_progress=False)
-
-            assert len(loader.dats) == 3  # Empty file skipped.
-            assert any(
-                "Skipping empty AUTC DAT file" in str(warning.message) for warning in w
-            )
-
-    def test_autcdats_loader_no_matching_files(self, tmp_path):
-        """`AUTCDATsLoader` raises `FileNotFoundError` when no files match pattern."""
+    def test_no_matching_files_raises(self, tmp_path: Path) -> None:
+        """A directory without files matching the pattern is rejected."""
         with pytest.raises(FileNotFoundError, match="No AUTC DAT files found"):
             AUTCDATsLoader(tmp_path, show_progress=False)
 
-    def test_autcdats_loader_nonexistent_root(self, tmp_path):
-        """`AUTCDATsLoader` raises `ValueError` for non-existent directory."""
-        non_existent = tmp_path / "nonexistent"
+    def test_nonexistent_root_raises(self, tmp_path: Path) -> None:
+        """A missing root directory is rejected."""
+        with pytest.raises(ValueError, match="root argument must be a valid directory"):
+            AUTCDATsLoader(tmp_path / "nonexistent", show_progress=False)
 
-        with pytest.raises(ValueError):
-            AUTCDATsLoader(non_existent, show_progress=False)
+    @pytest.mark.parametrize("index", ["invalid", [0, 1, 2]])
+    def test_unsupported_index_type_raises(self, autc_dats_root: Path, index) -> None:
+        """Only integers, slices, and tuples of them index the loader."""
+        loader = AUTCDATsLoader(autc_dats_root, show_progress=False)
 
-    def test_autcdats_loader_indexing_tuple(self, multi_autc_dat_files):
-        """`AUTCDATsLoader` tuple indexing returns correctly sliced data."""
-        loader = AUTCDATsLoader(multi_autc_dat_files, show_progress=False)
-
-        # (block_slice, x_slice, z_slice, frame_slice)
-        data = loader[0:2, :2, :3, :]
-
-        assert data.shape == (2, 2, 3, 3)
-
-    def test_autcdats_loader_indexing_tuple_int_subdim(self, multi_autc_dat_files):
-        """`AUTCDATsLoader` tuple indexing with int sub-dimension returns size-1 dim."""
-        loader = AUTCDATsLoader(multi_autc_dat_files, show_progress=False)
-
-        # An int in a sub-dimension should produce a size-1 output along that axis.
-        data = loader[0:2, 0, :3, :]
-
-        assert data.shape == (2, 1, 3, 3)
-
-    def test_autcdats_loader_invalid_indexing_type(self, multi_autc_dat_files):
-        """`AUTCDATsLoader` raises `TypeError` for invalid indexing type."""
-        loader = AUTCDATsLoader(multi_autc_dat_files, show_progress=False)
-
-        with pytest.raises(
-            TypeError, match="slice_object must be an int, slice, or tuple"
-        ):
-            loader["invalid"]  # type: ignore
-
-    def test_autcdats_loader_indexing_with_list(self, multi_autc_dat_files):
-        """`AUTCDATsLoader` raises `TypeError` for list indexing."""
-        loader = AUTCDATsLoader(multi_autc_dat_files, show_progress=False)
-
-        with pytest.raises(TypeError):
-            loader[[0, 1, 2]]  # type: ignore
+        with pytest.raises(TypeError, match="must be an int, slice, or tuple"):
+            loader[index]

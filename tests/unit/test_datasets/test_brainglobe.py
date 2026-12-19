@@ -19,6 +19,16 @@ from brainglobe_atlasapi.structure_class import StructuresDict
 from confusius.datasets import fetch_brainglobe_atlas
 from confusius.validation import validate_atlas
 
+_SHAPE = (4, 6, 8)
+_VOLUMES = {
+    "template": np.arange(192, dtype=np.uint16).reshape(_SHAPE),
+    "annotation": np.where(np.arange(192).reshape(_SHAPE) % 2, 997, 10).astype(
+        np.uint32
+    ),
+    "hemispheres": (np.arange(192).reshape(_SHAPE) % 2 + 1).astype(np.uint8),
+}
+"""Volumes served by the fake atlas, in the unsigned dtypes BrainGlobe stores."""
+
 
 class _FakeBgAtlas:
     """Minimal BrainGlobeAtlas stand-in that records its construction arguments.
@@ -41,11 +51,10 @@ class _FakeBgAtlas:
             "check_latest": check_latest,
             "dask": dask,
         }
-        shape = (4, 6, 8)
         # BrainGlobe's `dask=True` API returns lazy arrays for these properties.
-        self.template = da.from_array(np.ones(shape, dtype=np.uint16))
-        self.annotation = da.from_array(np.zeros(shape, dtype=np.uint32))
-        self.hemispheres = da.from_array(np.ones(shape, dtype=np.uint8))
+        self.template = da.from_array(_VOLUMES["template"])
+        self.annotation = da.from_array(_VOLUMES["annotation"])
+        self.hemispheres = da.from_array(_VOLUMES["hemispheres"])
         self.structures = StructuresDict(
             [
                 {
@@ -71,7 +80,7 @@ class _FakeBgAtlas:
             "citation": "Fake et al. (2026)",
             "species": "Mus musculus",
             "orientation": "asr",
-            "shape": list(shape),
+            "shape": list(_SHAPE),
             "resolution": [25, 25, 25],
             "symmetric": True,
             "annotation_set": {
@@ -115,23 +124,18 @@ def test_returns_valid_atlas_dataset(fake_atlases: list[_FakeBgAtlas]) -> None:
         ("hemispheres", np.int8),
     ],
 )
-def test_converts_brainglobe_arrays_to_voxeldata(
+def test_converts_brainglobe_arrays_to_lazy_voxeldata(
     fake_atlases: list[_FakeBgAtlas], source: str, expected: type[np.generic]
 ) -> None:
+    """Volumes keep their values and laziness on a millimetre `(k, j, i)` grid."""
     result = fetch_brainglobe_atlas("allen_mouse_25um")
+    assert isinstance(result[source].data, da.Array)
     assert result[source].dtype == expected
     assert result[source].dims == ("k", "j", "i")
+    np.testing.assert_array_equal(result[source].to_numpy(), _VOLUMES[source])
     np.testing.assert_allclose(
         result[source].x.isel(k=0, j=0).to_numpy(), np.arange(8) * 0.025
     )
-
-
-@pytest.mark.parametrize("source", ["template", "annotation", "hemispheres"])
-def test_fetch_keeps_brainglobe_arrays_lazy(
-    fake_atlases: list[_FakeBgAtlas], source: str
-) -> None:
-    result = fetch_brainglobe_atlas("allen_mouse_25um")
-    assert isinstance(result[source].data, da.Array)
 
 
 def test_defaults_check_latest_off_and_brainglobe_default_cache(
@@ -388,7 +392,7 @@ def test_read_only_mesh_cache_still_loads_atlas(
         result = fetch_brainglobe_atlas("allen_mouse_25um")
 
     validate_atlas(result)
-    np.testing.assert_array_equal(result.template.compute(), np.ones((4, 6, 8)))
+    np.testing.assert_array_equal(result.template.to_numpy(), _VOLUMES["template"])
     assert fake_s3.calls == []
     assert (mesh_fake_atlases / "997").read_bytes() == b"draco"
 
@@ -411,7 +415,7 @@ def test_unreadable_mesh_availability_record_is_ignored(
     result = fetch_brainglobe_atlas("allen_mouse_25um")
 
     validate_atlas(result)
-    np.testing.assert_array_equal(result.template.compute(), np.ones((4, 6, 8)))
+    np.testing.assert_array_equal(result.template.to_numpy(), _VOLUMES["template"])
     assert fake_s3.calls == []
 
 

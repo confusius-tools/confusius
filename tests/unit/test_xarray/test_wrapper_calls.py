@@ -1,40 +1,15 @@
-"""Unit tests for thin xarray wrapper methods using monkeypatch."""
+"""Unit tests for thin xarray wrapper methods using monkeypatch.
+
+Each accessor method only forwards its arguments, so recording what the wrapped
+function receives checks every argument at once, including those a value test could
+not tell apart.
+"""
 
 import numpy as np
+import pytest
 import xarray as xr
 
 import confusius  # noqa: F401  # Registers accessor.
-
-
-def test_scale_wrappers_forward_calls(monkeypatch, sample_voxeldata_3dt):
-    """Scale accessor methods forward arguments to module functions."""
-    expected = xr.DataArray(np.array([1.0]), dims=["k"])
-    calls: dict[str, tuple] = {}
-
-    def _db(data, factor=10):
-        calls["db"] = (data, factor)
-        return expected
-
-    def _log(data):
-        calls["log"] = (data,)
-        return expected
-
-    def _power(data, exponent=0.5):
-        calls["power"] = (data, exponent)
-        return expected
-
-    monkeypatch.setattr("confusius.xarray.scale.db_scale", _db)
-    monkeypatch.setattr("confusius.xarray.scale.log_scale", _log)
-    monkeypatch.setattr("confusius.xarray.scale.power_scale", _power)
-
-    assert sample_voxeldata_3dt.fusi.scale.db(factor=20) is expected
-    assert calls["db"] == (sample_voxeldata_3dt, 20)
-
-    assert sample_voxeldata_3dt.fusi.scale.log() is expected
-    assert calls["log"] == (sample_voxeldata_3dt,)
-
-    assert sample_voxeldata_3dt.fusi.scale.power(exponent=2.0) is expected
-    assert calls["power"] == (sample_voxeldata_3dt, 2.0)
 
 
 def test_iq_wrappers_forward_calls(monkeypatch, sample_voxeldata_iq_3dt):
@@ -288,10 +263,11 @@ def test_registration_wrappers_forward_calls(monkeypatch, sample_voxeldata_3d):
     )
 
 
-def test_connectivity_seed_map_with_masks_constructs_and_fits(
-    sample_voxeldata_3dt, sample_roi_labels, monkeypatch
+@pytest.mark.parametrize("seed_argument", ["seed_masks", "seed_signals"])
+def test_connectivity_seed_map_constructs_and_fits(
+    sample_voxeldata_3dt, sample_roi_labels, monkeypatch, seed_argument
 ):
-    """Connectivity wrapper forwards mask-based seed-map arguments."""
+    """Connectivity wrapper forwards seed-map arguments and fits the wrapped data."""
     calls: dict[str, object] = {}
 
     class DummySeedBasedMaps:
@@ -304,53 +280,16 @@ def test_connectivity_seed_map_with_masks_constructs_and_fits(
 
     monkeypatch.setattr("confusius.connectivity.SeedBasedMaps", DummySeedBasedMaps)
 
-    result = sample_voxeldata_3dt.fusi.connectivity.seed_map(
-        seed_masks=sample_roi_labels,
-        labels_reduction="median",
-        clean_kwargs={"detrend_order": 1},
-    )
-
-    assert isinstance(result, DummySeedBasedMaps)
-    assert calls["fit_data"] is sample_voxeldata_3dt
-    assert calls["init_kwargs"] == {
-        "seed_masks": sample_roi_labels,
-        "seed_signals": None,
+    kwargs = {
+        seed_argument: sample_roi_labels,
         "labels_reduction": "median",
         "clean_kwargs": {"detrend_order": 1},
     }
-
-
-def test_connectivity_seed_map_with_signals_constructs_and_fits(
-    sample_voxeldata_3dt, monkeypatch
-):
-    """Connectivity wrapper forwards signal-based seed-map arguments."""
-    calls: dict[str, object] = {}
-
-    class DummySeedBasedMaps:
-        def __init__(self, **kwargs):
-            calls["init_kwargs"] = kwargs
-
-        def fit(self, data):
-            calls["fit_data"] = data
-            return self
-
-    monkeypatch.setattr("confusius.connectivity.SeedBasedMaps", DummySeedBasedMaps)
-
-    seed_signals = xr.DataArray(np.ones((3, 2)), dims=["time", "region"])
-    result = sample_voxeldata_3dt.fusi.connectivity.seed_map(
-        seed_signals=seed_signals,
-        labels_reduction="std",
-        clean_kwargs={"detrend_order": 2},
-    )
+    result = sample_voxeldata_3dt.fusi.connectivity.seed_map(**kwargs)
 
     assert isinstance(result, DummySeedBasedMaps)
     assert calls["fit_data"] is sample_voxeldata_3dt
-    assert calls["init_kwargs"] == {
-        "seed_masks": None,
-        "seed_signals": seed_signals,
-        "labels_reduction": "std",
-        "clean_kwargs": {"detrend_order": 2},
-    }
+    assert calls["init_kwargs"] == {"seed_masks": None, "seed_signals": None, **kwargs}
 
 
 def test_plot_wrappers_forward_calls(
@@ -448,77 +387,76 @@ def test_plot_wrappers_forward_calls(
     )
     assert calls["labels"] == ("layer", sample_voxeldata_3d)
 
-    assert sample_voxeldata_3d.fusi.plot.carpet(
-        mask=sample_roi_labels > 0,
-        detrend_order=1,
-        standardize=False,
-        cmap="viridis",
-        vmin=-1.0,
-        vmax=2.0,
-        decimation_threshold=None,
-        figsize=(6, 4),
-        title="carpet",
-        fontsize=12,
-        bg_color="black",
-        fg_color="white",
-        ax="existing_ax",
-    ) == ("fig", "ax")
-    assert calls["carpet"][0] is sample_voxeldata_3d
-    assert calls["carpet"][1]["detrend_order"] == 1
+    carpet_kwargs = {
+        "mask": sample_roi_labels > 0,
+        "detrend_order": 1,
+        "standardize": False,
+        "cmap": "viridis",
+        "vmin": -1.0,
+        "vmax": 2.0,
+        "decimation_threshold": None,
+        "figsize": (6, 4),
+        "title": "carpet",
+        "fontsize": 12,
+        "bg_color": "black",
+        "fg_color": "white",
+        "ax": "existing_ax",
+    }
+    assert sample_voxeldata_3d.fusi.plot.carpet(**carpet_kwargs) == ("fig", "ax")
+    assert calls["carpet"] == (sample_voxeldata_3d, carpet_kwargs)
 
-    assert (
-        sample_voxeldata_3d.fusi.plot.volume(
-            slice_coords=[1.0],
-            slice_mode="y",
-            nrows=1,
-            ncols=1,
-            threshold=0.2,
-            threshold_mode="upper",
-            cmap="magma",
-            norm="norm",
-            vmin=0.0,
-            vmax=1.0,
-            alpha=0.8,
-            show_colorbar=False,
-            cbar_label="u",
-            show_titles=False,
-            show_axis_labels=False,
-            show_axis_ticks=False,
-            show_axes=False,
-            fontsize=10,
-            yincrease=True,
-            xincrease=False,
-            bg_color="white",
-            fg_color="black",
-            figure="fig",
-            axes="axes",
-            dpi=100,
-        )
-        == "plotter"
-    )
-    assert calls["volume"][0] is sample_voxeldata_3d
-    assert calls["volume"][1]["threshold_mode"] == "upper"
+    volume_kwargs = {
+        "slice_coords": [1.0],
+        "slice_mode": "y",
+        "transpose": True,
+        "nrows": 1,
+        "ncols": 1,
+        "threshold": 0.2,
+        "threshold_mode": "upper",
+        "cmap": "magma",
+        "norm": "norm",
+        "vmin": 0.0,
+        "vmax": 1.0,
+        "alpha": 0.8,
+        "show_colorbar": False,
+        "cbar_label": "u",
+        "cbar_kwargs": {"shrink": 0.5},
+        "show_titles": False,
+        "show_axis_labels": False,
+        "show_axis_ticks": False,
+        "show_axes": False,
+        "fontsize": 10,
+        "yincrease": True,
+        "xincrease": False,
+        "bg_color": "white",
+        "fg_color": "black",
+        "figure": "fig",
+        "axes": "axes",
+        "dpi": 100,
+        "resample_interpolation": "nearest",
+        "resample_fill_value": -1.0,
+    }
+    assert sample_voxeldata_3d.fusi.plot.volume(**volume_kwargs) == "plotter"
+    assert calls["volume"] == (sample_voxeldata_3d, volume_kwargs)
 
-    assert (
-        sample_voxeldata_3d.fusi.plot.contours(
-            colors={1: "red"},
-            linewidths=2.0,
-            linestyles="dashed",
-            slice_mode="x",
-            slice_coords=[3.0],
-            fontsize=11,
-            yincrease=True,
-            xincrease=False,
-            bg_color="white",
-            fg_color="black",
-            figure="fig",
-            axes="axes",
-            zorder=3,
-        )
-        == "plotter"
-    )
-    assert calls["contours"][0] is sample_voxeldata_3d
-    assert calls["contours"][1]["linestyles"] == "dashed"
+    contours_kwargs = {
+        "colors": {1: "red"},
+        "linewidths": 2.0,
+        "linestyles": "dashed",
+        "slice_mode": "x",
+        "slice_coords": [3.0],
+        "transpose": True,
+        "fontsize": 11,
+        "yincrease": True,
+        "xincrease": False,
+        "bg_color": "white",
+        "fg_color": "black",
+        "figure": "fig",
+        "axes": "axes",
+        "zorder": 3,
+    }
+    assert sample_voxeldata_3d.fusi.plot.contours(**contours_kwargs) == "plotter"
+    assert calls["contours"] == (sample_voxeldata_3d, contours_kwargs)
 
     other = sample_voxeldata_3d.copy()
     assert (

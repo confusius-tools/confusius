@@ -157,7 +157,6 @@ class SignalPlotter(QWidget):
         self._labels_debounce.timeout.connect(self._update_plot_from_labels)
 
         # Time cursor blitting state.
-        self._show_cursor: bool = False
         self._vline = None
         self._bg = None  # Saved pixel buffer (without vline).
         self._cursor_world: float = 0.0
@@ -433,21 +432,6 @@ class SignalPlotter(QWidget):
         self._zscore = enabled
         self._refresh_plot()
 
-    def set_show_cursor(self, enabled: bool) -> None:
-        """Enable or disable the x-axis cursor.
-
-        Parameters
-        ----------
-        enabled : bool
-            Whether to show the x-axis cursor.
-        """
-        if self._show_cursor == enabled:
-            return
-        self._show_cursor = enabled
-        self._vline = None
-        self._bg = None
-        self._refresh_plot()
-
     def set_xaxis_dim(self, dim: str | None) -> None:
         """Set the dimension to use for the plot's x-axis.
 
@@ -532,16 +516,6 @@ class SignalPlotter(QWidget):
         layer_world[xaxis_idx] = world_value
         data_point = layer.world_to_data(layer_world)
         return int(np.round(data_point[xaxis_idx]))
-
-    def _x_to_frame(self, x_val: float) -> float:
-        """Convert an x-axis value back to a frame index (inverse of `_frame_to_x`)."""
-        if self._xaxis_coords is not None:
-            try:
-                coords = np.asarray(self._xaxis_coords, dtype=float)
-                return float(np.argmin(np.abs(coords - x_val)))
-            except (ValueError, TypeError):
-                pass
-        return x_val
 
     def _on_click(self, event) -> None:
         """Handle left-click on the axes: emit `frame_clicked` for viewer navigation."""
@@ -1848,7 +1822,7 @@ class SignalPlotter(QWidget):
                 facecolor=colors["bg"],
                 edgecolor=colors["fg"],
             )
-        if self._show_cursor and show_cursor:
+        if show_cursor:
             self._vline = self._axes.axvline(
                 cast(float, self._world_to_xaxis(self._cursor_world)),
                 color=colors["accent"],

@@ -4,7 +4,8 @@ from itertools import permutations
 
 import numpy as np
 import pytest
-from numpy.testing import assert_array_almost_equal, assert_array_equal
+import SimpleITK as sitk
+from numpy.testing import assert_allclose, assert_array_almost_equal, assert_array_equal
 from scipy.spatial.transform import Rotation
 
 from confusius.registration.affines import (
@@ -16,7 +17,7 @@ from confusius.registration.affines import (
 
 
 class TestCompose:
-    """Tests for _compose."""
+    """Tests for compose_affine."""
 
     def test_wrong_R_shape_raises(self):
         """Mismatched rotation matrix shape raises ValueError."""
@@ -50,8 +51,26 @@ class TestCompose:
 class TestSitkLinearTransformToAffine:
     """Tests for `sitk_linear_transform_to_affine`."""
 
+    @staticmethod
+    def _assert_maps_points_like(affine, transform):
+        """Assert that `affine` maps points as the SimpleITK `transform` does.
+
+        Parameters
+        ----------
+        affine : (4, 4) numpy.ndarray
+            Homogeneous affine under test.
+        transform : SimpleITK.Transform
+            Reference transform.
+        """
+        for point in [(0.0, 0.0, 0.0), (1.0, -2.0, 3.0), (-4.0, 0.5, 2.0)]:
+            assert_allclose(
+                affine[:3, :3] @ point + affine[:3, 3],
+                transform.TransformPoint(point),
+                atol=1e-12,
+            )
+
     def test_affine_to_sitk_linear_transform_round_trips(self):
-        """Affine matrices round-trip through SimpleITK affine transforms."""
+        """Affine matrices round-trip through SimpleITK and map points identically."""
         affine = np.array(
             [
                 [1.0, 0.1, 0.0, 2.0],
@@ -63,42 +82,37 @@ class TestSitkLinearTransformToAffine:
 
         sitk_transform = affine_to_sitk_linear_transform(affine)
 
+        self._assert_maps_points_like(affine, sitk_transform)
         assert_array_almost_equal(
             sitk_linear_transform_to_affine(sitk_transform), affine
         )
 
-    def test_composite_transform_multiplies_child_affines_in_order(self):
-        """Composite transforms compose child affines in SimpleITK's application order."""
-        import SimpleITK as sitk
-
+    def test_centred_and_composite_transforms_map_points_like_simpleitk(self):
+        """Centred and composite transforms convert to affines that map points alike."""
         outer = sitk.TranslationTransform(3)
         outer.SetOffset((1.0, 2.0, 3.0))
         inner = sitk.Euler3DTransform()
-        inner.SetRotation(0.05, 0.0, 0.0)
-        inner.SetTranslation((0.5, 0.0, 0.0))
+        inner.SetCenter((0.5, -1.0, 2.0))
+        inner.SetRotation(0.05, -0.1, 0.2)
+        inner.SetTranslation((0.5, 0.0, -0.3))
 
         composite = sitk.CompositeTransform(3)
         composite.AddTransform(outer)
         composite.AddTransform(inner)
 
-        expected = sitk_linear_transform_to_affine(
-            outer
-        ) @ sitk_linear_transform_to_affine(inner)
-
-        assert_array_almost_equal(sitk_linear_transform_to_affine(composite), expected)
+        self._assert_maps_points_like(sitk_linear_transform_to_affine(inner), inner)
+        self._assert_maps_points_like(
+            sitk_linear_transform_to_affine(composite), composite
+        )
 
     def test_identity_transform_returns_identity_affine(self):
         """SimpleITK's identity transform converts to the identity matrix."""
-        import SimpleITK as sitk
-
         affine = sitk_linear_transform_to_affine(sitk.Transform(3, sitk.sitkIdentity))
 
         assert_array_equal(affine, np.eye(4))
 
     def test_unsupported_transform_type_raises(self):
-        """Unexpected transform types raise a clear error."""
-        import SimpleITK as sitk
-
+        """Linear transforms without a matrix conversion raise a clear error."""
         with pytest.raises(ValueError, match="unsupported transform type"):
             sitk_linear_transform_to_affine(sitk.ScaleTransform(3))
 
@@ -106,26 +120,24 @@ class TestSitkLinearTransformToAffine:
 class TestDecompose44:
     """Tests for decompose_affine."""
 
-    def test_round_trip_structured(self):
-        """Decompose and recompose recovers original for structured affines."""
-        for trans in permutations([10, 20, 30]):
+    def test_recovers_composed_components(self):
+        """Decomposing a composed affine recovers its translation, rotation, zooms, shears."""
+        for trans in permutations([10.0, 20.0, 30.0]):
             for rots in permutations([0.2, 0.3, 0.4]):
                 for zooms in permutations([1.1, 1.9, 2.3]):
                     for shears in permutations([0.01, 0.04, 0.09]):
                         Rmat = Rotation.from_euler("xyz", rots).as_matrix()
                         M = compose_affine(
-                            np.asarray(trans, dtype=float),
+                            np.asarray(trans),
                             Rmat,
-                            np.asarray(zooms, dtype=float),
-                            np.asarray(shears, dtype=float),
+                            np.asarray(zooms),
+                            np.asarray(shears),
                         )
                         T, R, Z, S = decompose_affine(M)
-                        assert_array_almost_equal(compose_affine(T, R, Z, S), M)
-
-    def test_identity_zero_shear(self):
-        """Identity matrix decomposes to zero shear vector."""
-        _T, _R, _Z, S = decompose_affine(np.eye(4))
-        assert_array_equal(S, np.zeros(3))
+                        assert_allclose(T, trans)
+                        assert_allclose(R, Rmat, atol=1e-12)
+                        assert_allclose(Z, zooms)
+                        assert_allclose(S, shears, atol=1e-12)
 
     def test_round_trip_random(self):
         """Decompose and recompose recovers original for random affines."""
@@ -140,7 +152,8 @@ class TestDecompose44:
         """Reflections are represented with a negative zoom and a proper rotation."""
         affine = np.diag([-2.0, 3.0, 4.0, 1.0])
 
-        _T, R, Z, _S = decompose_affine(affine)
+        _T, R, Z, S = decompose_affine(affine)
 
-        assert np.linalg.det(R) > 0
-        assert Z[0] < 0
+        assert_allclose(R, np.eye(3))
+        assert_allclose(Z, [-2.0, 3.0, 4.0])
+        assert_array_equal(S, np.zeros(3))

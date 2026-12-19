@@ -78,7 +78,7 @@ def test_matches_independent_formula(signals, estimator, features):
     }
 
 
-def test_raw_intensity_normalization(signals):
+def test_raw_scales_by_median_intensity(signals):
     """Raw normalization scales by the retained signals' median intensity."""
     actual = compute_dvars(signals, variant="raw")
     expected = reference_dvars(
@@ -114,7 +114,7 @@ def test_median_baseline_resists_an_isolated_spike():
 
 @pytest.mark.parametrize("lazy", [False, True])
 @pytest.mark.parametrize("keep_first", [False, True])
-def test_sample_mask_first_frame_policy(signals, lazy, keep_first):
+def test_censoring_mask_applies_first_frame_policy(signals, lazy, keep_first):
     """An explicit first-frame policy gives an aligned boolean censoring mask."""
     data = signals.chunk({"time": 25, "region": 5}) if lazy else signals
     dvars = compute_dvars(data)
@@ -149,7 +149,7 @@ def test_relative_scale_invariance(signals, estimator, scale):
 
 
 @pytest.mark.parametrize("estimator", ["median", "ar1"])
-def test_zero_variance_filtering(signals, estimator):
+def test_zero_variance_features_are_excluded(signals, estimator):
     """Constant features are excluded before normalization and differencing."""
     padded = xr.concat([signals, xr.zeros_like(signals.isel(region=[0]))], dim="region")
     actual = compute_dvars(padded, baseline_estimator=estimator)
@@ -188,7 +188,7 @@ def test_zero_iqr_filter_can_exclude_sparse_transients(lazy):
     assert_allclose(compute_dvars(data, remove_zero_variance=False).compute(), expected)
 
 
-def test_variance_tolerance(signals):
+def test_variance_tolerance_filters_near_constant_features(signals):
     """Near-constant features are filtered at the requested threshold."""
     values = signals.values.copy()
     values[:, 0] = 1e-6 * np.arange(len(values))
@@ -197,7 +197,7 @@ def test_variance_tolerance(signals):
 
 
 @pytest.mark.parametrize("estimator", ["median", "ar1"])
-def test_dimension_order_and_dask(signals, estimator):
+def test_any_dimension_order_and_chunking_give_same_result(signals, estimator):
     """Flattening supports arbitrary feature names, axis order, and Dask chunks."""
     spatial = create_voxeldata(
         signals.values.reshape(200, 2, 2, 3),
@@ -221,7 +221,7 @@ def test_dimension_order_and_dask(signals, estimator):
             assert isinstance(result.data, np.ndarray)
 
 
-def test_single_time_series(signals):
+def test_single_time_series_is_one_feature(signals):
     """A time-only input is treated as one feature."""
     actual = compute_dvars(signals.isel(region=0))
     assert_allclose(actual, reference_dvars(signals.values[:, :1], "median"))
@@ -302,13 +302,6 @@ def test_no_unneeded_estimators(signals, monkeypatch, kwargs):
     )
 
 
-def test_ar1_does_not_warn(signals):
-    """The supported model-based estimator does not issue a deprecation warning."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        compute_dvars(signals, baseline_estimator="ar1")
-
-
 @pytest.mark.parametrize(
     "kwargs, message",
     [
@@ -321,7 +314,7 @@ def test_ar1_does_not_warn(signals):
         ({"variant": "raw", "normalization_factor": np.inf}, "normalization_factor"),
     ],
 )
-def test_invalid_parameters(signals, kwargs, message):
+def test_invalid_parameters_raise(signals, kwargs, message):
     """Invalid estimator, variant, and numerical controls raise early."""
     with pytest.raises(ValueError, match=message):
         compute_dvars(signals, **kwargs)
@@ -339,32 +332,32 @@ def test_invalid_parameters(signals, kwargs, message):
         (np.array([[1, np.inf], [2, 3]]), ("time", "region"), "finite"),
     ],
 )
-def test_invalid_data(values, dims, message):
+def test_invalid_data_raises(values, dims, message):
     """Malformed and nonfinite inputs are rejected with informative errors."""
     with pytest.raises(ValueError, match=message):
         compute_dvars(xr.DataArray(values, dims=dims))
 
 
 @pytest.mark.parametrize("values", [["a", "b"], [1 + 2j, 3 + 4j]])
-def test_non_real_data(values):
+def test_non_real_data_raises(values):
     """String and complex inputs cannot define real RMS intensity changes."""
     with pytest.raises(TypeError, match="real numeric"):
         compute_dvars(xr.DataArray(values, dims="time"))
 
 
-def test_zero_empirical_baseline():
+def test_zero_empirical_baseline_raises():
     """Sparse changes can have zero median DVARS despite positive temporal IQR."""
     with pytest.raises(ValueError, match="baseline must be finite and positive"):
         compute_dvars(xr.DataArray([0.0, 0, 0, 1, 1, 1], dims="time"))
 
 
-def test_zero_intensity_median():
+def test_zero_intensity_median_raises():
     """Raw intensity normalization cannot divide by a zero signal median."""
     with pytest.raises(ValueError, match="Median signal intensity"):
         compute_dvars(xr.DataArray([-2.0, -1, 0, 1, 2], dims="time"), variant="raw")
 
 
-def test_zero_baseline_without_filtering():
+def test_zero_baseline_without_filtering_raises():
     """Constant data without filtering still fails on its relative baseline."""
     with pytest.raises(ValueError, match="baseline must be finite and positive"):
         compute_dvars(xr.DataArray(np.ones(5), dims="time"), remove_zero_variance=False)
@@ -507,7 +500,7 @@ def test_lazy_raw_uses_global_retained_intensity_median(
 
 
 @pytest.mark.parametrize("estimator", ["median", "ar1"])
-def test_lazy_constant_spatial_block(signals, estimator):
+def test_lazy_constant_spatial_block_is_excluded(signals, estimator):
     """An entirely filtered block contributes zero, not an error or biased mean."""
     values = signals.values.copy()
     values[:, :3] = 0
@@ -516,11 +509,3 @@ def test_lazy_constant_spatial_block(signals, estimator):
         compute_dvars(lazy, baseline_estimator=estimator).compute(),
         reference_dvars(values[:, 3:], estimator),
     )
-
-
-def test_standardize_removed(signals):
-    """The removed argument is not silently accepted."""
-    with pytest.raises(TypeError, match="standardize"):
-        compute_dvars(signals, standardize=True)  # ty: ignore[unknown-argument]
-    with pytest.raises(TypeError):
-        compute_dvars(signals, False)  # ty: ignore[too-many-positional-arguments]

@@ -15,8 +15,8 @@ def test_confusius_lazy_submodule_and_function_exports():
     assert "atlas" not in module.__dict__
     assert "load" not in module.__dict__
 
-    assert module.atlas.__name__ == "confusius.atlas"
-    assert callable(module.load)
+    assert module.atlas is importlib.import_module("confusius.atlas")
+    assert module.load is importlib.import_module("confusius.io.loadsave").load
 
 
 def test_confusius_dir_and_missing_attribute():
@@ -29,7 +29,7 @@ def test_confusius_dir_and_missing_attribute():
     assert "xarray" in exported
 
     with pytest.raises(AttributeError, match="does_not_exist"):
-        module.does_not_exist
+        _ = module.does_not_exist
 
 
 def test_confusius_xarray_lazy_exports():
@@ -37,7 +37,7 @@ def test_confusius_xarray_lazy_exports():
     module = importlib.reload(confusius_xarray)
 
     assert "db_scale" not in module.__dict__
-    assert callable(module.db_scale)
+    assert module.db_scale is importlib.import_module("confusius.xarray.scale").db_scale
 
 
 def test_confusius_xarray_dir_and_missing_attribute():
@@ -49,4 +49,4 @@ def test_confusius_xarray_dir_and_missing_attribute():
     assert "FUSIAccessor" in exported
 
     with pytest.raises(AttributeError, match="does_not_exist"):
-        module.does_not_exist
+        _ = module.does_not_exist

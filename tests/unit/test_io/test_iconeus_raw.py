@@ -187,12 +187,19 @@ class TestLoadIconeusRaw:
         assert "frame_rate" not in data.attrs
         assert data.name == "sample"
 
-        nptest.assert_allclose(data.coords["z"].isel(k=1, j=0, i=0).values, 0.2)
-        nptest.assert_allclose(data.coords["z"].isel(k=0, j=0, i=0).values, -0.2)
-        nptest.assert_allclose(data.coords["y"].isel(k=0, j=1, i=0).values, 1.09856)
-        nptest.assert_allclose(data.coords["y"].isel(k=0, j=0, i=0).values, 1.0)
-        nptest.assert_allclose(data.coords["x"].isel(k=0, j=0, i=0).values, -0.11)
-        nptest.assert_allclose(data.coords["x"].isel(k=0, j=0, i=2).values, 0.11)
+        # The two elevation and three lateral voxels are centered on the probe, and
+        # depth starts at the near bound.
+        nptest.assert_allclose(
+            data.vd.voxel_to_world,
+            [
+                [0.4, 0.0, 0.0, -0.2],
+                [0.0, 0.09856, 0.0, 1.0],
+                [0.0, 0.0, 0.11, -0.11],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            atol=1e-12,
+        )
+        assert data.vd.world_units == "mm"
 
     def test_metadata_names_follow_bids_or_iconeus_namespace(
         self, make_iconeus_raw_files

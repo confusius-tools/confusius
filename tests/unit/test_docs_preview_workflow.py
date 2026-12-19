@@ -23,6 +23,7 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture
 def request_environment(tmp_path: Path) -> dict[str, str]:
+    """Describe an open, labelled PR whose latest Docs build is ready to deploy."""
     return {
         **os.environ,
         "GH_REPO": "confusius-tools/confusius",
@@ -83,7 +84,10 @@ def run_request(environment: dict[str, str]) -> subprocess.CompletedProcess[str]
     )
 
 
-def test_preview_selects_labeled_pr_build(request_environment: dict[str, str]) -> None:
+def test_preview_selects_labeled_pr_build(
+    request_environment: dict[str, str],
+) -> None:
+    """A labelled open PR with a successful build and live artifact is deployed."""
     result = run_request(request_environment)
 
     assert result.returncode == 0, result.stderr
@@ -93,6 +97,7 @@ def test_preview_selects_labeled_pr_build(request_environment: dict[str, str]) -
 
 
 def test_preview_requires_label(request_environment: dict[str, str]) -> None:
+    """Without the `docs-preview` label nothing is selected."""
     pr = json.loads(request_environment["MOCK_PR"])
     pr["labels"] = []
     request_environment["MOCK_PR"] = json.dumps(pr)
@@ -150,6 +155,7 @@ def test_preview_silently_waits_for_missing_or_expired_artifacts(
 def test_preview_finds_fork_pr_without_run_metadata(
     request_environment: dict[str, str],
 ) -> None:
+    """A fork's build event names no PR, so the PR is found from the head commit."""
     request_environment["PR_NUMBER"] = ""
     pr = json.loads(request_environment["MOCK_PR"])
     pr["number"] = 581
@@ -164,18 +170,6 @@ def test_preview_finds_fork_pr_without_run_metadata(
     assert Path(request_environment["GITHUB_OUTPUT"]).read_text() == (
         f"ready=true\npr_number=581\nhead_sha={SHA}\nrun_id=101\nartifact=site-{SHA}\n"
     )
-
-
-def test_preview_does_not_spam_comments_on_build_completion(
-    request_environment: dict[str, str],
-) -> None:
-    request_environment["MOCK_ARTIFACTS"] = json.dumps({"artifacts": []})
-
-    result = run_request(request_environment)
-
-    assert result.returncode == 0, result.stderr
-    assert not Path(request_environment["GITHUB_OUTPUT"]).exists()
-    assert not Path(request_environment["COMMENT_LOG"]).exists()
 
 
 @pytest.mark.parametrize("change", ["new_commit", "label_removed", "closed"])

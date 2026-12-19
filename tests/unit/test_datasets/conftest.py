@@ -9,9 +9,22 @@ import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+
+
+@pytest.fixture(autouse=True)
+def offline_release_collection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point the release collection at a closed local port.
+
+    A fetcher that reaches for the collection without `release_server` then fails
+    with a refused connection instead of downloading from the public bucket.
+    """
+    monkeypatch.setattr("confusius.datasets._s3.BASE_URL", "http://127.0.0.1:1")
 
 
 @pytest.fixture
@@ -33,7 +46,14 @@ def s3_barrier() -> list[threading.Barrier]:
 
 
 @pytest.fixture
-def release_server(tmp_path, monkeypatch, s3_requests, s3_failures, s3_barrier):
+def release_server(
+    tmp_path,
+    monkeypatch,
+    offline_release_collection,
+    s3_requests,
+    s3_failures,
+    s3_barrier,
+):
     """Serve a release collection through ordinary HTTP without external requests."""
     root = tmp_path / "server"
     root.mkdir()
@@ -105,7 +125,10 @@ def release_server(tmp_path, monkeypatch, s3_requests, s3_failures, s3_barrier):
     server = ThreadingHTTPServer(
         ("127.0.0.1", 0), partial(Handler, directory=str(root))
     )
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    # `shutdown` blocks for one poll interval, half a second per test by default.
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
     thread.start()
     monkeypatch.setattr(
         "confusius.datasets._s3.BASE_URL",
@@ -141,3 +164,44 @@ def publish_release(release_server):
         return destination
 
     return publish
+
+
+@pytest.fixture
+def fetch_release_paths(tmp_path, publish_release) -> Callable[..., set[str]]:
+    """Publish a file tree and return the paths a fetcher leaves in its cache."""
+
+    def fetch_paths(
+        fetch: Callable[..., Path], name: str, paths: Iterable[str], **filters: object
+    ) -> set[str]:
+        """Fetch a published release and list the downloaded files.
+
+        Parameters
+        ----------
+        fetch : Callable[..., pathlib.Path]
+            Dataset fetcher under test.
+        name : str
+            Recipe name of the dataset in the release catalog.
+        paths : Iterable[str]
+            Release-relative paths of the published files.
+        **filters : object
+            Selection arguments forwarded to `fetch`.
+
+        Returns
+        -------
+        set[str]
+            Release-relative POSIX paths of the files found in the returned cache
+            directory.
+        """
+        # Each file holds its own path, so a file stored under the wrong name would
+        # fail the SHA-256 check.
+        publish_release(
+            "datasets", name, "1.0.0", {path: path.encode() for path in paths}
+        )
+        root = fetch(data_dir=tmp_path / "cache", print_citation=False, **filters)
+        return {
+            file.relative_to(root).as_posix()
+            for file in root.rglob("*")
+            if file.is_file()
+        }
+
+    return fetch_paths

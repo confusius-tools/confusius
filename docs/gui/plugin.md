@@ -156,7 +156,6 @@ separate line (distinguished by line style).
 | Option | Description |
 |--------|-------------|
 | **Show grid** | Show or hide the background grid. |
-| **Show x-axis cursor** | Draw a vertical line on the plot that follows the napari dimension slider for the selected *x*-axis dimension. |
 | **Z-score signal** | Normalize each signal to zero mean and unit variance before plotting. The *y*-axis label changes from "Intensity" to "Z-score". |
 
 !!! tip "Click to navigate"

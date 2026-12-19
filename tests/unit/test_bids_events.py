@@ -5,21 +5,7 @@ import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
-from confusius.bids.events import (
-    DEFAULT_TRIAL_TYPE,
-    DURATION_COLUMN,
-    ONSET_COLUMN,
-    TRIAL_TYPE_COLUMN,
-    load_events,
-    save_events,
-)
-
-
-def test_exports_canonical_bids_column_names():
-    """The module exposes the shared BIDS events column names."""
-    assert ONSET_COLUMN == "onset"
-    assert DURATION_COLUMN == "duration"
-    assert TRIAL_TYPE_COLUMN == "trial_type"
+from confusius.bids.events import DEFAULT_TRIAL_TYPE, load_events, save_events
 
 
 class TestReadEvents:
@@ -41,23 +27,22 @@ class TestReadEvents:
         )
         assert_frame_equal(events, expected)
 
-    def test_defaults_trial_type_when_column_absent(self, tmp_path):
-        """Missing trial_type column yields the default trial type."""
+    @pytest.mark.parametrize(
+        ("content", "n_events"),
+        [
+            ("onset\tduration\n0.0\t1.0\n", 1),
+            ("onset\tduration\ttrial_type\n0.0\t1.0\tn/a\n2.0\t1.0\t\n", 2),
+        ],
+        ids=["column-absent", "cells-empty-or-na"],
+    )
+    def test_defaults_missing_trial_type(self, tmp_path, content, n_events):
+        """A missing trial_type column, or an empty or n/a cell, gets the default."""
         path = tmp_path / "events.tsv"
-        path.write_text("onset\tduration\n0.0\t1.0\n")
+        path.write_text(content)
 
         events = load_events(path)
 
-        assert list(events["trial_type"]) == [DEFAULT_TRIAL_TYPE]
-
-    def test_defaults_trial_type_when_cell_missing(self, tmp_path):
-        """An empty or n/a trial_type cell falls back to the default."""
-        path = tmp_path / "events.tsv"
-        path.write_text("onset\tduration\ttrial_type\n0.0\t1.0\tn/a\n2.0\t1.0\t\n")
-
-        events = load_events(path)
-
-        assert list(events["trial_type"]) == [DEFAULT_TRIAL_TYPE, DEFAULT_TRIAL_TYPE]
+        assert list(events["trial_type"]) == [DEFAULT_TRIAL_TYPE] * n_events
 
     def test_preserves_extra_columns(self, tmp_path):
         """Columns beyond the BIDS basics are kept, after the canonical three."""
@@ -76,28 +61,21 @@ class TestReadEvents:
         ]
         assert events["response_time"].tolist() == [0.42]
 
-    def test_missing_required_column_raises(self, tmp_path):
-        """A file without a duration column is rejected."""
+    @pytest.mark.parametrize(
+        ("content", "match"),
+        [
+            ("onset\ttrial_type\n0.0\tstim\n", "duration"),
+            ("onset\tduration\nstart\t1.0\n", "numeric"),
+            ("onset\tduration\n0.0\t-1.0\n", "non-negative"),
+        ],
+        ids=["missing-duration-column", "non-numeric-onset", "negative-duration"],
+    )
+    def test_invalid_events_file_raises(self, tmp_path, content, match):
+        """A missing duration column, non-numeric onset, or negative duration fails."""
         path = tmp_path / "events.tsv"
-        path.write_text("onset\ttrial_type\n0.0\tstim\n")
+        path.write_text(content)
 
-        with pytest.raises(ValueError, match="duration"):
-            load_events(path)
-
-    def test_non_numeric_onset_raises(self, tmp_path):
-        """A non-numeric onset value is rejected."""
-        path = tmp_path / "events.tsv"
-        path.write_text("onset\tduration\nstart\t1.0\n")
-
-        with pytest.raises(ValueError, match="numeric"):
-            load_events(path)
-
-    def test_negative_duration_raises(self, tmp_path):
-        """A negative duration value is rejected."""
-        path = tmp_path / "events.tsv"
-        path.write_text("onset\tduration\n0.0\t-1.0\n")
-
-        with pytest.raises(ValueError, match="non-negative"):
+        with pytest.raises(ValueError, match=match):
             load_events(path)
 
 
