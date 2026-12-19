@@ -737,7 +737,7 @@ dev = [
     { name = "pytest-qt", specifier = ">=4.5.0" },
     { name = "ruff", specifier = ">=0.17.4" },
     { name = "ty", specifier = ">=0.0.100,<0.1.0" },
-    { name = "zallery", specifier = ">=0.0.7" },
+    { name = "zallery", specifier = ">=0.0.8" },
     { name = "zensical", specifier = ">=0.0.67" },
 ]
 
@@ -4955,7 +4955,7 @@ wheels = [
 
 [[package]]
 name = "zallery"
-version = "0.0.7"
+version = "0.0.8"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ipykernel" },
@@ -4971,9 +4971,9 @@ dependencies = [
     { name = "pyzmq" },
     { name = "rich" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/52/0b/0069a72bb6df673e1e5e53c10b7a657ca9baa0aa87fbbaf5dd08e79b09b0/zallery-0.0.7.tar.gz", hash = "sha256:449db8270af1d7eaaa37a4e61e1f25785078abd74883edb9027dafd445c3f591", size = 64274, upload-time = "2026-11-19T17:54:41.237Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b8/8a/2c45376a51ba5112bb845549fdd300ac8fdf5b1ab12eea7a6ff7e46c098b/zallery-0.0.8.tar.gz", hash = "sha256:ee0add16407f0696eacad5718096838f14566d1e622e7ee34611f3ce22d68c0a", size = 64468, upload-time = "2026-12-19T13:11:41.803Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fc/76/b2662045a062b4de97b41657359a2f615637d0acbe850432bc329b9a4aa8/zallery-0.0.7-py3-none-any.whl", hash = "sha256:0a73e5a025404bc6c612e813525e8b5e8ab41be585317524130d11cac6eb90aa", size = 74417, upload-time = "2026-11-19T17:54:40Z" },
+    { url = "https://files.pythonhosted.org/packages/4c/9c/4bcd3fa72d5ed542c7d9a99b6dcfaec06083f2966a9d05bad69e78e7fb7e/zallery-0.0.8-py3-none-any.whl", hash = "sha256:deb851e3d8946d5a76ba35d99cd3fb7f25078458f4794a3559abede2ec3e1962", size = 74639, upload-time = "2026-12-19T13:11:40.763Z" },
 ]
 
 [[package]]

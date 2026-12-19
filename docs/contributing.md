@@ -121,11 +121,6 @@ What is specific to ConfUSIus:
   pure-white data colors included.
 - Leave `cmap` unset on `plot_stat_map` and `plot_matrix` so the library's
   background-aware default applies.
-- For brand-colored lines, draw with the light-page variants `#d93a54` (red) and
-  `#27906d` (turquoise); the dark rendering switches them to `#e94b5f` and `#3ad9a4`,
-  and `inferno_r` becomes `inferno`. Default-cycle colors are the same on both pages.
-  These pairs are in the `Figures` class of `tools/gallery.py`, a zallery
-  [integration class](https://confusius.tools/zallery/user-guide/integrations/).
 
 ### Reporting Issues
 
