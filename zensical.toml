@@ -82,9 +82,11 @@ nav = [
             { "Transforms 101" = "examples/_built/io/transforms_101.md" },
         ]},
         { "Interoperability" = [
+            "examples/_built/interoperability/index.md",
             { "Use nilearn on a VoxelData array" = "examples/_built/interoperability/nilearn.md" },
         ]},
         { "Beamformed IQ" = [
+            "examples/_built/iq/index.md",
             { "Processing beamformed IQ recordings" = "examples/_built/iq/process_beamformed_iq.md" },
         ]},
         { "Multi-Pose" = [
