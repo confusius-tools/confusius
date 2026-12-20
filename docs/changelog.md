@@ -248,12 +248,18 @@ Current development version for the next ConfUSIus release.
   before the features, and its quick start code reproduces the figure next to it.
   Documentation for AI assistants is now only in the Agents guide
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- Each example page lists the ConfUSIus functions and classes it uses, linked to the
+  API reference, and each API entry shows the examples that use it as cards
+  ([#519](https://github.com/confusius-tools/confusius/pull/519)).
 
 ### :wrench: Maintenance
 
 - Adding the `docs-preview` label deploys a PR preview again, and a nightly job
   deletes previews of closed PRs and of PRs without the label
   ([#638](https://github.com/confusius-tools/confusius/pull/638)).
+- The examples gallery is built with the
+  [zallery](https://github.com/confusius-tools/zallery) package, extracted from
+  ConfUSIus ([#519](https://github.com/confusius-tools/confusius/pull/519)).
 - The test suite checks results against reference implementations (nilearn, SciPy,
   scikit-learn, SimpleITK) instead of shapes, drops duplicated tests and tests of
   behavior VoxelData owns, and runs in about a third less time; pre-commit now also
@@ -295,6 +301,10 @@ Current development version for the next ConfUSIus release.
 - The signal plot always shows the x-axis cursor, so traces show the current slider
   position; the **Show x-axis cursor** option is gone
   ([#650](https://github.com/confusius-tools/confusius/pull/650)).
+- The napari registration panel uses the latest edits to fixed and moving masks,
+  including masks drawn on cropped or strided images. It now flags masks on a
+  different grid before registration starts
+  ([#670](https://github.com/confusius-tools/confusius/pull/670)).
 
 ## 0.10.0
 

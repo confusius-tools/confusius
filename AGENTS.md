@@ -86,7 +86,7 @@ just test                # run tests with coverage (pytest --mpl)
 just test-verbose        # ... with verbose output
 just generate-baselines  # regenerate pytest-mpl visual regression baselines
 just pre-commit          # ruff check/format, ty, codespell, numpydoc-validation
-just docs                # build docs (Zensical)
+just docs                # build docs, examples from the cache (--run-zallery runs them)
 just serve-docs          # build + serve docs locally with live reload
 just generate-doc-images # regenerate docs/images/*/generate.py outputs
 ```
@@ -97,6 +97,13 @@ Docs are built on CI and deployed to the `confusius-tools.github.io` repo; see
 `.github/workflows/docs.yml` and `tools/prefetch_doc_datasets.py` for the pipeline
 (gallery build, image generation, dataset prefetch/cache) and `docs/contributing.md`
 for the human contributor workflow.
+
+The example gallery is built by [zallery](https://confusius.tools/zallery/) (a dev
+dependency, `uv run zallery`), configured in `[tool.zallery]` of `pyproject.toml` and
+in `tools/gallery.py`. Prefer zallery's defaults: set a key, an attribute or a style
+here only when zallery has none for it. The site uses the stylesheet and the
+mkdocstrings templates that a gallery build writes, so it does not build before the
+gallery has been built once (`just docs` does both).
 
 Use the `/release NEW_VERSION` skill (`.claude/skills/release/SKILL.md`) for the full
 release process (version bumps, changelog, tag, push, announcements).

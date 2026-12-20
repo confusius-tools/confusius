@@ -24,9 +24,6 @@ from confusius._dims import TIME_DIM, WORLD_DIMS
 _NAPARI_GENERIC_AXIS = re.compile(r"^-?\d+$")
 """Matches napari's default generic axis labels ('-3', '-2', '-1', ...)."""
 
-_NAPARI_NON_PHYSICAL_UNITS = frozenset({"pixel"})
-"""Napari units that indicate the absence of physical units."""
-
 if TYPE_CHECKING:
     import xarray as xr
 
@@ -54,6 +51,7 @@ def _convert_layer_to_voxeldata(data: Any, meta: dict[str, Any]) -> xr.DataArray
     import xarray as xr
 
     from confusius._dims import VOXEL_DIMS
+    from confusius._utils.napari import format_napari_unit
     from confusius.xarray import create_voxeldata
 
     data_array = np.asarray(data)
@@ -76,21 +74,8 @@ def _convert_layer_to_voxeldata(data: Any, meta: dict[str, Any]) -> xr.DataArray
     scale = list(meta.get("scale") or [1.0] * ndim)
     translate = list(meta.get("translate") or [0.0] * ndim)
 
-    # Napari may pass pint Unit objects rather than strings. Use pint's short form
-    # (`mm`, not `millimeter`) so units round-trip unchanged through napari, spelling
-    # micro as `u` like the rest of ConfUSIus, and treat non-physical units ('pixel')
-    # as absent.
     raw_units = meta.get("units") or [None] * ndim
-    units: list[str | None] = [
-        None
-        if u is None or str(u) in _NAPARI_NON_PHYSICAL_UNITS
-        else (
-            u
-            if isinstance(u, str)
-            else format(u, "~").replace("\u00b5", "u").replace("\u03bc", "u")
-        )
-        for u in raw_units
-    ]
+    units = [format_napari_unit(unit) for unit in raw_units]
 
     voxel_to_world_name = dict(zip(VOXEL_DIMS, WORLD_DIMS, strict=True))
     world_to_voxel_name = dict(zip(WORLD_DIMS, VOXEL_DIMS, strict=True))
