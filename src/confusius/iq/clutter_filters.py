@@ -5,10 +5,10 @@ from typing import TYPE_CHECKING, cast
 import numpy as np
 import numpy.typing as npt
 
+from confusius._utils.backends import get_array_modules
 from confusius._utils.filtering import design_butterworth_filter
 from confusius.iq._utils import (
     ensure_iq_voxeldata,
-    get_array_modules,
     get_chunked_iq_data,
     get_clutter_mask,
     resolve_iq_window,

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import xarray as xr
 
+from confusius._utils.backends import get_array_modules
 from confusius._utils.stack import find_stack_level
 
 if TYPE_CHECKING:
@@ -98,9 +99,10 @@ def _yule_walker_2d(
         Residual standard deviation for each voxel.
     """
     n_time, n_voxels = signals.shape
+    xp, _ = get_array_modules(signals)
     signals_centered = signals - signals.mean(axis=0)
 
-    autocorr = np.zeros((order + 1, n_voxels))
+    autocorr = xp.zeros((order + 1, n_voxels))
     for lag in range(order + 1):
         autocorr[lag] = (
             np.sum(signals_centered[: n_time - lag] * signals_centered[lag:], axis=0)
@@ -116,7 +118,7 @@ def _yule_walker_2d(
     r = autocorr_norm[1:]  # (order, n_voxels)
 
     # Build Toeplitz matrix in (n_voxels, order, order) for batched solve.
-    R = np.zeros((n_voxels, order, order))
+    R = xp.zeros((n_voxels, order, order))
     for i in range(order):
         for j in range(order):
             R[:, i, j] = autocorr_norm[abs(i - j)]
@@ -125,17 +127,17 @@ def _yule_walker_2d(
     # an all-zero, singular Toeplitz block. `np.linalg.solve` raises for the whole batch
     # if any single block is singular, so replace those blocks with the identity to keep
     # the batched solve well-posed; their coefficients are overwritten with zero below.
-    R[zero_var] = np.eye(order)
+    R[zero_var] = xp.eye(order)
 
     try:
-        rho = np.linalg.solve(R, r.T[..., np.newaxis])[..., 0].T  # (order, n_voxels)
+        rho = xp.linalg.solve(R, r.T[..., np.newaxis])[..., 0].T  # (order, n_voxels)
     except np.linalg.LinAlgError:
         warnings.warn(
             "Yule-Walker system singular for some voxels; using pseudoinverse.",
             stacklevel=find_stack_level(),
         )
         rho = np.stack(
-            [np.linalg.pinv(R[v]) @ r[:, v] for v in range(n_voxels)], axis=1
+            [xp.linalg.pinv(R[v]) @ r[:, v] for v in range(n_voxels)], axis=1
         )
 
     # Actual (unnormalized) residual variance.

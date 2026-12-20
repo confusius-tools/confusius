@@ -99,6 +99,7 @@ def standardize(
         result = result / np.abs(mean) * 100
         result.attrs["units"] = "%"
 
-    result = result.where(~invalid_mask, np.nan)
+    # An explicit NaN fill would be a NumPy array that CuPy chunks under Dask reject.
+    result = result.where(~invalid_mask)
 
     return result

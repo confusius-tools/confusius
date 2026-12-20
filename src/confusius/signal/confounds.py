@@ -6,14 +6,17 @@ License. See `NOTICE` file for details.
 
 import warnings
 from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 import scipy.linalg
 import xarray as xr
 from sklearn.utils.extmath import randomized_svd
 
+from confusius._utils.backends import get_array_modules, to_numpy
 from confusius._utils.mask import validate_spatial_or_feature_mask
 from confusius._utils.stack import find_stack_level
 from confusius.multipose.timing import consolidate_time_coordinate
@@ -57,31 +60,28 @@ def _prepare_confounds_for_regression(
     return confounds / confound_scale
 
 
-def _regress_confounds_numpy(
-    signals: np.ndarray,
+def _compute_confound_basis(
     confounds: np.ndarray,
     standardize_confounds: bool = True,
 ) -> np.ndarray:
-    """Core confound regression using QR decomposition.
+    """Compute an orthonormal basis of the confound space.
 
-    Uses QR decomposition with column pivoting for numerical stability.
-    Projects signals onto the orthogonal complement of confound space.
+    Uses QR decomposition with column pivoting for numerical stability, and drops
+    the directions of rank-deficient confounds.
 
     Parameters
     ----------
-    signals : numpy.ndarray
-        Signals array of any shape, with time along first axis.
     confounds : numpy.ndarray
-        Confound regressors, shape (time, n_confounds).
-    standardize_confounds : bool, default=True
+        Confound regressors, shape `(time, n_confounds)`.
+    standardize_confounds : bool, default: True
         Whether to z-score confounds before regression. If `False`, confounds are
         divided by their maximum absolute value for numerical stability without
         centering.
 
     Returns
     -------
-    numpy.ndarray
-        Residuals after confound regression, same shape as signals.
+    (time, rank) numpy.ndarray
+        Orthonormal basis of the confound space.
 
     Notes
     -----
@@ -96,55 +96,40 @@ def _regress_confounds_numpy(
 
     tol = np.finfo(np.float64).eps * 100.0
     rank = np.sum(np.abs(np.diag(R)) > tol)
-    Q = Q[:, :rank]
-
-    original_shape = signals.shape
-    if signals.ndim > 2:
-        signals_2d = signals.reshape(signals.shape[0], -1)
-    else:
-        signals_2d = signals
-
-    # Parentheses enforce the low-cost order: compute (rank, n_voxels) first,
-    # then map back to (time, n_voxels), avoiding a large (time, time) product.
-    projection = Q @ (Q.T @ signals_2d)
-    residuals_2d = signals_2d - projection
-
-    if signals.ndim > 2:
-        residuals = residuals_2d.reshape(original_shape)
-    else:
-        residuals = residuals_2d
-
-    return residuals
+    return Q[:, :rank]
 
 
-def _regress_confounds_wrapper(data, axis, confounds, standardize_confounds):
-    """Wrapper for confound regression that works with xr.apply_ufunc.
+def _regress_confounds_wrapper(
+    data: npt.NDArray, axis: int, basis: np.ndarray
+) -> npt.NDArray:
+    """Project confounds out of signals, for `xarray.apply_ufunc`.
 
     Parameters
     ----------
-    data : numpy.ndarray
-        Input data array.
+    data : numpy.ndarray or cupy.ndarray
+        Signals array of any shape.
     axis : int
         Axis along which to apply regression (should be time axis).
-    confounds : numpy.ndarray
-        Confound regressors.
-    standardize_confounds : bool
-        Whether to standardize confounds.
+    basis : (time, rank) numpy.ndarray
+        Orthonormal basis of the confound space, from `_compute_confound_basis`.
 
     Returns
     -------
-    numpy.ndarray
-        Residuals after confound regression.
+    numpy.ndarray or cupy.ndarray
+        Residuals after confound regression, same shape and array type as `data`.
     """
-    if axis != 0:
-        data = np.moveaxis(data, axis, 0)
+    xp, _ = get_array_modules(data)
+    # The basis is small; it follows the data to the GPU when the data live there.
+    Q = xp.asarray(basis)
 
-    result = _regress_confounds_numpy(data, confounds, standardize_confounds)
+    signals = xp.moveaxis(data, axis, 0)
+    signals_2d = signals.reshape(signals.shape[0], -1)
 
-    if axis != 0:
-        result = np.moveaxis(result, 0, axis)
+    # Parentheses enforce the low-cost order: compute (rank, n_voxels) first,
+    # then map back to (time, n_voxels), avoiding a large (time, time) product.
+    residuals_2d = signals_2d - Q @ (Q.T @ signals_2d)
 
-    return result
+    return xp.moveaxis(residuals_2d.reshape(signals.shape), 0, axis)
 
 
 def regress_confounds(
@@ -256,9 +241,10 @@ def regress_confounds(
     """
     time_axis, _ = validate_time_series(signals, "confound regression")
 
-    confounds_array = ensure_time_aligned(
-        signals, confounds, "confounds", ndim=2
-    ).values
+    # Confounds are small, and the QR decomposition of them runs on the host.
+    confounds_array = to_numpy(
+        ensure_time_aligned(signals, confounds, "confounds", ndim=2).data
+    )
     if "pose" in signals.dims:
         warnings.warn(
             "signals have a 'pose' dimension: the same confounds are regressed from "
@@ -271,8 +257,7 @@ def regress_confounds(
         signals,
         kwargs={
             "axis": time_axis,
-            "confounds": confounds_array,
-            "standardize_confounds": standardize_confounds,
+            "basis": _compute_confound_basis(confounds_array, standardize_confounds),
         },
         dask="parallelized",
         output_dtypes=[signals.dtype],
@@ -306,14 +291,19 @@ def _compute_left_singular_vectors_via_eigh(
         Singular values, descending.
     """
     n_time, n_voxels = values.shape
+    xp, _ = get_array_modules(values)
+    # scipy.linalg.eigh skips NumPy's finiteness check; CuPy has no such option.
+    eigh = (
+        partial(scipy.linalg.eigh, check_finite=False) if xp is np else xp.linalg.eigh
+    )
 
     if n_time <= n_voxels:
-        eigvals, U = scipy.linalg.eigh(values @ values.T, check_finite=False)
+        eigvals, U = eigh(values @ values.T)
         order = np.argsort(eigvals)[::-1]
         eigvals = np.clip(eigvals[order], 0.0, None)
         U = U[:, order]
     else:
-        eigvals, V = scipy.linalg.eigh(values.T @ values, check_finite=False)
+        eigvals, V = eigh(values.T @ values)
         order = np.argsort(eigvals)[::-1]
         eigvals = np.clip(eigvals[order], 0.0, None)
         V = V[:, order]
@@ -368,7 +358,9 @@ def _compute_top_left_singular_vectors(
     min_dim = min(values.shape)
 
     if (
-        values.size > _RANDOMIZED_SVD_SIZE_THRESHOLD
+        # scikit-learn's randomized SVD only takes NumPy arrays.
+        isinstance(values, np.ndarray)
+        and values.size > _RANDOMIZED_SVD_SIZE_THRESHOLD
         and n_components < _RANDOMIZED_SVD_COMPONENT_FRACTION * min_dim
     ):
         U, s, _Vt = randomized_svd(values, n_components=n_components, random_state=0)
@@ -473,11 +465,18 @@ def _extract_compcor_components(
         total_variance = (noise_signals.data**2).sum()
     else:
         components, s = _compute_top_left_singular_vectors(
-            noise_signals.values, n_components
+            noise_signals.data, n_components
         )
-        total_variance = float(np.sum(noise_signals.values**2))
+        total_variance = float((noise_signals.data**2).sum())
 
-    explained_variance_ratio = (s**2) / total_variance
+    # Singular vectors have arbitrary signs, which LAPACK and cuSOLVER pick
+    # differently. As scikit-learn's svd_flip, make each component's largest-magnitude
+    # entry positive, so results agree across backends.
+    magnitudes = abs(components)
+    peaks = (components * (magnitudes == magnitudes.max(axis=0))).sum(axis=0)
+    components = components * np.sign(peaks)
+    # A coordinate, so it lives on the host whatever the backend of the components.
+    explained_variance_ratio = to_numpy((s**2) / total_variance)
 
     result = xr.DataArray(
         components,
@@ -689,11 +688,15 @@ def compute_compcor_confounds(
         variances = masked_signals.var(dim="time")
 
         threshold_value = float(
-            variances.quantile(1 - variance_threshold, method="linear", skipna=skipna)
+            to_numpy(
+                variances.quantile(
+                    1 - variance_threshold, method="linear", skipna=skipna
+                ).data
+            )
         )
 
         high_var_mask = np.zeros(n_voxels, dtype=bool)
-        high_var_mask[selected_voxels] = variances.values >= threshold_value
+        high_var_mask[selected_voxels] = to_numpy(variances.data) >= threshold_value
         selected_voxels = high_var_mask
 
     n_selected = np.sum(selected_voxels)

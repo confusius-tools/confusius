@@ -11,6 +11,7 @@ from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.utils.validation import check_is_fitted
 from voxeldata.extract import extract_with_mask, unmask
 
+from confusius._utils.backends import to_numpy
 from confusius._utils.transforms import use_transforms_like
 from confusius.validation import (
     canonicalize_mask,
@@ -179,7 +180,7 @@ class _BaseFUSIDecomposer(BaseEstimator, TransformerMixin):
                     "inverse_transform."
                 )
             X_ordered = X.transpose("time", "component")
-            signals = np.asarray(X_ordered.values)
+            signals = to_numpy(X_ordered.data)
             time_coord: npt.NDArray[np.generic] | xr.DataArray = (
                 X_ordered.coords["time"]
                 if "time" in X_ordered.coords
@@ -283,7 +284,8 @@ class _BaseFUSIDecomposer(BaseEstimator, TransformerMixin):
         else:
             mask = canonicalize_mask(mask, X_ordered, "mask", require_exact_dims=True)
 
-        X_proc = extract_with_mask(X_ordered, mask).values
+        # scikit-learn estimators need NumPy, so GPU samples are copied to the host.
+        X_proc = to_numpy(extract_with_mask(X_ordered, mask).data)
         return X_proc, spatial_dims, mask
 
     def _reshape_component_matrix(

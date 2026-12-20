@@ -277,7 +277,8 @@ class SecondLevelModel(BaseEstimator):
         else:
             dm = make_second_level_design_matrix(n_subjects, confounds)
 
-        Y = np.stack([da.values.ravel() for da in maps], axis=0)
+        # `.compute().data` keeps CuPy maps on the GPU, where `.values` would not.
+        Y = np.stack([da.compute().data.ravel() for da in maps], axis=0)
 
         model = OLSModel(dm.to_numpy(dtype=np.float64))
         self.results_: RegressionResults = model.fit(Y)

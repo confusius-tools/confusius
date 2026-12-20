@@ -13,6 +13,7 @@ import xarray as xr
 
 from confusius._dims import POSE_DIM, VOXEL_DIMS, WORLD_DIMS
 from confusius._utils.atlas import build_atlas_cmap_and_norm
+from confusius._utils.backends import move_to_host
 from confusius._utils.geometry import has_voxel_to_world_index, require_single_geometry
 from confusius._utils.mask import select_masked_features
 from confusius._utils.plotting import (
@@ -1262,6 +1263,8 @@ class VolumePlotter:
             `self.slice_mode`, or geometry that would not collapse to a 2D plane for a
             non-grid extra `self.slice_mode`).
         """
+        # Plotting needs host arrays; GPU samples are copied here.
+        data = move_to_host(data)
         data = canonicalize_voxeldata(data)
         # Everything drawn by one plotter shares its axes' world coordinates: an
         # overlay or contour in other units would be placed at the wrong scale, or
@@ -1690,6 +1693,8 @@ class VolumePlotter:
         TypeError
             If `alpha` is neither a scalar nor a DataArray.
         """
+        # Plotting needs host arrays; GPU samples are copied here.
+        data = move_to_host(data)
         resolved_roi_labels = _normalize_roi_labels(
             roi_labels if roi_labels is not None else data.attrs.get("roi_labels")
         )
@@ -1999,6 +2004,8 @@ class VolumePlotter:
         >>> plotter = plot_volume(anatomical, show_colorbar=False)
         >>> plotter = plotter.add_stat_map(t_map, threshold=3.0)
         """
+        # Plotting needs host arrays; GPU samples are copied here.
+        stat_map = move_to_host(stat_map)
         stat_map = stat_map.compute()
         resolved_vmin, resolved_vmax, resolved_cmap = _resolve_colormap_style(
             stat_map, vmin, vmax, cmap, auto_range, bg_color=self._bg_color
@@ -2160,6 +2167,8 @@ class VolumePlotter:
         Hover tooltips, colormaps, colorbars, and intensity thresholds are
         not supported on composite axes — use `add_volume` for those.
         """
+        # Plotting needs host arrays; GPU samples are copied here.
+        data1, data2 = move_to_host(data1), move_to_host(data2)
         if normalize_strategy not in ("per_volume", "per_slice", "shared"):
             raise ValueError(
                 f"Invalid normalization strategy {normalize_strategy!r}. "
@@ -2411,6 +2420,8 @@ class VolumePlotter:
         ValueError
             If `mask` uses other world units than the arrays already drawn.
         """
+        # Plotting needs host arrays; GPU samples are copied here.
+        mask = move_to_host(mask)
         import matplotlib.colors as mcolors
         from skimage.measure import find_contours
 
@@ -3650,6 +3661,10 @@ def _prepare_carpet_data(
         Keys: `signals` (DataArray with shape `(time, space)`), `vmin` (float),
         `vmax` (float), `xlabel` (str), `time_coord` (DataArray | None).
     """
+    # Plotting needs host arrays; GPU samples are copied here.
+    data = move_to_host(data)
+    if mask is not None:
+        mask = move_to_host(mask)
     if np.iscomplexobj(data):
         data = xr.ufuncs.abs(data)
 

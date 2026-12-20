@@ -76,6 +76,18 @@ Never add branches for plain `z`/`y`/`x` dims, or fallbacks for when
    `canonicalize_mask`, `canonicalize_labels`, ...) stay VoxelData-only, as does
    `_BaseFUSIDecomposer` (PCA/FastICA/NMF): use scikit-learn on signals tables.
 
+Array backends:
+
+- Samples may be NumPy, CuPy, or Dask arrays of either; functions keep the input's
+  backend. Pick array and SciPy-like modules with
+  `confusius._utils.backends.get_array_modules`; never call `.values` or `np.asarray`
+  on samples. Small host-only arrays (masks, confounds, design matrices, summaries) go
+  through `to_numpy`; plotting and other host-only consumers take `move_to_host`.
+- Under Dask, CuPy chunks reject NumPy operands: avoid scalar fills such as
+  `.where(cond, np.nan)` (use `.where(cond)`) and `xr.where(cond, x, 0.0)`.
+- Test GPU support with the `gpu_backend` fixture (`tests/conftest.py`) against the
+  NumPy result; it skips without CuPy or a GPU. Run with `just test-gpu`.
+
 ## Commands
 
 Uses [uv](https://docs.astral.sh/uv/) and [just](https://github.com/casey/just).

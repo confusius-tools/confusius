@@ -10,6 +10,7 @@ import numpy.typing as npt
 import xarray as xr
 from voxeldata.coordinates import get_representative_step
 
+from confusius._utils.backends import get_array_modules
 from confusius._utils.filtering import (
     design_butterworth_filter,
     validate_sos_filter_length,
@@ -17,7 +18,6 @@ from confusius._utils.filtering import (
 from confusius._utils.stack import find_stack_level
 from confusius.iq._utils import (
     ensure_iq_voxeldata,
-    get_array_modules,
     get_chunked_iq_data,
     get_clutter_filtered_dtype,
     get_clutter_mask,

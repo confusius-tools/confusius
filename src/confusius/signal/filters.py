@@ -3,9 +3,9 @@
 from functools import partial
 
 import numpy as np
-import scipy.signal
 import xarray as xr
 
+from confusius._utils.backends import get_array_modules
 from confusius._utils.filtering import (
     design_butterworth_filter,
     make_cosine_drift_regressors,
@@ -125,8 +125,9 @@ def filter_butterworth(
     sos = design_butterworth_filter(sampling_rate, low_cutoff, high_cutoff, order)
     validate_sos_filter_length(signals.sizes["time"], sos, padtype, padlen)
 
+    xp, xp_scipy = get_array_modules(signals.data)
     result = xr.apply_ufunc(
-        partial(scipy.signal.sosfiltfilt, sos),
+        partial(xp_scipy.signal.sosfiltfilt, xp.asarray(sos)),
         signals,
         kwargs={
             "axis": time_axis,

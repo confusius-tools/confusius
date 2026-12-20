@@ -13,13 +13,22 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 import numpy.typing as npt
 import xarray as xr
-from scipy import stats as sp_stats
+from scipy import special as sp_special
 
+from confusius._utils.backends import get_array_modules, to_numpy
 from confusius.glm._utils import estimate_ar_coeffs
 from confusius.validation import validate_time_series
 
 if TYPE_CHECKING:
     import dask.array as da
+
+
+_NORMAL_IQR = 2 * np.sqrt(2) * float(sp_special.erfinv(0.5))
+"""Interquartile range of the standard normal distribution.
+
+Dividing an IQR by it estimates a standard deviation, as `scipy.stats.iqr` does with
+`scale="normal"`.
+"""
 
 
 def compute_dvars(
@@ -296,14 +305,16 @@ def _compute_dvars_block_statistics(
         if np.issubdtype(block.dtype, np.floating)
         else np.dtype(np.float64)
     )
-    values = np.asarray(block, dtype=dtype).reshape(block.shape[0], -1)
+    xp, _ = get_array_modules(block)
+    values = xp.asarray(block, dtype=dtype).reshape(block.shape[0], -1)
     if not np.isfinite(values).all():
         raise ValueError("signals must contain nonempty, finite features.")
 
     if remove_zero_variance or estimate_ar1_difference_variance:
         # Match Nipype's FSL-compatible quartiles, also used by fMRIPrep:
         # https://github.com/nipy/nipype/blob/master/nipype/algorithms/confounds.py.
-        robust_sd = sp_stats.iqr(values, axis=0, scale="normal", interpolation="lower")
+        q75, q25 = xp.percentile(values, [75, 25], axis=0, method="lower")
+        robust_sd = (q75 - q25) / _NORMAL_IQR
         if remove_zero_variance:
             retained = robust_sd > variance_tolerance
             values, robust_sd = values[:, retained], robust_sd[retained]
@@ -333,9 +344,10 @@ def _compute_dvars_block_statistics(
     # Packed layout: [squared_difference_sums..., feature_count, AR1_variance_sum]. All
     # entries are additive across feature blocks, unlike the final RMS and median
     # baseline. Keeping them together avoids separate Dask reductions.
+    # The summary is small, so it is returned on the host whatever the block backend.
     return np.append(
-        squared_difference_sums,
-        [values.shape[1], expected_difference_variance_sum],
+        to_numpy(squared_difference_sums),
+        [values.shape[1], float(expected_difference_variance_sum)],
     )
 
 

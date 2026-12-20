@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import xarray as xr
 from numpy.testing import assert_allclose, assert_array_equal
-from scipy.stats import iqr, norm
+from scipy.stats import norm
 
 from confusius.qc import compute_dvars
 from confusius.signal import censor_samples
@@ -292,7 +292,7 @@ def test_no_unneeded_estimators(signals, monkeypatch, kwargs):
         pytest.fail("Unexpected IQR or AR(1) estimation")
 
     monkeypatch.setattr("confusius.qc.dvars.estimate_ar_coeffs", unexpected)
-    monkeypatch.setattr("confusius.qc.dvars.sp_stats.iqr", unexpected)
+    monkeypatch.setattr("numpy.percentile", unexpected)
     actual = compute_dvars(signals, remove_zero_variance=False, **kwargs)
     assert_allclose(
         actual,
@@ -375,7 +375,7 @@ def test_preserves_laziness_and_reads_blocks_once(
 
     reads = []
     iqr_calls = []
-    original_iqr = iqr
+    original_percentile = np.percentile
 
     def load_block(index):
         """Track materialization of a source block."""
@@ -385,7 +385,7 @@ def test_preserves_laziness_and_reads_blocks_once(
     def track_iqr(*args, **kwargs):
         """Track expensive temporal quantile estimation."""
         iqr_calls.append(1)
-        return original_iqr(*args, **kwargs)
+        return original_percentile(*args, **kwargs)
 
     values = da.concatenate(
         [
@@ -406,7 +406,7 @@ def test_preserves_laziness_and_reads_blocks_once(
         else signals.values
     )
     expected = reference_dvars(scaled, "raw" if variant == "raw" else estimator)
-    monkeypatch.setattr("confusius.qc.dvars.sp_stats.iqr", track_iqr)
+    monkeypatch.setattr("numpy.percentile", track_iqr)
     tasks = []
     with Callback(pretask=lambda key, graph, state: tasks.append(key)):
         result = compute_dvars(
