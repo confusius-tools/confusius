@@ -172,7 +172,9 @@ def get_napari_layer_geometry(
     -------
     scale : list[float]
         Per-dimension scale, in `data.dims` order. Negative for a voxel dimension that
-        runs against its world axis, such as after a flip or a 180° rotation.
+        runs against its world axis, such as after a flip or a 180° rotation. Always
+        positive for data that isn't axis-aligned, whose orientation a scale can't
+        describe.
     translate : list[float]
         Per-dimension translation, in `data.dims` order.
     axis_labels : list[str]
@@ -196,11 +198,14 @@ def get_napari_layer_geometry(
     }
     # `.vd.spacing` is a length, so the direction of each axis has to come from
     # `.vd.direction`: without it, flipped axes were drawn the wrong way from their
-    # first voxel (#658).
-    signs = {
-        dim: -1 if cosine < 0 else 1
-        for dim, cosine in zip(VOXEL_DIMS, np.diag(data.vd.direction), strict=True)
-    }
+    # first voxel (#658). Its diagonal only gives that direction for axis-aligned
+    # data: elsewhere its sign can be rounding noise, such as after a 270° rotation.
+    signs: dict[str, int] = {}
+    if data.vd.is_axis_aligned:
+        signs = {
+            dim: -1 if cosine < 0 else 1
+            for dim, cosine in zip(VOXEL_DIMS, np.diag(data.vd.direction), strict=True)
+        }
     origin = {**get_coordinate_origins(data), **data.vd.origin}
     world_dim = {"k": "z", "j": "y", "i": "x"}
     scale: list[float] = []
