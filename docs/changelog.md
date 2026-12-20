@@ -6,47 +6,56 @@ icon: lucide/history
 
 # Changelog
 
-## 0.11.0.dev0
+## 0.11.0
 
-Current development version for the next ConfUSIus release.
+Released 2026-12-20.
 
 ### :boom: Breaking changes
 
 - ConfUSIus now builds on the standalone
   [VoxelData](https://confusius.tools/voxeldata/) package: geometry, space transforms,
   mask and label extraction, and Zarr persistence move to its
-  [`.vd`][voxeldata.accessors.VoxelDataAccessor] accessor and functions, while `.fusi`
-  keeps fUSI analysis, plotting, and I/O. The earlier calls still work but raise a
-  `FutureWarning` and will be removed in 0.12.0
+  [`.vd`][voxeldata.accessors.VoxelDataAccessor] accessor and functions, while
+  [`.fusi`][confusius.xarray.FUSIAccessor] keeps fUSI analysis, plotting, and I/O. The
+  earlier calls still work but raise a `FutureWarning` and will be removed in 0.12.0
   ([#569](https://github.com/confusius-tools/confusius/pull/569)):
 
     | Before | Now |
     |---|---|
-    | `.fusi.affine.voxel_to_world`, `.fusi.affine.set_voxel_to_world()` | `.vd.voxel_to_world`, `.vd.set_voxel_to_world()` |
-    | `.fusi.affine.units`, `.fusi.affine.set_units()` | `.vd.world_units`, `.vd.set_world_units()` |
-    | `.fusi.affine.apply()` | `.vd.set_world_space()` for a space name, `.vd.apply_affine()` for a matrix |
-    | `.fusi.affine.to(other, via=...)` | `.vd.get_relative_transform(other, via=...)` |
-    | `.fusi.affine.bounding_box`, `.fusi.affine.geometry_center` | `.vd.bounding_box`, `.vd.geometry_center` |
-    | `.fusi.affine.reindex_voxels()`, `.fusi.affine.reindex_voxels_like()` | `.vd.reindex_voxels()`, `.vd.reindex_voxels_like()` |
-    | `.fusi.translate()`, `.fusi.rotate()`, `.fusi.zoom()`, `.fusi.flip()` | `.vd.translate()`, `.vd.rotate()`, `.vd.zoom()`, `.vd.flip()` |
-    | `.fusi.origin`, `.fusi.spacing`, `.fusi.direction` | `.vd.origin`, `.vd.spacing`, `.vd.direction` |
-    | `.fusi.spacing["time"]` | `.vd.dt` |
-    | `.fusi.extract.with_mask()`, `.fusi.extract.with_labels()`, `.fusi.extract.unmask()` | `.vd.extract_with_mask()`, `.vd.extract_with_labels()`, `.vd.unmask()` |
-    | `confusius.extract.extract_with_mask()`, `extract_with_labels()`, `unmask()` | `voxeldata.extract_with_mask()`, `extract_with_labels()`, `unmask()` |
-    | `confusius.xarray.apply_affine()`, `apply_translation()`, `apply_rotation()`, `apply_zoom()`, `apply_flip()`, `get_bounding_box()`, `get_geometry_center()`, `reindex_voxels()`, `reindex_voxels_like()` | The same functions in `voxeldata` |
-    | `confusius.xarray.get_relative_affine()` | `voxeldata.get_relative_transform()` |
+    | `.fusi.affine.voxel_to_world`, `.fusi.affine.set_voxel_to_world()` | [`.vd.voxel_to_world`][voxeldata.accessors.VoxelDataAccessor.voxel_to_world], [`.vd.set_voxel_to_world()`][voxeldata.accessors.VoxelDataAccessor.set_voxel_to_world] |
+    | `.fusi.affine.units`, `.fusi.affine.set_units()` | [`.vd.world_units`][voxeldata.accessors.VoxelDataAccessor.world_units], [`.vd.set_world_units()`][voxeldata.accessors.VoxelDataAccessor.set_world_units] |
+    | `.fusi.affine.apply()` | [`.vd.set_world_space()`][voxeldata.accessors.VoxelDataAccessor.set_world_space] for a space name, [`.vd.apply_affine()`][voxeldata.accessors.VoxelDataAccessor.apply_affine] for a matrix |
+    | `.fusi.affine.to(other, via=...)` | [`.vd.get_relative_transform(other, via=...)`][voxeldata.accessors.VoxelDataAccessor.get_relative_transform] |
+    | `.fusi.affine.bounding_box`, `.fusi.affine.geometry_center` | [`.vd.bounding_box`][voxeldata.accessors.VoxelDataAccessor.bounding_box], [`.vd.geometry_center`][voxeldata.accessors.VoxelDataAccessor.geometry_center] |
+    | `.fusi.affine.reindex_voxels()`, `.fusi.affine.reindex_voxels_like()` | [`.vd.reindex_voxels()`][voxeldata.accessors.VoxelDataAccessor.reindex_voxels], [`.vd.reindex_voxels_like()`][voxeldata.accessors.VoxelDataAccessor.reindex_voxels_like] |
+    | `.fusi.translate()`, `.fusi.rotate()`, `.fusi.zoom()`, `.fusi.flip()` | [`.vd.translate()`][voxeldata.accessors.VoxelDataAccessor.translate], [`.vd.rotate()`][voxeldata.accessors.VoxelDataAccessor.rotate], [`.vd.zoom()`][voxeldata.accessors.VoxelDataAccessor.zoom], [`.vd.flip()`][voxeldata.accessors.VoxelDataAccessor.flip] |
+    | `.fusi.origin`, `.fusi.spacing`, `.fusi.direction` | [`.vd.origin`][voxeldata.accessors.VoxelDataAccessor.origin], [`.vd.spacing`][voxeldata.accessors.VoxelDataAccessor.spacing], [`.vd.direction`][voxeldata.accessors.VoxelDataAccessor.direction] |
+    | `.fusi.spacing["time"]` | [`.vd.dt`][voxeldata.accessors.VoxelDataAccessor.dt] |
+    | `.fusi.extract.with_mask()`, `.fusi.extract.with_labels()`, `.fusi.extract.unmask()` | [`.vd.extract_with_mask()`][voxeldata.accessors.VoxelDataAccessor.extract_with_mask], [`.vd.extract_with_labels()`][voxeldata.accessors.VoxelDataAccessor.extract_with_labels], [`.vd.unmask()`][voxeldata.accessors.VoxelDataAccessor.unmask] |
+    | `confusius.extract.extract_with_mask()`, `extract_with_labels()`, `unmask()` | [`voxeldata.extract_with_mask()`][voxeldata.extract_with_mask], [`extract_with_labels()`][voxeldata.extract_with_labels], [`unmask()`][voxeldata.unmask] |
+    | `confusius.xarray.apply_affine()`, `apply_translation()`, `apply_rotation()`, `apply_zoom()`, `apply_flip()`, `get_bounding_box()`, `get_geometry_center()`, `reindex_voxels()`, `reindex_voxels_like()` | The same functions in `voxeldata`, such as [`voxeldata.apply_affine()`][voxeldata.apply_affine] |
+    | `confusius.xarray.get_relative_affine()` | [`voxeldata.get_relative_transform()`][voxeldata.get_relative_transform] |
     | `ensure_voxeldata()` | [`canonicalize_voxeldata()`][confusius.validation.canonicalize_voxeldata] |
 
-    The `FUSIAffineAccessor` and `FUSIExtractAccessor` classes are no longer
-    importable; `check_mask_dtype` and `check_spatial_alignment` are removed without
-    deprecation and now live in `voxeldata`.
+    The deprecated functions are only importable from `confusius.extract` and
+    `confusius.xarray`: the `confusius.extract.mask`, `confusius.extract.labels`, and
+    `confusius.extract.reconstruction` submodules are removed, and
+    `confusius.xarray.affine` no longer holds the geometry functions. The
+    `FUSIAffineAccessor` and `FUSIExtractAccessor` classes are no longer importable
+    from `confusius.xarray`. `check_mask_dtype` and `check_spatial_alignment` are
+    removed without deprecation and now live in `voxeldata`, as
+    [`voxeldata.check_mask_dtype`][voxeldata.check_mask_dtype] and
+    [`voxeldata.check_spatial_alignment`][voxeldata.check_spatial_alignment].
 
 - `ensure_mask` and `ensure_labels` are renamed
   [`canonicalize_mask`][confusius.validation.canonicalize_mask] and
   [`canonicalize_labels`][confusius.validation.canonicalize_labels], matching
   [`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata].
-  `canonicalize_voxeldata` now also validates its result, like `ensure_voxeldata`
-  did, so it raises for invalid input such as non-monotonic time
+  [`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata] now also
+  validates its result, like `ensure_voxeldata` did, and takes the same validation
+  flags, such as
+  [`require_time`][confusius.validation.validate_voxeldata(require_time)], so it
+  raises for invalid input such as non-monotonic time
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Space transforms live on the VoxelData index
   ([`.vd.transforms`][voxeldata.accessors.VoxelDataAccessor.transforms]) instead of
@@ -55,23 +64,30 @@ Current development version for the next ConfUSIus release.
   `probe`, and `brain`. Use
   [`.vd.assign_transforms()`][voxeldata.accessors.VoxelDataAccessor.assign_transforms]
   and [`.vd.drop_transforms()`][voxeldata.accessors.VoxelDataAccessor.drop_transforms]
-  to change them. NIfTI sidecars saved with 0.10,
-  the `sform` and `qform` arguments of [`save_nifti`][confusius.io.save_nifti], and
-  the deprecated geometry functions get the same renaming
+  to change them. NIfTI sidecars saved with 0.10, the
+  [`sform`][confusius.io.save_nifti(sform)] and
+  [`qform`][confusius.io.save_nifti(qform)] arguments of
+  [`save_nifti`][confusius.io.save_nifti], and the deprecated geometry functions get
+  the same renaming
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Leading dimensions keep their input order: `create_voxeldata`,
-  `canonicalize_voxeldata`, and saving no longer move them to
-  `(..., time, pose, k, j, i)`, and validation accepts any order. Multi-pose SCAN v2
-  files and `stack_poses`, including chunked NIfTI loading, now return
-  `(pose, time, k, j, i)`, the order of the data in memory
+- Leading dimensions keep their input order:
+  [`create_voxeldata`][confusius.xarray.create_voxeldata],
+  [`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata], and saving
+  no longer move them to `(..., time, pose, k, j, i)`, and validation accepts any
+  order. Multi-pose SCAN v2 files and
+  [`stack_poses`][confusius.multipose.stack_poses], including chunked NIfTI loading,
+  now return `(pose, time, k, j, i)`, the order of the data in memory
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- `.vd` extraction neither fills in missing acquisition metadata nor validates fUSI
-  timing; call `canonicalize_voxeldata` first when that is needed
+- [`.vd`][voxeldata.accessors.VoxelDataAccessor] extraction neither fills in missing
+  acquisition metadata nor validates fUSI timing; call
+  [`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata] first when
+  that is needed
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Relabel poses with
   [`.vd.assign_geometry_coords()`][voxeldata.accessors.VoxelDataAccessor.assign_geometry_coords]:
-  `.assign_coords(pose=...)` and `.reindex()` along `pose` on multi-pose data raise
-  at the next geometry access instead of returning mismatched geometry
+  on multi-pose data, `.assign_coords(pose=...)` no longer works, and `.reindex()`
+  along `pose` no longer returns mismatched geometry. Both raise at the next geometry
+  access
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - [`stack_poses`][confusius.multipose.stack_poses] requires every pose to carry the
   same space transform names. A transform that differs between poses is stacked per
@@ -82,16 +98,17 @@ Current development version for the next ConfUSIus release.
   array that failed validation
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Arrays in different world units no longer combine silently: arithmetic,
-  extraction, `.vd.get_relative_transform()`, and plot overlays or contours raise.
-  Convert one with
+  extraction,
+  [`.vd.get_relative_transform()`][voxeldata.accessors.VoxelDataAccessor.get_relative_transform],
+  and plot overlays or contours raise. Convert one with
   [`.vd.convert_world_units()`][voxeldata.accessors.VoxelDataAccessor.convert_world_units]
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Arrays with different transforms to the same space no longer combine silently:
-  arithmetic, `xr.concat`, and extraction raise, as do estimators given such a
+  arithmetic and [`xr.concat`][xarray.concat] raise, as do estimators given such a
   mask, [`FirstLevelModel`][confusius.glm.FirstLevelModel] given such runs, and
   [`SecondLevelModel`][confusius.glm.SecondLevelModel] given such maps. Arithmetic
-  dropped the transforms, and the GLM models kept those of the first run or map. Make
-  them agree with
+  and the GLM models dropped the transforms, and [`xr.concat`][xarray.concat] kept
+  those of the first array. Make them agree with
   [`.vd.assign_transforms()`][voxeldata.accessors.VoxelDataAccessor.assign_transforms]
   or remove them with
   [`.vd.drop_transforms()`][voxeldata.accessors.VoxelDataAccessor.drop_transforms]
@@ -107,18 +124,23 @@ Current development version for the next ConfUSIus release.
   changes. Without it, atlases and per-pose recordings fail to load, and other
   recordings load their space transforms with a warning until ConfUSIus 0.12.0
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Loading a Zarr store with several data variables without `variable=` returns the
-  first one with a warning; ConfUSIus 0.12.0 will require `variable=`
+- Loading a Zarr store with several data variables with
+  [`cf.load`][confusius.io.load] without
+  [`variable`][confusius.io.load(variable)] returns the first one with a warning;
+  ConfUSIus 0.12.0 will require it
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - [`smooth_volume`][confusius.spatial.smooth_volume] only smooths `k`, `j`, and `i`:
-  a scalar `fwhm` no longer smooths `pose`, and a `fwhm` dict naming any other
-  dimension raises
+  a scalar [`fwhm`][confusius.spatial.smooth_volume(fwhm)] no longer smooths `pose`
+  or other leading dimensions, and a
+  [`fwhm`][confusius.spatial.smooth_volume(fwhm)] dict naming any other dimension
+  raises
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - [`plot_napari`][confusius.plotting.plot_napari] and
   [`.fusi.plot.napari()`][confusius.xarray.FUSIPlotAccessor.napari] take world axis
-  names in `dim_order`, such as `("y", "z", "x")`, matching the axes the viewer shows.
-  Voxel names (`k`, `j`, `i`) now raise; for oblique data they used to select axes of
-  the resampled display grid rather than the array's own voxel axes
+  names in [`dim_order`][confusius.plotting.plot_napari(dim_order)], such as
+  `("y", "z", "x")`, matching the axes the viewer shows. Voxel names (`k`, `j`, `i`)
+  now raise; for oblique data they used to select axes of the resampled display grid
+  rather than the array's own voxel axes
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
 ### :sparkles: Enhancements
@@ -127,93 +149,124 @@ Current development version for the next ConfUSIus release.
   as [`transforms`][confusius.xarray.create_voxeldata(transforms)], and timestamps
   that depend on several dimensions, such as one series per run. Zarr round-trips
   keep both. The volume acquisition duration is only inferred from offsets between
-  poses, not between runs. As before, only `pose` may have one affine per label:
-  validation rejects an affine that depends on another dimension
+  poses, not between runs
+  ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- Poses may have different voxel spacing:
+  [`create_voxeldata`][confusius.xarray.create_voxeldata] and
+  [`validate_voxeldata`][confusius.validation.validate_voxeldata] no longer require
+  every pose affine to share the same spatial scale. Select a single pose before
+  reading [`.vd.spacing`][voxeldata.accessors.VoxelDataAccessor.spacing] or calling
+  [`smooth_volume`][confusius.spatial.smooth_volume] on such data
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Atlas stores written by [`save_atlas`][confusius.io.save_atlas] are VoxelData
-  Dataset stores: `voxeldata.load_dataset` reads their arrays with their geometry
+  Dataset stores: [`voxeldata.load_dataset`][voxeldata.load_dataset] reads their
+  arrays with their geometry
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - `pose` labels only need to be unique: they may be strings or unsorted numbers,
-  including in `stack_poses`. Saving poses as NIfTI chunks still requires
-  non-negative integers, and its error names the relabelling call
+  including in [`stack_poses`][confusius.multipose.stack_poses]. Saving poses as
+  NIfTI chunks still requires non-negative integers, and its error names the
+  relabelling call
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 
 ### :bug: Fixes
 
 - [`apply_statistical_threshold`][confusius.stats.apply_statistical_threshold] leaves
-  voxels excluded by `skipzero` or `skipna` out of the multiple-comparison correction,
-  and zeroes sub-threshold voxels of Dask-backed maps
+  voxels excluded by
+  [`skipzero`][confusius.stats.apply_statistical_threshold(skipzero)] or
+  [`skipna`][confusius.stats.apply_statistical_threshold(skipna)] out of the
+  multiple-comparison correction, and accepts Dask-backed maps. They raised
   ([#601](https://github.com/confusius-tools/confusius/pull/601)).
-- On oblique grids, world-coordinate selection with `method="nearest"` honours
-  `tolerance`, accepts scalar labels, and raises for points outside the grid instead
-  of matching the nearest edge voxel
+- On oblique grids, world-coordinate selection with
+  [`.sel(method="nearest")`][xarray.DataArray.sel] honours `tolerance`, accepts
+  scalar labels, and raises for points outside the grid instead of matching the
+  nearest edge voxel
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Arrays whose affine is axis-aligned up to single-precision noise, such as those
   loaded from a NIfTI qform, are treated as axis-aligned: they support single-axis
   and range selection by world coordinate. Selecting a range on a genuinely oblique
   grid raises an error that says so
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- `plot_volume(..., slice_mode="pose")` accepts data whose `i` dimension was
-  selected with a scalar index. It raised
+- [`plot_volume`][confusius.plotting.plot_volume] with
+  [`slice_mode="pose"`][confusius.plotting.plot_volume(slice_mode)] accepts data
+  whose `i` dimension was selected with a scalar index. It raised
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Acquisition durations stored as NumPy scalars, such as `np.float32`, are no longer
-  ignored: `save_nifti` wrote the median time step as `FrameAcquisitionDuration` and
-  skipped the slice-timing reference conversion, and multi-pose time consolidation
-  warned that the duration was missing
+  ignored: [`save_nifti`][confusius.io.save_nifti] wrote the median time step as
+  `FrameAcquisitionDuration` and skipped the slice-timing reference conversion, and
+  multi-pose time consolidation warned that the duration was missing
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- `plot_volume` with a world `slice_mode` on oblique data that cannot be resampled
-  (an irregularly spaced voxel axis, or an affine singular along a world axis) raises
-  a `ValueError` that says why, like `plot_napari`, instead of an unrelated
-  `TypeError` or `ZeroDivisionError`
+- [`plot_volume`][confusius.plotting.plot_volume] with a world
+  [`slice_mode`][confusius.plotting.plot_volume(slice_mode)] on oblique data that
+  cannot be resampled (an irregularly spaced voxel axis, or an affine singular along a
+  world axis) raises a `ValueError` that says why, like
+  [`plot_napari`][confusius.plotting.plot_napari], instead of an unrelated `TypeError`
+  or `ZeroDivisionError`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- `plot_carpet` labels the time axis of a VoxelData array "Time (s)" rather than
-  "Time in-plane (mm)"
+- [`plot_carpet`][confusius.plotting.plot_carpet] labels the time axis of a VoxelData
+  array "Time (s)" rather than "Time in-plane (mm)"
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Saving to NIfTI raises for world units a NIfTI header cannot declare, such as
-  `cm` or `nm`. The file was written without a unit and reloaded as millimeters
-  with unchanged numbers; convert with `.vd.convert_world_units("mm")` first
+- [`save_nifti`][confusius.io.save_nifti] raises for world units a NIfTI header
+  cannot declare, such as `cm` or `nm`. The file was written without a unit and
+  reloaded as millimeters with unchanged numbers; convert with
+  [`.vd.convert_world_units("mm")`][voxeldata.accessors.VoxelDataAccessor.convert_world_units]
+  first
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- `consolidate_poses` keeps voxels at their world positions when a non-swept voxel
-  dimension was flipped, strided, or cropped. Its labels were renumbered from
-  zero, which shifted or mirrored the consolidated volume
+- [`consolidate_poses`][confusius.multipose.consolidate_poses] keeps voxels at their
+  world positions when a non-swept voxel dimension was flipped or strided. Its labels
+  were renumbered from zero, which mirrored or rescaled the consolidated volume
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- `consolidate_poses` keeps the name of its input instead of renaming the result
-  `scan_data`
+- [`consolidate_poses`][confusius.multipose.consolidate_poses] keeps the name of its
+  input instead of renaming the result `scan_data`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Volumewise registration accepts a slice selected with a scalar index, such as
-  `data.isel(k=0)`, and returns it with the voxel dimension restored. It raised
+- [`register_volumewise`][confusius.registration.register_volumewise] accepts a slice
+  selected with a scalar index, such as `data.isel(k=0)`, and returns it with the
+  voxel dimension restored. It raised
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- `plot_carpet` keeps every non-zero voxel of an integer label map. Even labels were
-  dropped, and a map holding only even labels raised
+- [`plot_carpet`][confusius.plotting.plot_carpet] keeps every non-zero voxel of an
+  integer label map. Even labels were dropped, and a map holding only even labels
+  raised
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- `atlas.get_meshes(..., sides="left")` and `sides="right"` keep one hemisphere on an
-  atlas resampled onto a grid whose voxel axes are permuted relative to the world
-  axes. Every vertex was kept, duplicated
+- [`atlas.get_meshes`][confusius.atlas.AtlasAccessor.get_meshes] with
+  [`sides="left"`][confusius.atlas.AtlasAccessor.get_meshes(sides)] or
+  [`sides="right"`][confusius.atlas.AtlasAccessor.get_meshes(sides)] keeps one
+  hemisphere on an atlas resampled onto a grid whose voxel axes are permuted relative
+  to the world axes. Every vertex was kept, duplicated
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- `resample_like` accepts a reference selected from a time series with a scalar
-  index, such as `data.isel(time=0)`: the output keeps the moving data's own time.
-  It raised for a moving time series, and gained the reference's scalar `time`
-  otherwise
+- [`resample_like`][confusius.registration.resample_like] accepts a reference
+  selected from a time series with a scalar index, such as `data.isel(time=0)`: the
+  output keeps the moving data's own time. It raised for a moving time series, and
+  gained the reference's scalar `time` otherwise
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- [`save_atlas`][confusius.io.save_atlas] saves an atlas resampled with a B-spline
-  or with a displacement field on another grid. It raised an unrelated error about
-  conflicting dimension sizes
+- An atlas can be resampled with a B-spline, or with a displacement field on another
+  grid, and saved.
+  [`atlas.resample_like`][confusius.atlas.AtlasAccessor.resample_like] raised an
+  unrelated error about voxel grid shapes, and
+  [`save_atlas`][confusius.io.save_atlas] one about conflicting dimension sizes after
+  [`atlas.resample`][confusius.atlas.AtlasAccessor.resample]
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- Axial velocity estimation with a `spatial_kernel` larger than the volume filters
-  with the largest odd kernel that fits each axis, without SciPy warning that the
-  kernel exceeds the volume extent. Even axis sizes got a kernel one voxel too large
+- [`process_iq_to_axial_velocity`][confusius.iq.process_iq_to_axial_velocity] with a
+  [`spatial_kernel`][confusius.iq.process_iq_to_axial_velocity(spatial_kernel)]
+  larger than the volume filters with the largest odd kernel that fits each axis,
+  without SciPy warning that the kernel exceeds the volume extent. Even axis sizes
+  got a kernel one voxel too large
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- `create_voxeldata` raises an error asking for `dt` or
-  `volume_acquisition_duration` when it can't infer the volume acquisition duration,
-  such as from a single timestamp, instead of reporting that the `time` coordinate
-  lacks `volume_acquisition_duration`
+- [`create_voxeldata`][confusius.xarray.create_voxeldata] raises an error asking for
+  [`dt`][confusius.xarray.create_voxeldata(dt)] or
+  [`volume_acquisition_duration`][confusius.xarray.create_voxeldata(volume_acquisition_duration)]
+  when it can't infer the volume acquisition duration, such as from a single
+  timestamp, instead of reporting that the `time` coordinate lacks
+  `volume_acquisition_duration`
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - [`register_volume`][confusius.registration.register_volume] and
   [`register_volumewise`][confusius.registration.register_volumewise] with
-  `initialization="center_moments"` align centers of mass of the original intensities,
-  so `intensity_scaling="db"` no longer pulls the initial alignment towards dim
-  voxels. They now warn when inputs contain negative values, such as data already in
-  dB ([#651](https://github.com/confusius-tools/confusius/pull/651)).
+  [`initialization="center_moments"`][confusius.registration.register_volume(initialization)]
+  align centers of mass of the original intensities, so
+  [`fixed_intensity_scaling="db"`][confusius.registration.register_volume(fixed_intensity_scaling)]
+  and
+  [`moving_intensity_scaling="db"`][confusius.registration.register_volume(moving_intensity_scaling)]
+  no longer pull the initial alignment towards dim voxels. They now warn when inputs
+  contain negative values, such as data already in dB
+  ([#651](https://github.com/confusius-tools/confusius/pull/651)).
 - [`plot_carpet`][confusius.plotting.plot_carpet] keeps one-frame events such as
   motion spikes visible when it downsamples long recordings: each block of frames
   shows its value of largest magnitude instead of only its first frame
@@ -224,10 +277,11 @@ Current development version for the next ConfUSIus release.
 - [`load_nifti`][confusius.io.load_nifti] re-expresses the space transforms kept in
   the JSON sidecar, such as the `lab` and `probe` transforms of SCAN data, relative to
   the world space it loads. Before, a file saved with an `sform` transform reloaded
-  them unchanged, relative to the wrong world space. Files saved before this fix with
-  both an `sform` transform and sidecar transforms still hold the old values: load
-  them, right-multiply each sidecar transform by `da.vd.transforms["qform"]`, and
-  save them again
+  them unchanged, relative to the wrong world space. Files saved by ConfUSIus 0.10.0
+  or earlier with both an `sform` transform and sidecar transforms still hold the old
+  values: load them, right-multiply each sidecar transform by
+  [`da.vd.transforms["qform"]`][voxeldata.accessors.VoxelDataAccessor.transforms],
+  and save them again
   ([#666](https://github.com/confusius-tools/confusius/pull/666)).
 - [`plot_napari`][confusius.plotting.plot_napari] and the napari plugin draw volumes
   with reversed axes, such as after a flip or a 180° rotation, at their world position
@@ -245,8 +299,8 @@ Current development version for the next ConfUSIus release.
 - The Visualization guide is easier to read and ends with a table of the plotting
   functions
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- The Multi-Pose Imaging guide is shorter, describes the pose rules of the VoxelData
-  model, and lists which operations need a single pose first
+- The Multi-Pose Imaging guide describes the pose rules of the VoxelData model and
+  lists which operations need a single pose first
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - The home page shows the DOI badge of the ConfUSIus preprint and the quick start
   before the features, and its quick start code reproduces the figure next to it.
@@ -261,6 +315,13 @@ Current development version for the next ConfUSIus release.
 - Adding the `docs-preview` label deploys a PR preview again, and a nightly job
   deletes previews of closed PRs and of PRs without the label
   ([#638](https://github.com/confusius-tools/confusius/pull/638)).
+- Releases are published to PyPI from the release tag, and the release documentation
+  is deployed only after linting and tests pass
+  ([#603](https://github.com/confusius-tools/confusius/pull/603)).
+- The documentation is deployed to the
+  [confusius-tools.github.io](https://github.com/confusius-tools/confusius-tools.github.io)
+  repository, the renamed `confusius-docs`
+  ([#641](https://github.com/confusius-tools/confusius/pull/641)).
 - The examples gallery is built with the
   [zallery](https://github.com/confusius-tools/zallery) package, extracted from
   ConfUSIus ([#519](https://github.com/confusius-tools/confusius/pull/519)).
@@ -286,12 +347,12 @@ Current development version for the next ConfUSIus release.
   instead of saving the resampled copy shown in the viewer
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Labels drawn in napari on data in micrometers are saved in `um`, the unit name
-  ConfUSIus uses, instead of `µm`. They could not be combined with the data and saved
-  to NIfTI without a unit, which reloaded them as millimeters
+  ConfUSIus uses, instead of `µm`. Saved to NIfTI, they lost their unit and reloaded
+  as millimeters
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
-- The registration panel lists only Image layers as moving and fixed images. Label
-  maps, such as an atlas opened from a file, were offered too; they remain available
-  as masks
+- The registration panel lists only Image layers as moving and fixed images. Labels
+  layers, such as an atlas opened from a file or a mask drawn in the viewer, were
+  offered too; they remain available as masks
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
 - Closing the QC Plots dock, or the viewer, right after the dock opens no longer
   raises an error about a deleted object
@@ -305,9 +366,9 @@ Current development version for the next ConfUSIus release.
 - The signal plot always shows the x-axis cursor, so traces show the current slider
   position; the **Show x-axis cursor** option is gone
   ([#650](https://github.com/confusius-tools/confusius/pull/650)).
-- The napari registration panel uses the latest edits to fixed and moving masks,
-  including masks drawn on cropped or strided images. It now flags masks on a
-  different grid before registration starts
+- The registration panel uses the latest edits to fixed and moving masks, including
+  masks drawn on cropped or strided images. It now flags masks on a different grid
+  before registration starts
   ([#670](https://github.com/confusius-tools/confusius/pull/670)).
 
 ## 0.10.0
