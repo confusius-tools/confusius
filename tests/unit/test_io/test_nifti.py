@@ -2587,9 +2587,19 @@ class TestRoundtrip:
             reloaded.header.get_sform(coded=True)[0], sform, atol=1e-4
         )
 
-    @pytest.mark.parametrize("coordinate_affine", ["auto", "qform"])
+    @pytest.mark.parametrize(
+        ("form", "save_kwargs", "coordinate_affine"),
+        [
+            # sform is the reference and the loaded world.
+            ("sform", {}, "auto"),
+            # sform is the reference, but the qform world is loaded.
+            ("sform", {}, "qform"),
+            # No sform is written, so qform is the reference.
+            ("qform", {"sform_code": 0}, "auto"),
+        ],
+    )
     def test_roundtrip_reexpresses_sidecar_transforms_in_loaded_world(
-        self, tmp_path, spatial_volume, coordinate_affine
+        self, tmp_path, spatial_volume, form, save_kwargs, coordinate_affine
     ):
         """Sidecar transforms follow the world space the loader picks.
 
@@ -2599,19 +2609,20 @@ class TestRoundtrip:
         """
         probe = np.eye(4)
         probe[:3, 3] = [0.5, -1.0, 2.0]
+        # Rigid, so that it also fits in a qform.
         moving_to_atlas = np.eye(4)
-        moving_to_atlas[0, 1] = 0.2
+        moving_to_atlas[:3, :3] = [[0, -1, 0], [1, 0, 0], [0, 0, 1]]
         moving_to_atlas[:3, 3] = [1.0, 2.0, 3.0]
         data = spatial_volume.vd.assign_transforms(
-            lab=np.eye(4), probe=probe, sform=moving_to_atlas
+            lab=np.eye(4), probe=probe, **{form: moving_to_atlas}
         )
         path = tmp_path / "registered.nii.gz"
-        save_nifti(data, path)
+        save_nifti(data, path, **save_kwargs)
 
         loaded = load_nifti(path, coordinate_affine=coordinate_affine)
 
         # Every transform must place a voxel where it was before saving.
-        for name in ("lab", "probe", "sform"):
+        for name in ("lab", "probe", form):
             np.testing.assert_allclose(
                 loaded.vd.transforms[name] @ loaded.vd.voxel_to_world,
                 data.vd.transforms[name] @ data.vd.voxel_to_world,

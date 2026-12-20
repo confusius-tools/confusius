@@ -9,6 +9,7 @@ processing. Following the VoxelData model, data is stored with native voxel dime
 import json
 import re
 import warnings
+from collections.abc import Collection
 from math import prod
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -459,6 +460,27 @@ def _load_nifti_with_nibabel(
         )
 
     return img
+
+
+def _select_sidecar_reference_form(header_forms: Collection[str]) -> str | None:
+    """Select the header form whose world space sidecar transforms are relative to.
+
+    Follows the usual NIfTI reader rule, which is also what
+    `coordinate_affine="auto"` selects: sform if valid, else qform. `save_nifti` and
+    `load_nifti` must agree on this form, so both derive it here.
+
+    Parameters
+    ----------
+    header_forms : collection of str
+        Names of the valid header forms (`"qform"`, `"sform"`), i.e. those with a
+        positive code.
+
+    Returns
+    -------
+    str or None
+        `"sform"` or `"qform"`, or `None` when neither form is valid.
+    """
+    return next((form for form in ("sform", "qform") if form in header_forms), None)
 
 
 def _resolve_spatial_geometry_from_nifti(
@@ -1403,13 +1425,12 @@ def convert_from_nifti(
         attrs["affines"] = rename_legacy_transforms(
             attrs["affines"], hint="Save the file again to store the new names."
         )
-    # Sidecar transforms are relative to the world space of the default header form
-    # (sform if valid, else qform, as `coordinate_affine="auto"` selects). Re-express
+    # Sidecar transforms are relative to the reference form's world space. Re-express
     # them relative to the world selected above, which differs when
     # `coordinate_affine` forces the other form.
     header_transforms = affine_attrs.get("affines", {})
-    reference = "sform" if "sform" in header_transforms else "qform"
-    if "affines" in attrs and reference in header_transforms:
+    reference = _select_sidecar_reference_form(header_transforms)
+    if "affines" in attrs and reference is not None:
         attrs["affines"] = {
             k: np.asarray(v) @ header_transforms[reference]
             for k, v in attrs["affines"].items()
@@ -2471,11 +2492,10 @@ def _build_nifti_sidecar_metadata(
     }
     # The loader rebuilds world space from a header form, which may differ from the
     # current world (e.g. after assigning an `sform` transform). Re-express sidecar
-    # transforms relative to the world of the form it selects by default, following
-    # the usual NIfTI reader rule (sform if valid, else qform), so it can map them
+    # transforms relative to the reference form's world, so the loader can map them
     # back to whichever world it picks.
-    reference = "sform" if "sform" in header_affines else "qform"
-    if extra_affines and reference in header_affines:
+    reference = _select_sidecar_reference_form(header_affines)
+    if extra_affines and reference is not None:
         world_to_reference = header_affines[reference] @ np.linalg.inv(
             _build_nifti_voxel_to_world_affine(data_array)
         )

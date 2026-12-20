@@ -224,7 +224,10 @@ Current development version for the next ConfUSIus release.
 - [`load_nifti`][confusius.io.load_nifti] re-expresses the space transforms kept in
   the JSON sidecar, such as the `lab` and `probe` transforms of SCAN data, relative to
   the world space it loads. Before, a file saved with an `sform` transform reloaded
-  them unchanged, relative to the wrong world space
+  them unchanged, relative to the wrong world space. Files saved before this fix with
+  both an `sform` transform and sidecar transforms still hold the old values: load
+  them, right-multiply each sidecar transform by `da.vd.transforms["qform"]`, and
+  save them again
   ([#666](https://github.com/confusius-tools/confusius/pull/666)).
 
 ### :books: Documentation
