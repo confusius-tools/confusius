@@ -91,6 +91,7 @@ from confusius._napari._registration._transform_payloads import (
     OutputGridPayload,
     TransformPayload,
 )
+from confusius._utils.napari import get_napari_layer_geometry
 from confusius.registration import register_volume, register_volumewise
 
 if TYPE_CHECKING:
@@ -1461,10 +1462,9 @@ class RegistrationPanel(QWidget):
         source DataArray of the layer selected in `reference_combo`, so the mask
         passes coordinate validation against that layer during registration.
         `_get_source_dataarray` always returns VoxelData (a real ConfUSIus DataArray,
-        or a reconstruction that ends with `assign_index`), so scale
-        and translate are read from the `VoxelToWorldIndex` via
-        `.vd.spacing`/`.vd.origin` -- not from raw per-dimension coordinate
-        differences, which would silently be wrong for an oblique affine.
+        or a reconstruction that ends with `assign_index`), so scale and translate come
+        from its voxel-to-world geometry through `get_napari_layer_geometry`, like those
+        of the reference layer itself.
 
         Parameters
         ----------
@@ -1489,32 +1489,19 @@ class RegistrationPanel(QWidget):
         if not dims:
             self._set_error(f"Layer {layer.name!r} has no spatial dimensions.")
             return
-        # `.vd.spacing` is keyed by voxel dim (k/j/i); `.vd.origin` is keyed by
-        # world dim (z/y/x) for spatial dims, own name otherwise -- translate below
-        # to a dict keyed like `dims` (voxel/own names) either way.
-        voxel_to_world_name = dict(zip(VOXEL_DIMS, WORLD_DIMS, strict=True))
-        spacings = source.vd.spacing
-        world_origins = source.vd.origin
-        origins = {d: world_origins[voxel_to_world_name.get(d, d)] for d in dims}
-        # Display each voxel dim by its linked world coordinate name (matching the
-        # convention in `get_napari_layer_geometry`), not the raw k/j/i name.
-        axis_labels = tuple(voxel_to_world_name.get(d, d) for d in dims)
-        units = tuple(
-            source.coords[world_name].attrs.get("units")
-            if world_name in source.coords
-            else None
-            for world_name in axis_labels
-        )
+        # Other dimensions, such as time, don't affect the mask's grid.
+        spatial = source.isel({d: 0 for d in source.dims if d not in dims}, drop=True)
+        scale, translate, axis_labels, units, _, _ = get_napari_layer_geometry(spatial)
         kwargs: dict[str, Any] = {}
         if any(u is not None for u in units):
             kwargs["units"] = units
         # `add_labels` exists at runtime, but napari injects it dynamically onto
         # `ViewerModel`, so ty does not see it on `napari.Viewer`.
         self.viewer.add_labels(  # ty: ignore[missing-attribute]
-            np.zeros(tuple(source.sizes[d] for d in dims), dtype=np.int32),
+            np.zeros(spatial.shape, dtype=np.int32),
             name=name,
-            scale=tuple(spacings[d] for d in dims),
-            translate=tuple(origins[d] for d in dims),
+            scale=scale,
+            translate=translate,
             axis_labels=axis_labels,
             **kwargs,
         )

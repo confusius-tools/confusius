@@ -717,8 +717,26 @@ class TestRunRegistration:
         assert not registration_panel._status.isHidden()
         assert not captured_run
 
+    @pytest.mark.parametrize(
+        "direction",
+        [
+            # k and j swapped: still a valid affine, but off-diagonal, so it is not
+            # axis-aligned.
+            np.array([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]),
+            # 270° about z: rounding leaves cosines of about -2e-16 on the diagonal,
+            # which must not be read as reversed axes.
+            np.array(
+                [
+                    [1.0, 0.0, 0.0],
+                    [0.0, np.cos(1.5 * np.pi), 1.0],
+                    [0.0, -1.0, np.cos(1.5 * np.pi)],
+                ]
+            ),
+        ],
+        ids=["swapped_axes", "270_degrees"],
+    )
     def test_mask_buttons_use_affine_spacing_and_origin_for_oblique_reference(
-        self, viewer, registration_panel
+        self, viewer, registration_panel, direction
     ):
         """Mask scale/translate come from the affine, not raw coordinate diffs.
 
@@ -726,9 +744,6 @@ class TestRunRegistration:
         per-dimension coordinate differences give the wrong spacing/origin -- only
         the affine itself (via `.vd.spacing`/`.vd.origin`) is correct.
         """
-        # Swap k/j in the direction matrix: still a valid affine, but off-diagonal,
-        # so `_is_axis_aligned_affine` treats it as oblique.
-        direction = np.array([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
         moving = create_voxeldata(
             np.zeros((4, 6, 8), dtype=np.float32),
             dims=("k", "j", "i"),
@@ -752,6 +767,26 @@ class TestRunRegistration:
             moving_mask.translate,
             [expected_origin[world_dim[d]] for d in ("k", "j", "i")],
         )
+
+    def test_mask_button_follows_reversed_reference_axes(
+        self, viewer, registration_panel
+    ):
+        """The mask covers a reference whose axes run against the world axes (#658)."""
+        moving = create_voxeldata(
+            np.zeros((4, 6, 8), dtype=np.float32),
+            dims=("k", "j", "i"),
+            spacing=(0.3, 0.2, 0.1),
+            origin=(1.0, 2.0, 3.0),
+        ).vd.rotate(180, "z")
+        viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
+        registration_panel._moving_combo.setCurrentText("moving")
+
+        registration_panel._new_moving_mask_btn.click()
+
+        mask = viewer.layers["Moving mask"]
+        affine = moving.vd.voxel_to_world
+        np.testing.assert_allclose(mask.scale, np.diag(affine)[:3])
+        np.testing.assert_allclose(mask.translate, affine[:3, 3])
 
     def test_mask_buttons_require_selected_reference_layer(
         self, viewer, registration_panel
