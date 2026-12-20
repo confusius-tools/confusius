@@ -91,6 +91,10 @@ To build and serve the docs locally:
 just sd
 ```
 
+To only build them, run `just docs`. It takes the examples from the gallery cache and
+runs none: an example that is new, changed or not in the cache shows its code without
+outputs. `just docs --run-zallery` runs those examples first.
+
 **Adding documentation images.** Image generators live in `docs/images/<topic>/generate.py`
 (outputs are gitignored; only the script is committed). If you add a new one:
 
@@ -108,7 +112,7 @@ the `nav` in `zensical.toml`. A new section also lists its own page first,
 navigation.
 
 The gallery is built by [zallery](https://github.com/confusius-tools/zallery)
-(`just gallery`). Its user guide covers the
+(`just gallery`, or `just gallery --no-run` to run no example). Its user guide covers the
 [example format and the cell tags](https://confusius.tools/zallery/user-guide/writing-examples/),
 the [light and dark figures](https://confusius.tools/zallery/user-guide/light-and-dark-figures/),
 the [links between examples and the API reference](https://confusius.tools/zallery/user-guide/api-references/)

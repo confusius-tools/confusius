@@ -86,7 +86,7 @@ just test                # run tests with coverage (pytest --mpl)
 just test-verbose        # ... with verbose output
 just generate-baselines  # regenerate pytest-mpl visual regression baselines
 just pre-commit          # ruff check/format, ty, codespell, numpydoc-validation
-just docs                # build docs (Zensical)
+just docs                # build docs, examples from the cache (--run-zallery runs them)
 just serve-docs          # build + serve docs locally with live reload
 just generate-doc-images # regenerate docs/images/*/generate.py outputs
 ```
