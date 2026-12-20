@@ -24,8 +24,8 @@ clean-gallery:
 # Build documentation, with the examples taken from the gallery cache.
 [arg("no_run", long="run-zallery", value="", help="Run the examples instead")]
 docs no_run="--no-run": (gallery no_run)
+    @{{ if no_run == "" { "" } else { "echo 'Zallery is not run by default. To run the examples, use: just docs --run-zallery'" } }}
     uv run zensical build --strict
-    @{{ if no_run == "" { "" } else { "echo 'Examples were taken from the gallery cache. To run them, use: just docs --run-zallery'" } }}
 
 # Serve documentation locally for development.
 serve-docs: gallery
