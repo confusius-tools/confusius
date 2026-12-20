@@ -1,6 +1,6 @@
 """Shared helpers for confusius.iq.process and confusius.iq.clutter_filters."""
 
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal, cast, get_args
 from uuid import uuid4
 
 import numpy as np
@@ -11,6 +11,9 @@ from confusius.validation import canonicalize_mask, canonicalize_voxeldata
 
 if TYPE_CHECKING:
     from dask.array import Array
+
+SVDSolver = Literal["evd_double", "svd_single", "evd_mixed"]
+"""How SVD clutter filters compute temporal singular vectors."""
 
 
 def get_chunked_iq_data(iq: xr.DataArray) -> "Array":
@@ -173,6 +176,31 @@ def validate_energy_cutoffs(
     return low_cutoff, high_cutoff
 
 
+def validate_svd_solver(svd_solver: str) -> SVDSolver:
+    """Validate an SVD clutter-filter solver name.
+
+    Parameters
+    ----------
+    svd_solver : str
+        Solver name.
+
+    Returns
+    -------
+    {"evd_double", "svd_single", "evd_mixed"}
+        The validated solver name.
+
+    Raises
+    ------
+    ValueError
+        If `svd_solver` is not a known solver.
+    """
+    if svd_solver not in get_args(SVDSolver):
+        raise ValueError(
+            f"svd_solver must be one of {get_args(SVDSolver)}, got {svd_solver!r}."
+        )
+    return cast(SVDSolver, svd_solver)
+
+
 def resolve_iq_window(
     n_volumes: int,
     width: int | None,
@@ -246,6 +274,7 @@ def get_clutter_filtered_dtype(
     high_cutoff: float | None,
     window_width: int,
     n_voxels: int,
+    svd_solver: SVDSolver = "evd_double",
 ) -> np.dtype:
     """Describe clutter-filter output precision without inspecting IQ samples.
 
@@ -261,19 +290,23 @@ def get_clutter_filtered_dtype(
         Temporal filtering window size.
     n_voxels : int
         Number of spatial voxels used to estimate SVD components, after masking.
+    svd_solver : {"evd_double", "svd_single", "evd_mixed"}, default: "evd_double"
+        SVD clutter-filter solver. Ignored by the Butterworth filter.
 
     Returns
     -------
     numpy.dtype
-        Input dtype for statically identifiable no-op filters, otherwise the input
-        dtype promoted to at least complex128.
+        Input dtype for statically identifiable no-op filters. Otherwise, the input
+        dtype promoted to at least complex64 for the single-precision SVD solvers, and
+        to at least complex128 for the others.
 
     Raises
     ------
     ValueError
-        If `filter_method` is unknown, an SVD mask selects no voxels, or the SVD
-        cutoffs are ones the filter would reject.
+        If `filter_method` or `svd_solver` is unknown, an SVD mask selects no voxels,
+        or the SVD cutoffs are ones the filter would reject.
     """
+    svd_solver = validate_svd_solver(svd_solver)
     if filter_method != "butterworth" and n_voxels < 1:
         raise ValueError("clutter_mask must select at least one voxel.")
     if filter_method == "svd_indices":
@@ -289,7 +322,10 @@ def get_clutter_filtered_dtype(
         no_op = low_cutoff is None and high_cutoff is None
     else:
         raise ValueError(f"Unknown clutter filter method: {filter_method}.")
-    return np.dtype(dtype) if no_op else np.result_type(dtype, np.complex128)
+    if no_op:
+        return np.dtype(dtype)
+    single = filter_method != "butterworth" and svd_solver != "evd_double"
+    return np.result_type(dtype, np.complex64 if single else np.complex128)
 
 
 def ensure_iq_voxeldata(

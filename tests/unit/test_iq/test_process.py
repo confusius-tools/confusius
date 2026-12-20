@@ -967,6 +967,31 @@ class TestProcessIqToPowerDoppler:
             "volume_acquisition_duration"
         ] == pytest.approx(np.median(np.diff(iq.coords["time"].values)))
 
+    @pytest.mark.parametrize("svd_solver", ["svd_single", "evd_mixed"])
+    def test_single_precision_solvers(self, sample_voxeldata_iq_dataarray, svd_solver):
+        """Single-precision solvers give single-precision power Doppler, named in the
+        clutter filter description, close to the default solver's."""
+        iq = sample_voxeldata_iq_dataarray.astype(np.complex64)
+        kwargs: dict[str, Any] = {"clutter_window_width": 10, "low_cutoff": 2}
+        expected = process_iq_to_power_doppler(iq, **kwargs)
+
+        result = process_iq_to_power_doppler(iq, svd_solver=svd_solver, **kwargs)
+
+        assert result.dtype == np.float32
+        assert result.attrs["clutter_filters"] == (
+            f"Index-based SVD ({svd_solver} solver) [2, +inf["
+        )
+        assert_allclose(result.values, expected.values, rtol=1e-4)
+
+    def test_unknown_svd_solver_raises(self, sample_voxeldata_iq_dataarray):
+        """An unknown solver raises when the graph is built, before any IQ is read."""
+        with pytest.raises(ValueError, match="svd_solver must be one of"):
+            process_iq_to_power_doppler(
+                sample_voxeldata_iq_dataarray,
+                low_cutoff=2,
+                svd_solver="svd_double",  # ty: ignore[invalid-argument-type]
+            )
+
     def test_accessor_delegates_to_process_iq_to_power_doppler(
         self, sample_voxeldata_iq_dataarray
     ):
@@ -982,6 +1007,7 @@ class TestProcessIqToPowerDoppler:
                 clutter_window_width=20,
                 clutter_window_stride=10,
                 filter_method="svd_indices",
+                svd_solver="svd_single",
                 clutter_mask=None,
                 low_cutoff=2,
                 high_cutoff=8,
@@ -997,6 +1023,7 @@ class TestProcessIqToPowerDoppler:
             clutter_window_width=20,
             clutter_window_stride=10,
             filter_method="svd_indices",
+            svd_solver="svd_single",
             clutter_mask=None,
             low_cutoff=2,
             high_cutoff=8,
@@ -1101,6 +1128,7 @@ class TestProcessIqToAxialVelocity:
                 clutter_window_width=20,
                 clutter_window_stride=10,
                 filter_method="svd_indices",
+                svd_solver="svd_single",
                 clutter_mask=None,
                 low_cutoff=2,
                 high_cutoff=8,
@@ -1118,6 +1146,7 @@ class TestProcessIqToAxialVelocity:
             clutter_window_width=20,
             clutter_window_stride=10,
             filter_method="svd_indices",
+            svd_solver="svd_single",
             clutter_mask=None,
             low_cutoff=2,
             high_cutoff=8,
