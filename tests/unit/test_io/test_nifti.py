@@ -2077,7 +2077,11 @@ class TestSaveNifti:
             qform, _swap_axis_order(scanner @ voxel_to_world), atol=1e-5
         )
         assert (qform_code, sform_code) == (2, 2)
-        assert _read_sidecar(path)["ConfUSIusAffines"] == {"lab": lab.tolist()}
+        # Sidecar transforms are stored relative to the sform's world space.
+        np.testing.assert_allclose(
+            _read_sidecar(path)["ConfUSIusAffines"]["lab"],
+            lab @ np.linalg.inv(template),
+        )
 
     @pytest.mark.parametrize("form", ["qform", "sform"])
     def test_save_missing_affine_key_raises(self, tmp_path, spatial_volume, form):
@@ -2163,9 +2167,11 @@ class TestSaveNifti:
             _swap_axis_order(world_to_template @ data.vd.voxel_to_world),
             atol=1e-5,
         )
-        assert _read_sidecar(path)["ConfUSIusAffines"] == {
-            "qform": sheared_affine.tolist()
-        }
+        sidecar_affines = _read_sidecar(path)["ConfUSIusAffines"]
+        assert set(sidecar_affines) == {"qform"}
+        np.testing.assert_allclose(
+            sidecar_affines["qform"], sheared_affine @ np.linalg.inv(world_to_template)
+        )
 
 
 class TestConvertToNifti:
@@ -2580,6 +2586,48 @@ class TestRoundtrip:
         np.testing.assert_allclose(
             reloaded.header.get_sform(coded=True)[0], sform, atol=1e-4
         )
+
+    @pytest.mark.parametrize(
+        ("form", "save_kwargs", "coordinate_affine"),
+        [
+            # sform is the reference and the loaded world.
+            ("sform", {}, "auto"),
+            # sform is the reference, but the qform world is loaded.
+            ("sform", {}, "qform"),
+            # No sform is written, so qform is the reference.
+            ("qform", {"sform_code": 0}, "auto"),
+        ],
+    )
+    def test_roundtrip_reexpresses_sidecar_transforms_in_loaded_world(
+        self, tmp_path, spatial_volume, form, save_kwargs, coordinate_affine
+    ):
+        """Sidecar transforms follow the world space the loader picks.
+
+        Regression (#665): saving with an `sform` transform and reloading with
+        the sform as world space returned the sidecar `lab` transform unchanged, i.e.
+        relative to the old (lab) world instead of the new (sform) one.
+        """
+        probe = np.eye(4)
+        probe[:3, 3] = [0.5, -1.0, 2.0]
+        # Rigid, so that it also fits in a qform.
+        moving_to_atlas = np.eye(4)
+        moving_to_atlas[:3, :3] = [[0, -1, 0], [1, 0, 0], [0, 0, 1]]
+        moving_to_atlas[:3, 3] = [1.0, 2.0, 3.0]
+        data = spatial_volume.vd.assign_transforms(
+            lab=np.eye(4), probe=probe, **{form: moving_to_atlas}
+        )
+        path = tmp_path / "registered.nii.gz"
+        save_nifti(data, path, **save_kwargs)
+
+        loaded = load_nifti(path, coordinate_affine=coordinate_affine)
+
+        # Every transform must place a voxel where it was before saving.
+        for name in ("lab", "probe", form):
+            np.testing.assert_allclose(
+                loaded.vd.transforms[name] @ loaded.vd.voxel_to_world,
+                data.vd.transforms[name] @ data.vd.voxel_to_world,
+                atol=1e-5,
+            )
 
     def test_roundtrip_qform_after_applying_added_sform_key(self, tmp_path):
         """Applying a user-added `sform` by key keeps the original qform.
