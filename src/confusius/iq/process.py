@@ -17,6 +17,7 @@ from confusius._utils.filtering import (
 from confusius._utils.stack import find_stack_level
 from confusius.iq._utils import (
     ensure_iq_voxeldata,
+    get_array_modules,
     get_chunked_iq_data,
     get_clutter_filtered_dtype,
     get_clutter_mask,
@@ -568,7 +569,7 @@ def process_iq_block_with_clutter_filter(
 
     Parameters
     ----------
-    block : (time, k, j, i) numpy.ndarray
+    block : (time, k, j, i) numpy.ndarray or cupy.ndarray
         Array of complex IQ data.
     process_block_func : callable
         Function used to process a set of IQ volumes into a single volume.
@@ -697,14 +698,10 @@ def process_iq_block_with_clutter_filter(
     else:
         raise ValueError(f"Unknown clutter filter method: {filter_method}.")
 
-    block_slicer = [
-        np.s_[np.arange(i, i + window_width), ...]
-        for i in range(0, block.shape[0] - window_width + 1, window_stride)
-    ]
     volumes = np.stack(
         [
-            process_block_func(filtered_block[sl], fs=fs, **kwargs)
-            for sl in block_slicer
+            process_block_func(filtered_block[i : i + window_width], fs=fs, **kwargs)
+            for i in range(0, block.shape[0] - window_width + 1, window_stride)
         ],
         axis=0,
     )
@@ -736,7 +733,7 @@ def compute_power_doppler_volume(
 
     Parameters
     ----------
-    block : (time, k, j, i) numpy.ndarray
+    block : (time, k, j, i) numpy.ndarray or cupy.ndarray
         Complex beamformed IQ data, where `time` is the temporal dimension and
         `(k, j, i)` are spatial dimensions.
     filter_method : {"svd_indices", "svd_energy", "svd_cumulative_energy", "butterworth"}, \
@@ -827,7 +824,7 @@ def compute_bmode_volume(
 
     Parameters
     ----------
-    block : (time, k, j, i) numpy.ndarray
+    block : (time, k, j, i) numpy.ndarray or cupy.ndarray
         Complex beamformed IQ data, where `time` is the temporal dimension and
         `(k, j, i)` are spatial dimensions.
     **_
@@ -901,7 +898,7 @@ def compute_axial_velocity_volume(
 
     Parameters
     ----------
-    block : (time, k, j, i) numpy.ndarray
+    block : (time, k, j, i) numpy.ndarray or cupy.ndarray
         Complex beamformed IQ data, where `time` is the temporal dimension and
         `(k, j, i)` are spatial dimensions.
     fs : float
@@ -1010,9 +1007,8 @@ def compute_axial_velocity_volume(
 
         kernel_size = _normalize_spatial_kernel(spatial_kernel, block.shape[1:])
         if any(size > 1 for size in kernel_size):
-            import scipy.signal as sp_signal
-
-            average_autocorrelation_phase = sp_signal.medfilt(
+            _, xp_scipy = get_array_modules(average_autocorrelation_phase)
+            average_autocorrelation_phase = xp_scipy.signal.medfilt(
                 average_autocorrelation_phase, kernel_size
             )
 
@@ -1069,10 +1065,11 @@ def process_iq_blocks(
     Parameters
     ----------
     iq : (time, k, j, i) dask.array.Array
-        Dask array of complex IQ data.
+        Dask array of complex IQ data, with NumPy or CuPy chunks.
     process_func : callable
-        Function accepting one `(window_volumes, k, j, i)` NumPy array and
-        returning a NumPy array with `output_shape` and `output_dtype`. Configure
+        Function accepting one `(window_volumes, k, j, i)` array of the input's
+        chunk type and returning an array of that type with `output_shape` and
+        `output_dtype`. Configure
         additional callback arguments with [`functools.partial`][functools.partial].
     output_shape : tuple[int, ...]
         Fixed shape returned by one callback on one temporal window. The leading
@@ -1105,8 +1102,8 @@ def process_iq_blocks(
         If window sizes are invalid, no complete window fits, input sizes are
         unknown, output sizes are invalid, or a callback returns the wrong shape.
     TypeError
-        If `iq` is not a Dask array, or a callback returns a non-NumPy array or
-        a dtype different from `output_dtype`. Callback errors occur at execution.
+        If `iq` is not a Dask array, or a callback returns an array of another type
+        than the input's chunks or a dtype different from `output_dtype`. Callback errors occur at execution.
     """
     import dask.array as da
 
@@ -1128,6 +1125,9 @@ def process_iq_blocks(
             "`output_shape` must be a nonempty tuple of positive integers."
         )
     dtype = np.dtype(output_dtype)
+    xp, _ = get_array_modules(iq)
+    # Outputs share the input's chunk type, so CuPy windows stay on the GPU.
+    meta = xp.empty((0,) * len(output_shape), dtype=dtype)
     # Only time is chunk-mapped; full spatial windows make output rank sufficient.
     rank_change = len(output_shape) - iq.ndim
     drop_axes = tuple(range(1, 1 - rank_change)) if rank_change < 0 else ()
@@ -1171,13 +1171,16 @@ def process_iq_blocks(
         Raises
         ------
         TypeError
-            If the callback returns a non-NumPy array or the wrong dtype.
+            If the callback returns an array of another type than its input, or
+            the wrong dtype.
         ValueError
             If the callback returns the wrong shape.
         """
         result = process_func(block)
-        if not isinstance(result, np.ndarray):
-            raise TypeError("`process_func` must return a NumPy array.")
+        if not isinstance(result, type(meta)):
+            raise TypeError(
+                f"`process_func` must return a {type(meta).__name__}, like its input."
+            )
         if result.shape != output_shape:
             raise ValueError(
                 f"`process_func` returned shape {result.shape}; expected {output_shape}."
@@ -1199,7 +1202,6 @@ def process_iq_blocks(
         (overlap_width + window_stride - 1) // window_stride,
         int(windows_per_task) if windows_per_task is not None else 1,
     )
-    meta = np.empty((0,) * len(output_shape), dtype=dtype)
     if overlap_width == 0 and batch_size == 1:
         chunks_volumes = (window_width,) + (window_stride,) * (n_windows - 1)
         iq = iq.rechunk((chunks_volumes,) + iq.shape[1:])

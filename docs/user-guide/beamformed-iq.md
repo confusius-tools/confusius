@@ -474,6 +474,44 @@ features.
     Existing environment variables can override these defaults; check worker settings
     if you override them or use a custom deployment.
 
+### GPU processing
+
+IQ processing also runs on an NVIDIA GPU when the IQ samples are
+[CuPy](https://cupy.dev/) arrays: the clutter filters, B-mode, power Doppler, and axial
+velocity then compute on the GPU, and the result is a Dask array of CuPy chunks.
+Install the CuPy wheel matching your CUDA driver, such as `cupy-cuda13x` (check the
+CUDA version with `nvidia-smi`), then move the IQ chunks to the GPU before processing:
+
+```python
+import cupy as cp
+import confusius as cf
+
+iq = cf.load("large_iq_data.zarr")
+
+# Chunks are copied to the GPU one at a time, when the graph executes.
+iq_gpu = iq.copy(data=iq.data.map_blocks(cp.asarray))
+pwd = iq_gpu.fusi.iq.process_to_power_doppler(low_cutoff=40)
+cf.save(pwd, "power_doppler.zarr")
+```
+
+For an in-memory recording, `iq.copy(data=cp.asarray(iq.data))` copies it to the GPU
+at once. Results match the CPU computation to floating-point precision. SVD clutter
+filters run in double precision, which consumer GPUs compute much more slowly than
+single precision; data-center GPUs gain the most. Each Dask task holds one clutter
+window in double precision on the GPU, so lower `num_workers` if the GPU runs out of
+memory.
+
+Other ConfUSIus functions do not all support GPU arrays yet, and those that don't raise
+an error. Move a result back to the CPU before using them. Both ways keep its geometry:
+
+```python
+# Lazy: each chunk is copied back when the graph executes.
+pwd_cpu = pwd.copy(data=pwd.data.map_blocks(cp.asnumpy))
+
+# Eager: computes the result and copies it back at once.
+pwd_cpu = pwd.as_numpy()
+```
+
 ### Processing remote recordings
 
 IQ processing graphs are built without reading or filtering IQ samples. For remote
