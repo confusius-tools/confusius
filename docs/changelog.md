@@ -221,6 +221,10 @@ Current development version for the next ConfUSIus release.
 - Hovering a plot drawn from a label map or mask that holds NaN or infinite values,
   such as a mask resampled with NaN fill, no longer raises; those voxels show no
   label ([#648](https://github.com/confusius-tools/confusius/pull/648)).
+- The napari registration panel uses the latest edits to fixed and moving masks,
+  including masks drawn on cropped or strided images. It now flags masks on a
+  different grid before registration starts
+  ([#670](https://github.com/confusius-tools/confusius/pull/670)).
 
 ### :books: Documentation
 
