@@ -1593,63 +1593,37 @@ def load_nifti(
     ValueError
         If `{chunk}` occurs outside the filename or more than once, or the loaded
         chunks cannot be stacked with `stack_poses`.
+        If `coordinate_affine` is `"sform"` or `"qform"` and that header form is
+        not valid: only `"auto"` falls back to the other form or to `pixdim`.
 
     Notes
     -----
-    In memory, the coordinate-defining geometry uses native voxel dimensions `k`, `j`,
-    `i` and derived world coordinates `z`, `y`, `x`. `coordinate_affine` controls which
-    NIfTI header affine defines that voxel-to-world mapping.
+    Gzip-compressed `.nii.gz` files do not support random access: each independent
+    Dask computation may decompress the file again. Use `.compute()` if the file fits
+    in memory, `.persist()` before many chunked operations, or prefer Zarr or
+    uncompressed `.nii` for larger random-access workloads.
 
-    Gzip-compressed `.nii.gz` files do not support true random access. Repeated lazy
-    partial reads, such as per-frame loops, may decompress the file again for each
-    independent Dask computation. If the file fits in memory, use `.compute()` for
-    ordinary eager processing, or `.persist()` before many downstream Dask operations
-    that should stay chunked and parallel. For larger repeated random-access workloads,
-    prefer Zarr or uncompressed `.nii`.
+    Each valid header form (`sform_code > 0`, `qform_code > 0`) gets a `"sform"` or
+    `"qform"` entry in `da.vd.transforms`: a 4×4 affine in `(z, y, x)` convention
+    mapping loaded world coordinates to that form's world space. Since these affines
+    act on world positions rather than voxel indices, they survive slicing and
+    downsampling. The form defining the loaded geometry gets an identity entry, which
+    keeps it recoverable by [`save_nifti`][confusius.io.save_nifti] after
+    [`set_world_space`][voxeldata.accessors.VoxelDataAccessor.set_world_space]
+    re-anchors the world space. The raw codes are kept in `da.attrs["sform_code"]` and
+    `da.attrs["qform_code"]` (only when > 0) so a save/load roundtrip reproduces them.
 
-    World-to-world affines are stored in `da.vd.transforms`, a dict keyed by
-    affine name. Each value is a 4×4 affine in ConfUSIus `(z, y, x)` convention that
-    maps **world coordinates** (as stored in `da.coords`) to world-space
-    coordinates. Apply as `da.vd.transforms["sform"] @ np.array([pz, py,
-    px, 1.0])` to get `[wz, wy, wx, 1]`, where `pz`, `py`, `px` come from
-    `da.coords["z"]`, `da.coords["y"]`, `da.coords["x"]` respectively.
-
-    Unlike the NIfTI affine (which maps voxel *indices* to world space), the
-    `world_to_*` affines are invariant to any slicing or downsampling because they
-    operate on world positions, not grid indices.
-
-    With `coordinate_affine="auto"`, affine selection follows NIfTI conventions:
-
-    - If `sform_code > 0`: sform is used as the primary affine; an identity
-      `"sform"` entry is written. When `qform_code > 0` as well, a
-      `"qform"` entry is also stored as secondary.
-    - Else, if only `qform_code > 0`: qform is used as the primary affine; only an
-      identity `"qform"` entry is written.
-
-    The primary form's identity entry is what keeps that form recoverable after
-    [`set_world_space`][voxeldata.accessors.VoxelDataAccessor.set_world_space] re-anchors the world
-    frame elsewhere: it is re-expressed along with the other entries, so
-    [`save_nifti`][confusius.io.save_nifti] can still write the original header form.
-
-    If both codes are zero, a warning is emitted, coordinates are built from `pixdim`
-    only (origin 0, step = voxel size), and `da.vd.transforms` stays empty.
+    With `coordinate_affine="auto"`, if neither form is valid, a warning is emitted,
+    coordinates are built from `pixdim` only (origin 0, step = voxel size), and
+    `da.vd.transforms` stays empty.
 
     Transforms stored in the JSON sidecar (`ConfUSIusAffines`) are relative to the
     world space of the form `coordinate_affine="auto"` selects. They are re-expressed
     relative to the loaded world space, whichever header form defines it.
 
-    Choosing `coordinate_affine="sform"` or `"qform"` *forces* that header affine:
-    unlike `"auto"`, there is no fallback to the other form or to `pixdim` when the
-    requested affine is not valid -- `load_nifti` raises `ValueError` instead.
-
-    Processing-window durations and strides in JSON (including ConfUSIus-prefixed
-    B-mode and axial-velocity durations) are converted from milliseconds to the loaded
-    time coordinate's units. Without a time coordinate or declared time units, seconds
-    are assumed.
-
-    The raw integer form codes are stored as `da.attrs["qform_code"]` and
-    `da.attrs["sform_code"]` (only when > 0) so that a save/load roundtrip can
-    reproduce the original NIfTI header codes.
+    Processing-window durations and strides in the JSON sidecar are converted from
+    milliseconds to the loaded time coordinate's units, or to seconds without a time
+    coordinate or declared time units.
 
     Examples
     --------
