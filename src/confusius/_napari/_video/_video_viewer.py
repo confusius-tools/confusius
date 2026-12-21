@@ -97,7 +97,14 @@ class _VideoArray:
         # Reader metadata avoids seeking back to frame zero on every step change.
         self._frame_shape = video.shape[1:]
         n_frames = len(range(0, video.shape[0], step))
-        self.frame_rate = float(video.stream.guessed_rate)
+        # The mean rate over the frame times keeps the duration of variable frame rate
+        # videos, where the nominal rate would not. One frame has no interval.
+        times = video.frame_times
+        self.frame_rate = (
+            (len(times) - 1) / float(times[-1] - times[0])
+            if len(times) > 1
+            else float(video.stream.guessed_rate)
+        )
         self.shape = (n_frames, *self._frame_shape)
         self.dtype = video.dtype
         self.ndim = len(self.shape)

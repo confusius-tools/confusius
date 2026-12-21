@@ -164,6 +164,7 @@ class TestRun:
         class _FakeVideo:
             shape = (10, 8, 6, 3)
             stream = SimpleNamespace(guessed_rate=30.0)
+            frame_times = np.arange(10) / 30.0
             dtype = np.uint8
 
             def __getitem__(self, idx):

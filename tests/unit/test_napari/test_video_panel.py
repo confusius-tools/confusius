@@ -54,6 +54,7 @@ class _FakeVideo:
     def __init__(self, n_frames=20, h=48, w=64, rgb=False, fps=30.0, seed=0):
         c = (3,) if rgb else ()
         self.stream = SimpleNamespace(guessed_rate=fps)
+        self.frame_times = np.arange(n_frames) / fps
         self.reads = []
         self._frames = np.random.default_rng(seed).integers(
             0, 255, size=(n_frames, h, w, *c), dtype=np.uint8
@@ -216,6 +217,21 @@ def test_add_video_decodes_real_file(panel, tmp_path):
     np.testing.assert_allclose(layer.scale[0], 1 / 20)
     # Lossy codec: red on the left half, black on the right.
     np.testing.assert_allclose(layer.data[3], frames[3], atol=30)
+
+
+def test_variable_frame_rate_video_spans_its_duration(panel, tmp_path):
+    """The time scale uses the average frame rate, so the video keeps its duration."""
+    ticks = [0, 1, 2, 3, 10, 11, 12, 13, 20, 30]
+    path = tmp_path / "clip.mp4"
+    with VideoWriter(str(path), fps=20) as writer:
+        for tick in ticks:
+            writer.write(np.zeros((16, 16, 3), np.uint8), pts=tick)
+
+    panel.add_video(path)
+
+    layer = panel._video_viewer.model.layers[-1]
+    # Nine intervals over 1.5 s, where the nominal rate (20 fps) would give 0.05 s.
+    np.testing.assert_allclose(layer.scale[0], 1.5 / 9)
 
 
 class _UndecodableVideo(_FakeVideo):
