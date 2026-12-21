@@ -60,9 +60,9 @@ class SavePanel(QWidget):
       This preserves the full world coordinate system, and the DataArray
       attributes for image layers. The layer is saved on the grid the template
       was created from, even when an oblique template is displayed resampled
-      (nearest-neighbor for labels, linear for images). When the layer has fewer dimensions than the template (e.g. a
-      3D labels layer with a 4D image template), the trailing spatial dimensions
-      of the template are used.
+      (nearest-neighbor for labels, linear for images). When the layer has fewer
+      dimensions than the template (e.g. a 3D labels layer with a 4D image
+      template), the trailing spatial dimensions of the template are used.
 
     The output format is inferred from the file extension (`.nii` /
     `.nii.gz` for NIfTI, `.zarr` for Zarr).

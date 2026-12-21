@@ -23,6 +23,11 @@ Current development version for the next ConfUSIus release.
 - The video panel reads videos itself and works alongside napari-video 0.3. ConfUSIus
   no longer installs napari-video or OpenCV, and variable frame rate videos are decoded
   at the right frame ([#682](https://github.com/confusius-tools/confusius/pull/682)).
+- **Breaking:** napari layers created by ConfUSIus keep the DataArray they display in
+  `layer.metadata["displayed_xarray"]` instead of `layer.metadata["xarray"]`. Scripts
+  reading `layer.metadata["xarray"]` must be updated. `layer.metadata["source_xarray"]`,
+  the DataArray the layer was created from, is unchanged
+  ([#655](https://github.com/confusius-tools/confusius/pull/655)).
 - Saving a Labels layer created by
   [`draw_napari_labels`][confusius.plotting.draw_napari_labels] from the napari
   UI now writes the painted integer labels on the background's original grid,

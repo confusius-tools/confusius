@@ -213,10 +213,10 @@ def get_layer_voxeldata(
     """Return the VoxelData array to save for a napari layer.
 
     Layers created from a DataArray keep it in `meta["metadata"]`: the array they
-    were created from (`"source_xarray"`) and the array they display (`"displayed_xarray"`),
-    which differ when oblique data is resampled for display. The source is saved, so
-    oblique data keeps its own grid. Other layers, such as labels drawn by the user,
-    are reconstructed with `_convert_layer_to_voxeldata`.
+    were created from (`"source_xarray"`) and the array they display
+    (`"displayed_xarray"`), which differ when oblique data is resampled for display.
+    The source is saved, so oblique data keeps its own grid. Other layers, such as
+    labels drawn by the user, are reconstructed with `_convert_layer_to_voxeldata`.
 
     Parameters
     ----------

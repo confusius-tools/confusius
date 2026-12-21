@@ -280,10 +280,10 @@ def build_napari_layer_data(
         world-space `scale`/`translate`, world `axis_labels`, `units` when the
         coordinates carry them, a `colormap` (from `data.attrs` for images, falling
         back to `"gray"`, or a per-label colormap for labels when available), and
-        `metadata` with the displayed (`"displayed_xarray"`) and input (`"source_xarray"`)
-        DataArrays. Image layers also get `rgb=False`, and labels carrying
-        `roi_labels` attrs get matching `features`. `layer_type` is the napari layer
-        type that was built, `"image"` or `"labels"`.
+        `metadata` with the displayed (`"displayed_xarray"`) and input
+        (`"source_xarray"`) DataArrays. Image layers also get `rgb=False`, and labels
+        carrying `roi_labels` attrs get matching `features`. `layer_type` is the
+        napari layer type that was built, `"image"` or `"labels"`.
 
     Raises
     ------
@@ -462,8 +462,9 @@ def build_labels_layer_metadata(
     Parameters
     ----------
     metadata : dict
-        Metadata of the reference layer, holding the displayed (`"displayed_xarray"`) and,
-        optionally, the source (`"source_xarray"`) VoxelData arrays.
+        Metadata of the reference layer, holding the displayed
+        (`"displayed_xarray"`) and, optionally, the source (`"source_xarray"`)
+        VoxelData arrays.
     name : str
         Name of the label maps.
     shape : tuple[int, ...]
@@ -472,9 +473,10 @@ def build_labels_layer_metadata(
     Returns
     -------
     dict[str, xarray.DataArray]
-        Label templates keyed `"displayed_xarray"` and `"source_xarray"`, without the time
-        dimension or attributes of the reference arrays. Empty when the reference
-        layer has no DataArray or when the labels layer does not cover its grid.
+        Label templates keyed `"displayed_xarray"` and `"source_xarray"`, without the
+        time dimension or attributes of the reference arrays. Empty when the
+        reference layer has no DataArray or when the labels layer does not cover its
+        grid.
     """
     display = metadata.get("displayed_xarray")
     if display is None:
