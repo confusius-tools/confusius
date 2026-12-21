@@ -52,7 +52,7 @@ disruptive first. "None" if there are none.
 Links: changelog (https://confusius.tools/latest/changelog/), plus any example, guide,
 or download a highlight depends on.
 
-Bluesky lines: the four highlights to carry over.
+Bluesky lines: the highlights to carry over, usually three to five.
 ```
 
 Themes are chosen per release from what changed (for example "Multi-pose recordings",
@@ -156,8 +156,8 @@ Switching layers in Signals mouse mode now reads the voxel trace just once, avoi
 
 ## 4. Bluesky post
 
-The announcement distilled to its four "Bluesky lines" from the brief. A single post,
-at most 300 characters including the link; count them and report the count.
+The announcement distilled to the "Bluesky lines" from the brief. A single post, at
+most 300 characters including the link; count them and report the count.
 
 ```text
 🚀 ConfUSIus vVERSION is out!
@@ -171,7 +171,8 @@ And more! confusius.tools/latest/changelog/
 ```
 
 - One emoji per line, chosen for the highlight. No hashtags, no code formatting.
-- Use fewer lines when the release has fewer than four highlights.
+- The number of lines is free: as many highlights as are worth it and fit in 300
+  characters, usually three to five.
 - No upgrade notes: the link covers them.
 
 Reference, the v0.10.0 post:
