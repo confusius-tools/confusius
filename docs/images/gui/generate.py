@@ -1048,6 +1048,7 @@ try:
 except Exception as exc:
     _warn(f"plugin-registration-volumewise.gif failed: {exc}")
 
+
 def _split_canvas_evenly(video_panel) -> None:
     """Give the main canvas and the video viewer half of the window width each.
 

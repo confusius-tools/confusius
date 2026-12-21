@@ -12,6 +12,11 @@ Current development version for the next ConfUSIus release.
 
 ### :frame_photo: Napari plugin
 
+- **Breaking:** napari layers created by ConfUSIus keep the DataArray they display in
+  `layer.metadata["displayed_xarray"]` instead of `layer.metadata["xarray"]`. Scripts
+  reading `layer.metadata["xarray"]` must be updated. `layer.metadata["source_xarray"]`,
+  the DataArray the layer was created from, is unchanged
+  ([#655](https://github.com/confusius-tools/confusius/pull/655)).
 - Saving a Labels layer created by
   [`draw_napari_labels`][confusius.plotting.draw_napari_labels] from the napari
   UI writes the painted integer label map on the background's spatial grid. It wrote

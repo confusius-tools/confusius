@@ -442,9 +442,10 @@ def extract_labels_from_layer(
     Painted labels are read on the display grid stored in the layer's
     `displayed_xarray` metadata, then resampled onto `data`'s grid with
     nearest-neighbor interpolation and zero background when the grids differ. Without
-    that metadata, the layer is assumed to use `data`'s grid. Nearest-neighbor interpolation preserves label
-    IDs but can change boundaries or remove thin regions. Prefer drawing on an
-    existing axis-aligned grid to avoid this interpolation round trip.
+    that metadata, the layer is assumed to use `data`'s grid. Nearest-neighbor
+    interpolation preserves label IDs but can change boundaries or remove thin
+    regions. Prefer drawing on an existing axis-aligned grid to avoid this
+    interpolation round trip.
 
     Per-label colors are read from `labels_layer.get_color(label)`, which works for both
     the default cyclic colormap and any `DirectLabelColormap` set on the layer.
