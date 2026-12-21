@@ -15,6 +15,7 @@ from confusius._napari._registration._panel_utils import (
     _get_image_display_kwargs_from_layer,
     _get_source_dataarray,
     _prepare_between_scan_data,
+    _set_layer_dataarray,
 )
 from confusius._napari._registration._transform_payloads import (
     make_affine_transform_payload,
@@ -125,7 +126,7 @@ def finalize_registration_layer(
 
     if payload["operation"] == "register_volume" and panel._progress_layer is not None:
         layer = panel._progress_layer
-        panel._set_image_layer_data(layer, np.asarray(registered.data))
+        _set_layer_dataarray(layer, registered)
         if hasattr(layer, "contrast_limits"):
             layer.contrast_limits = contrast_limits
         panel._progress_bridge = None
@@ -135,7 +136,7 @@ def finalize_registration_layer(
         and panel._volumewise_progress_layer is not None
     ):
         layer = panel._volumewise_progress_layer
-        panel._set_image_layer_data(layer, np.asarray(registered.data))
+        _set_layer_dataarray(layer, registered)
         if hasattr(layer, "contrast_limits"):
             layer.contrast_limits = contrast_limits
         teardown_volumewise_progress(panel, remove_layer=False)
@@ -149,10 +150,6 @@ def finalize_registration_layer(
             **display_kwargs,
         )
     layer.metadata.update(metadata)
-    layer.metadata["displayed_xarray"] = registered
-    # A progress layer was created from the preview, and saving writes the array a
-    # layer was created from, so it must become the registered result too.
-    layer.metadata["source_xarray"] = registered
     panel.viewer.layers.selection.active = layer
     refresh_transform_controls(panel)
 

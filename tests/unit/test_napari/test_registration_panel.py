@@ -17,6 +17,7 @@ from confusius._napari._registration._panel_progress import (
     setup_volumewise_progress,
     teardown_volume_progress,
     update_progress_layer,
+    update_volumewise_progress_frame,
 )
 from confusius._napari._registration._panel_results import on_registration_finished
 from confusius._napari._registration._transform_payloads import (
@@ -30,7 +31,7 @@ from confusius._napari._registration._transform_payloads import (
     save_transform_payload,
 )
 from confusius._napari._signals._panel import SignalPanel
-from confusius.plotting import plot_napari
+from confusius.plotting import draw_napari_labels, plot_napari
 from confusius.registration import (
     RegistrationDiagnostics,
     resample_like,
@@ -2015,3 +2016,293 @@ class TestFinishedCallbacks:
             "moving → fixed (rigid)",
             "moving → fixed (rigid) [1]",
         ]
+
+
+def _make_rotated(values: np.ndarray, **kwargs: Any) -> xr.DataArray:
+    """Return a VoxelData array on a grid rotated by 20 degrees in the z-y plane.
+
+    Parameters
+    ----------
+    values : numpy.ndarray
+        Array values, with `k`, `j` and `i` as last dimensions.
+    **kwargs
+        Extra arguments for `create_voxeldata`, such as `time`.
+
+    Returns
+    -------
+    xarray.DataArray
+        Oblique VoxelData array, displayed by napari on a resampled grid.
+    """
+    angle = np.deg2rad(20)
+    affine = np.eye(4)
+    affine[:3, :3] = np.array(
+        [
+            [np.cos(angle), -np.sin(angle), 0],
+            [np.sin(angle), np.cos(angle), 0],
+            [0, 0, 1],
+        ]
+    ) @ np.diag([0.4, 0.1, 0.1])
+    dims = ("time", "k", "j", "i") if values.ndim == 4 else ("k", "j", "i")
+    return create_voxeldata(values, dims=dims, voxel_to_world=affine, **kwargs)
+
+
+def _get_displayed_values(data: xr.DataArray) -> np.ndarray:
+    """Return the layer data `plot_napari` displays for `data`.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        VoxelData array to display.
+
+    Returns
+    -------
+    numpy.ndarray
+        Data of the layer, resampled onto an axis-aligned grid for oblique `data`.
+    """
+    _, [layer] = plot_napari(data, viewer=ViewerModel(), layer_type="image")
+    return np.asarray(layer.data)
+
+
+class TestObliqueLayers:
+    """Registration runs on the source array of oblique layers (#646)."""
+
+    @pytest.mark.parametrize("operation", ["register_volume", "register_volumewise"])
+    def test_run_registers_source_arrays(
+        self, viewer, registration_panel, captured_run, operation
+    ):
+        """The worker gets the arrays the layers were created from."""
+        rng = np.random.default_rng(0)
+        moving = _make_rotated(rng.random((3, 4, 6, 8)), time=np.arange(3.0))
+        fixed = _make_rotated(rng.random((4, 6, 8)))
+        _, [moving_layer] = plot_napari(moving, viewer=viewer, name="moving")
+        plot_napari(fixed, viewer=viewer, name="fixed")
+        assert moving_layer.data.shape != moving.shape
+        registration_panel._time_series_radio.setChecked(
+            operation == "register_volumewise"
+        )
+        registration_panel._fixed_layer_radio.setChecked(True)
+        registration_panel._moving_combo.setCurrentText("moving")
+        registration_panel._fixed_combo.setCurrentText("fixed")
+
+        registration_panel._run_btn.click()
+
+        if operation == "register_volume":
+            moving_image, fixed_image = captured_run["args"]
+            xr.testing.assert_identical(moving_image, moving.mean("time"))
+        else:
+            (moving_image,) = captured_run["args"]
+            fixed_image = captured_run["kwargs"]["fixed"]
+            xr.testing.assert_identical(moving_image, moving)
+        xr.testing.assert_identical(fixed_image, fixed)
+
+    def test_run_uses_displayed_array_when_source_is_none(
+        self, viewer, registration_panel, captured_run, sample_voxeldata_3d
+    ):
+        """A `source_xarray` key holding `None` falls back to the displayed array."""
+        for name in ("moving", "fixed"):
+            viewer.add_image(
+                sample_voxeldata_3d.values,
+                name=name,
+                metadata={
+                    "displayed_xarray": sample_voxeldata_3d,
+                    "source_xarray": None,
+                },
+            )
+        registration_panel._moving_combo.setCurrentText("moving")
+        registration_panel._fixed_combo.setCurrentText("fixed")
+
+        registration_panel._run_btn.click()
+
+        moving_image, fixed_image = captured_run["args"]
+        xr.testing.assert_identical(moving_image, sample_voxeldata_3d)
+        xr.testing.assert_identical(fixed_image, sample_voxeldata_3d)
+
+    @pytest.mark.parametrize("creator", ["panel", "signals", "draw"])
+    def test_run_maps_painted_mask_onto_source_grid(
+        self, viewer, registration_panel, captured_run, creator
+    ):
+        """A mask painted on the displayed grid selects its nearest source voxels.
+
+        Parameters
+        ----------
+        viewer : napari.components.ViewerModel
+            Viewer holding the images and mask.
+        registration_panel : RegistrationPanel
+            Panel attached to the viewer.
+        captured_run : dict
+            Arguments passed to the registration worker.
+        creator : {"panel", "signals", "draw"}
+            Whether the mask layer comes from the registration panel, the Signals
+            panel, or `draw_napari_labels`.
+        """
+        moving = _make_rotated(np.random.default_rng(0).random((4, 6, 8)))
+        if creator == "draw":
+            _, layer = draw_napari_labels(moving, viewer=viewer, name="moving")
+        else:
+            plot_napari(moving, viewer=viewer, name="moving")
+        plot_napari(moving, viewer=viewer, name="fixed")
+        registration_panel._moving_combo.setCurrentText("moving")
+        registration_panel._fixed_combo.setCurrentText("fixed")
+        if creator == "panel":
+            registration_panel._new_moving_mask_btn.click()
+            layer = viewer.layers["Moving mask"]
+            # Saving the mask writes it on the grid of the moving image's own array.
+            np.testing.assert_allclose(
+                layer.metadata["source_xarray"].vd.voxel_to_world,
+                moving.vd.voxel_to_world,
+            )
+            assert layer.metadata["displayed_xarray"].shape == layer.data.shape
+        elif creator == "signals":
+            SignalPanel(viewer)._new_labels_btn.click()
+            layer = viewer.layers["Labels (3D)"]
+        painted = np.random.default_rng(1).integers(0, 2, size=layer.data.shape)
+        layer.data = painted
+        registration_panel._moving_mask_combo.setCurrentText(layer.name)
+
+        registration_panel._run_btn.click()
+
+        # Naive nearest-neighbour oracle: each source voxel takes the value painted
+        # on the display voxel closest to its world position.
+        display_grid = (
+            viewer.layers["moving"].metadata["displayed_xarray"].vd.voxel_to_world
+        )
+        source_grid = moving.vd.voxel_to_world
+        voxels = np.indices(moving.shape).reshape(3, -1)
+        world = source_grid[:3, :3] @ voxels + source_grid[:3, 3:]
+        display_voxels = np.linalg.solve(
+            display_grid[:3, :3], world - display_grid[:3, 3:]
+        )
+        nearest = tuple(np.rint(display_voxels).astype(int))
+        expected = painted[nearest].reshape(moving.shape) > 0
+
+        mask = captured_run["kwargs"]["moving_mask"]
+        canonicalize_mask(mask, captured_run["args"][0], "moving_mask")
+        assert 0 < expected.sum() < expected.size
+        np.testing.assert_array_equal(mask.values, expected)
+
+    def test_run_shows_result_on_fixed_source_grid(
+        self, real_viewer, real_registration_panel, synchronous_workers
+    ):
+        """The result is registered on the fixed scan's own grid and overlays it.
+
+        The moving scan is the fixed one shifted by one voxel along `i`, which the
+        rotation in the z-y plane leaves along world `x`.
+        """
+        k, j, i = np.mgrid[:6, :24, :24]
+        blob = np.exp(
+            -((k - 2.5) ** 2 / 4.0 + (j - 11.5) ** 2 / 18.0 + (i - 11.0) ** 2 / 18.0)
+        )
+        fixed = _make_rotated(blob.astype(np.float32))
+        moving = fixed.copy(data=np.roll(fixed.values, 1, axis=-1))
+        plot_napari(moving, viewer=real_viewer, name="moving")
+        _, [fixed_layer] = plot_napari(fixed, viewer=real_viewer, name="fixed")
+        panel = real_registration_panel
+        panel._moving_combo.setCurrentText("moving")
+        panel._fixed_combo.setCurrentText("fixed")
+        panel._transform_combo.setCurrentText("translation")
+        panel._scale_combo.setCurrentText("none")
+        panel._fixed_scale_combo.setCurrentText("none")
+
+        panel._run_btn.click()
+
+        result_layer = real_viewer.layers["Registered (translation)"]
+        registered = result_layer.metadata["source_xarray"]
+        assert registered.attrs["registration_operation"] == "register_volume"
+        np.testing.assert_allclose(
+            registered.vd.voxel_to_world, fixed.vd.voxel_to_world
+        )
+        np.testing.assert_allclose(
+            result_layer.metadata["registration_transform"][:3, 3],
+            [0.0, 0.0, 0.1],
+            atol=1e-3,
+        )
+        # Away from the wrapped-around border, the result matches the fixed scan.
+        np.testing.assert_allclose(
+            registered.values[..., 2:-2], fixed.values[..., 2:-2], atol=0.02
+        )
+        # The layers show the arrays resampled like the fixed layer, in its place.
+        for layer in (result_layer, real_viewer.layers["Fixed"]):
+            assert layer.data.shape == fixed_layer.data.shape != fixed.shape
+            assert layer.metadata["displayed_xarray"].shape == layer.data.shape
+            np.testing.assert_allclose(layer.scale, fixed_layer.scale)
+            np.testing.assert_allclose(layer.translate, fixed_layer.translate)
+        np.testing.assert_allclose(
+            np.asarray(result_layer.data), _get_displayed_values(registered)
+        )
+
+    def test_progress_layer_shows_source_grid_iterations(
+        self, real_viewer, real_registration_panel
+    ):
+        """Iterations emitted on the fixed grid are resampled for display."""
+        rng = np.random.default_rng(0)
+        fixed = _make_rotated(rng.random((4, 6, 8)))
+        _, [layer] = plot_napari(fixed, viewer=real_viewer, name="fixed")
+        create_volume_progress_plotter(
+            real_registration_panel,
+            moving_layer=layer,
+            fixed_layer=layer,
+            moving=fixed,
+            fixed=fixed,
+            layer_name="Registered (rigid)",
+        )
+        iteration = rng.random(fixed.shape)
+
+        update_progress_layer(real_registration_panel, iteration)
+
+        progress_layer = real_viewer.layers["Registered (rigid)"]
+        np.testing.assert_allclose(
+            np.asarray(progress_layer.data),
+            _get_displayed_values(fixed.copy(data=iteration)),
+        )
+        np.testing.assert_array_equal(
+            progress_layer.metadata["source_xarray"].values, iteration
+        )
+
+    def test_volumewise_layers_show_source_grid_frames(
+        self, viewer, registration_panel
+    ):
+        """Corrected frames and the final series are resampled for display."""
+        rng = np.random.default_rng(0)
+        moving = _make_rotated(rng.random((3, 4, 6, 8)), time=np.arange(3.0))
+        _, [moving_layer] = plot_napari(moving, viewer=viewer, name="series")
+        setup_volumewise_progress(
+            registration_panel,
+            moving_layer=moving_layer,
+            moving=moving,
+            layer_name="Motion corrected",
+        )
+        layer = viewer.layers["Motion corrected"]
+        frame = rng.random(moving.shape[1:])
+
+        update_volumewise_progress_frame(registration_panel, 1, frame)
+
+        np.testing.assert_allclose(
+            np.asarray(layer.data)[1],
+            _get_displayed_values(moving.isel(time=1, drop=True).copy(data=frame)),
+        )
+
+        registered = moving.copy(data=rng.random(moving.shape))
+        on_registration_finished(
+            registration_panel,
+            {
+                "operation": "register_volumewise",
+                "moving_layer_name": "series",
+                "transform": "rigid",
+                "reference_time": 0,
+            },
+            registered,
+        )
+
+        np.testing.assert_array_equal(
+            layer.metadata["source_xarray"].values, registered.values
+        )
+        np.testing.assert_allclose(
+            layer.metadata["source_xarray"].vd.voxel_to_world,
+            moving.vd.voxel_to_world,
+        )
+        assert layer.metadata["displayed_xarray"].shape == layer.data.shape
+        np.testing.assert_allclose(
+            np.asarray(layer.data), _get_displayed_values(registered)
+        )
+        np.testing.assert_allclose(layer.scale, moving_layer.scale)
+        np.testing.assert_allclose(layer.translate, moving_layer.translate)

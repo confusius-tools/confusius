@@ -14,7 +14,8 @@ from qtpy.QtWidgets import QDoubleSpinBox, QSizePolicy, QWidget
 from voxeldata import assign_index, reindex_voxels_like
 
 from confusius._dims import TIME_DIM, VOXEL_DIMS, WORLD_DIMS
-from confusius._utils.napari import format_napari_unit
+from confusius._utils.napari import build_napari_layer_data, format_napari_unit
+from confusius.registration import resample_like
 
 if TYPE_CHECKING:
     import napari
@@ -195,36 +196,80 @@ def _reconstruct_layer_dataarray(layer: Layer) -> xr.DataArray:
     return assign_index(da, voxel_to_world, units=world_units)
 
 
-def _get_mask_dataarray(layer: Layer, reference: xr.DataArray) -> xr.DataArray:
-    """Read the current registration mask on its image's voxel grid.
+def _get_mask_dataarray(layer: Layer, image_layer: Layer) -> xr.DataArray:
+    """Read the current registration mask on its image's source voxel grid.
 
     Parameters
     ----------
     layer : napari.layers.Layer
-        Labels layer containing the mask.
-    reference : xarray.DataArray
-        Fixed or moving VoxelData array to which the mask applies.
+        Labels layer containing the mask, painted on the displayed grid of
+        `image_layer`.
+    image_layer : napari.layers.Layer
+        Fixed or moving image layer to which the mask applies.
 
     Returns
     -------
     xarray.DataArray
-        Boolean VoxelData array with the voxel labels of `reference`. Positive
-        labels in the layer select voxels for registration.
+        Boolean VoxelData array on the grid of the array registration runs on (see
+        `_get_source_dataarray`). Positive labels in the layer select voxels for
+        registration. A mask painted over oblique data is mapped from the displayed
+        grid with nearest-neighbor interpolation.
 
     Raises
     ------
     ValueError
-        If the mask and image occupy different grids.
+        If the mask and the displayed image occupy different grids.
     """
+    displayed = _get_displayed_dataarray(image_layer)
+    source = _get_source_dataarray(image_layer)
     # Layer metadata and cached reconstructions can miss painting or replaced data.
     mask = _reconstruct_layer_dataarray(layer) > 0
     try:
         # Scale and translate alone cannot recover cropped or strided voxel labels.
-        return reindex_voxels_like(mask, reference)
+        mask = reindex_voxels_like(mask, displayed)
     except ValueError as error:
         raise ValueError(
             f"Mask layer {layer.name!r} does not match the grid of its image: {error}"
         ) from error
+    if source is displayed or displayed.xindexes["z"].equals(source.xindexes["z"]):
+        return mask
+    # Registration runs on the source array, whose grid differs from the displayed
+    # one the mask was painted on, such as for oblique data (#646).
+    if TIME_DIM in source.dims:
+        source = source.isel({TIME_DIM: 0}, drop=True)
+    return (
+        resample_like(
+            mask.astype(np.uint8),
+            source,
+            np.eye(4),
+            interpolation="nearest",
+            fill_value=0,
+        )
+        > 0
+    )
+
+
+def _set_layer_dataarray(layer: Layer, data: xr.DataArray) -> None:
+    """Show a VoxelData array in an existing image layer.
+
+    The layer gets the data, position, and metadata that
+    [`plot_napari`][confusius.plotting.plot_napari] would give a new layer, so oblique
+    `data` is resampled onto an axis-aligned grid for display and kept as is in
+    `layer.metadata["source_xarray"]`.
+
+    Parameters
+    ----------
+    layer : napari.layers.Layer
+        Image layer to update in place.
+    data : xarray.DataArray
+        VoxelData array to display.
+    """
+    displayed, kwargs, _ = build_napari_layer_data(data, layer_type="image")[0]
+    # napari's stubs declare `data` read-only on the base layer class.
+    cast("Any", layer).data = np.asarray(displayed)
+    layer.scale = kwargs["scale"]
+    layer.translate = kwargs["translate"]
+    layer.metadata.update(kwargs["metadata"])
 
 
 def _is_registration_source_layer(layer: Layer) -> bool:
@@ -259,7 +304,10 @@ def _is_registration_source_layer(layer: Layer) -> bool:
 
 
 def _get_source_dataarray(layer: Layer) -> xr.DataArray:
-    """Return the stable source DataArray for a napari layer.
+    """Return the DataArray a napari layer was created from.
+
+    Registration and transforms run on this array, not on the copy that oblique data
+    is resampled into for display (#646).
 
     Parameters
     ----------
@@ -269,7 +317,34 @@ def _get_source_dataarray(layer: Layer) -> xr.DataArray:
     Returns
     -------
     xarray.DataArray
-        Original ConfUSIus DataArray when present in `layer.metadata`, otherwise a
+        `layer.metadata["source_xarray"]` when the layer has one, otherwise the
+        displayed DataArray (see `_get_displayed_dataarray`).
+
+    Raises
+    ------
+    TypeError
+        If the layer is backed by a lazy non-NumPy array that the registration
+        panel should ignore.
+    """
+    # A `source_xarray` key holding `None` must not hide the displayed copy.
+    source = layer.metadata.get("source_xarray")
+    if source is not None:
+        return cast("xr.DataArray", source)
+    return _get_displayed_dataarray(layer)
+
+
+def _get_displayed_dataarray(layer: Layer) -> xr.DataArray:
+    """Return the DataArray on the grid a napari layer displays.
+
+    Parameters
+    ----------
+    layer : napari.layers.Layer
+        Napari layer to convert.
+
+    Returns
+    -------
+    xarray.DataArray
+        Displayed ConfUSIus DataArray when present in `layer.metadata`, otherwise a
         cached reconstruction captured before later manual napari transforms mutate the
         layer pose.
 

@@ -15,6 +15,7 @@ from confusius._napari._qt import find_main_window
 from confusius._napari._registration._panel_utils import (
     _get_image_display_kwargs_from_layer,
     _preserve_view,
+    _set_layer_dataarray,
 )
 from confusius._napari._registration._progress import (
     NapariRegistrationProgressPlotterBridge,
@@ -22,6 +23,7 @@ from confusius._napari._registration._progress import (
     NapariRegistrationProgressReporterBridge,
     make_napari_progress_factory,
 )
+from confusius._utils.napari import build_napari_layer_data
 from confusius.plotting.napari import plot_napari
 from confusius.registration import resample_like
 
@@ -100,9 +102,7 @@ def setup_volumewise_progress(
                 )
             else:
                 moving_preview_layer = cast("Image", moving_preview_layer)
-                panel._set_image_layer_data(
-                    moving_preview_layer, np.asarray(moving.data)
-                )
+                _set_layer_dataarray(moving_preview_layer, moving)
                 moving_preview_layer.colormap = moving_display_kwargs["colormap"]
                 moving_preview_layer.gamma = float(
                     moving_display_kwargs.get("gamma", 1.0)
@@ -202,9 +202,18 @@ def update_volumewise_progress_frame(
         return
     if frame_index < 0 or frame_index >= layer.data.shape[time_axis]:
         return
+    # Frames arrive on the grid of the registered recording, which oblique data is
+    # not displayed on (#646).
+    source_frame = layer.metadata["source_xarray"].isel(
+        {TIME_DIM: frame_index}, drop=True
+    )
+    displayed_frame = build_napari_layer_data(
+        source_frame.copy(data=np.broadcast_to(frame_data, source_frame.shape)),
+        layer_type="image",
+    )[0][0]
     slicer: list[int | slice] = [slice(None) for _ in range(layer.data.ndim)]
     slicer[time_axis] = frame_index
-    np.asarray(layer.data)[tuple(slicer)] = frame_data
+    np.asarray(layer.data)[tuple(slicer)] = displayed_frame
     layer.refresh()
 
 
@@ -325,7 +334,7 @@ def create_volume_progress_plotter(
                 )
             else:
                 fixed_preview_layer = cast("Image", fixed_preview_layer)
-                panel._set_image_layer_data(fixed_preview_layer, np.asarray(fixed.data))
+                _set_layer_dataarray(fixed_preview_layer, fixed)
                 fixed_preview_layer.colormap = fixed_display_kwargs["colormap"]
                 fixed_preview_layer.gamma = float(
                     fixed_display_kwargs.get("gamma", 1.0)
@@ -346,9 +355,7 @@ def create_volume_progress_plotter(
                 )
             else:
                 moving_preview_layer = cast("Image", moving_preview_layer)
-                panel._set_image_layer_data(
-                    moving_preview_layer, np.asarray(preview.data)
-                )
+                _set_layer_dataarray(moving_preview_layer, preview)
                 moving_preview_layer.colormap = moving_display_kwargs["colormap"]
                 moving_preview_layer.blending = moving_display_kwargs["blending"]
                 moving_preview_layer.gamma = float(
@@ -405,9 +412,12 @@ def update_progress_layer(panel: RegistrationPanel, arr: object) -> None:
         return
     if not isinstance(arr, np.ndarray):
         return
-    if arr.shape != layer.data.shape:
+    # Iterations arrive on the fixed image's own grid, which oblique data is not
+    # displayed on (#646).
+    source = layer.metadata["source_xarray"]
+    if arr.shape != source.shape:
         return
-    panel._set_image_layer_data(layer, arr)
+    _set_layer_dataarray(layer, source.copy(data=arr))
 
 
 def teardown_volume_progress(panel: RegistrationPanel) -> None:
