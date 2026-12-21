@@ -12,29 +12,33 @@ Current development version for the next ConfUSIus release.
 
 ### :boom: Breaking changes
 
-- [`VolumePlotter`][confusius.plotting.VolumePlotter] no longer accepts
-  `resample_interpolation` / `resample_fill_value` in its constructor. They are
-  per-call keyword arguments of
-  [`add_volume`][confusius.plotting.VolumePlotter.add_volume],
-  [`add_stat_map`][confusius.plotting.VolumePlotter.add_stat_map],
-  [`add_composite`][confusius.plotting.VolumePlotter.add_composite] and
-  [`add_contours`][confusius.plotting.VolumePlotter.add_contours], so a plotter
-  mixing float volumes and integer label maps gives each the fill value and
-  interpolation its dtype needs. `plot_volume`, `plot_stat_map`, `plot_composite`,
-  `plot_contours` and the `fusi.plot.*` wrappers expose the same parameters;
-  `resample_interpolation` now defaults to `"auto"` (`"nearest"` for integer
-  dtype, `"linear"` otherwise) instead of `"linear"`
-  ([#497](https://github.com/confusius-tools/confusius/pull/497)).
+- Resampling settings for oblique data are given per plotting call instead of being
+  stored on the plotter
+  ([#497](https://github.com/confusius-tools/confusius/pull/497)):
+    - [`VolumePlotter`][confusius.plotting.VolumePlotter] no longer accepts
+      `resample_interpolation` and `resample_fill_value`. Pass them to
+      [`add_volume`][confusius.plotting.VolumePlotter.add_volume],
+      [`add_stat_map`][confusius.plotting.VolumePlotter.add_stat_map],
+      [`add_composite`][confusius.plotting.VolumePlotter.add_composite], or
+      [`add_contours`][confusius.plotting.VolumePlotter.add_contours] instead.
+    - The settings given to [`plot_volume`][confusius.plotting.plot_volume],
+      [`plot_stat_map`][confusius.plotting.plot_stat_map],
+      [`plot_composite`][confusius.plotting.plot_composite], or
+      [`plot_contours`][confusius.plotting.plot_contours] no longer carry over to
+      later `add_*` calls on the returned plotter: repeat them in each call that
+      needs them.
+    - `resample_interpolation` defaults to `"auto"` instead of `"linear"`, so
+      integer volumes are resampled with `"nearest"`. Contours keep `"nearest"`.
+    - [`add_contours`][confusius.plotting.VolumePlotter.add_contours] and
+      [`plot_contours`][confusius.plotting.plot_contours] fill voxels outside the
+      mask's field of view with `0` by default instead of the mask's minimum.
 
 ### :bug: Fixes
 
-- [`add_contours`][confusius.plotting.VolumePlotter.add_contours] and
-  [`plot_contours`][confusius.plotting.plot_contours] take their own
-  `resample_interpolation` (default `"nearest"`) and `resample_fill_value`
-  (default `0`) instead of inheriting the plotter's, so an integer label map drawn
-  over a volume plotted with `resample_fill_value=np.nan` no longer raises (or,
-  before [#481](https://github.com/confusius-tools/confusius/pull/481), outlined
-  the field of view as a phantom label)
+- [`add_contours`][confusius.plotting.VolumePlotter.add_contours] no longer raises
+  when an integer mask is drawn over an oblique volume plotted with
+  `resample_fill_value=np.nan`, and no longer outlines the field of view when that
+  fill value is a non-zero number
   ([#497](https://github.com/confusius-tools/confusius/pull/497)).
 
 ## 0.11.0

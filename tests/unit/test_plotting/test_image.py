@@ -1583,6 +1583,29 @@ class TestPerCallResampleSettings:
         assert np.isnan(background_values).sum() > 0  # Float band is transparent.
         npt.assert_array_equal(np.unique(label_values), [3])  # Int band got min=3.
 
+    def test_add_contours_ignores_volume_fill_value(self, matplotlib_pyplot):
+        """`add_contours` does not inherit the fill value given to `plot_volume`.
+
+        Regression test for #482: the NaN fill of the float volume reached the
+        integer mask, which cannot hold NaN, so `add_contours` raised.
+        """
+        affine = _rotated_affine(20)
+        volume = create_voxeldata(
+            np.ones((1, 12, 12)), dims=("k", "j", "i"), voxel_to_world=affine
+        )
+        labels = np.zeros((1, 12, 12), dtype=np.int32)
+        labels[0, 4:8, 4:8] = 7
+        mask = create_voxeldata(labels, dims=("k", "j", "i"), voxel_to_world=affine)
+
+        plotter = plot_volume(
+            volume, slice_mode="z", resample_fill_value=np.nan, show_colorbar=False
+        )
+        plotter.add_contours(mask, colors="red")
+
+        # Only the labelled square is outlined: a leaked fill value would add a
+        # contour around the field of view.
+        assert len(_axes(plotter).ravel()[0].lines) == 1
+
 
 class TestRoiHover:
     """Tests for the ROI hover feature wired into add_volume / add_contours."""

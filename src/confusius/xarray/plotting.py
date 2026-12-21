@@ -592,6 +592,8 @@ class FUSIPlotAccessor:
         fg_color: str | None = None,
         figure: "Figure | None" = None,
         axes: "npt.NDArray[Any] | None" = None,
+        resample_interpolation: Literal["linear", "nearest", "bspline"] = "nearest",
+        resample_fill_value: float = 0,
         **kwargs,
     ) -> "VolumePlotter":
         """Plot mask contours as a grid of 2D slice panels.
@@ -642,6 +644,14 @@ class FUSIPlotAccessor:
         axes : numpy.ndarray, optional
             Existing 2D array of [`matplotlib.axes.Axes`][matplotlib.axes.Axes] to draw
             into. If not provided, new axes are created inside `figure`.
+        resample_interpolation : {"linear", "nearest", "bspline"}, default: "nearest"
+            Interpolation method used when resampling an oblique (non-axis-aligned)
+            mask onto the axis-aligned world grid for display. `"nearest"` keeps
+            labels distinct; the other methods blend them at region boundaries.
+        resample_fill_value : float, default: 0
+            Value assigned to voxels outside the mask's field of view after
+            resampling oblique data. Must be representable in the mask's dtype (see
+            [`resample_volume`][confusius.registration.resample_volume]).
         **kwargs
             Additional keyword arguments passed to
             [`matplotlib.axes.Axes.plot`][matplotlib.axes.Axes.plot].
@@ -678,6 +688,8 @@ class FUSIPlotAccessor:
             fg_color=fg_color,
             figure=figure,
             axes=axes,
+            resample_interpolation=resample_interpolation,
+            resample_fill_value=resample_fill_value,
             **kwargs,
         )
 
