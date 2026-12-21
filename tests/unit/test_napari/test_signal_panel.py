@@ -177,6 +177,35 @@ def test_new_layer_matches_reference_geometry(
     assert viewer.layers.extent.units is not None
 
 
+def test_new_labels_carry_label_templates_only_on_a_matching_grid(
+    viewer, panel, sample_voxeldata_3dt
+):
+    """Labels get the grids they are saved on only when they cover the image's grid."""
+    panel._new_labels_btn.click()
+    # Without an image there is no grid to save the labels on.
+    assert "displayed_xarray" not in viewer.layers[-1].metadata
+
+    components = sample_voxeldata_3dt.rename({"time": "component"})
+    image = viewer.add_image(
+        components.values, metadata={"displayed_xarray": components}
+    )
+    panel._new_labels_btn.click()
+    # The 3D labels do not cover the image's component axis.
+    assert viewer.layers[-1].data.shape == components.shape[1:]
+    assert "displayed_xarray" not in viewer.layers[-1].metadata
+
+    image.metadata["displayed_xarray"] = sample_voxeldata_3dt
+    panel._new_labels_btn.click()
+    for key in ("displayed_xarray", "source_xarray"):
+        template = viewer.layers[-1].metadata[key]
+        assert template.dims == ("k", "j", "i")
+        assert template.dtype == np.int32
+        assert not template.values.any()
+        np.testing.assert_allclose(
+            template.vd.voxel_to_world, sample_voxeldata_3dt.vd.voxel_to_world
+        )
+
+
 @pytest.mark.parametrize("axis", ["time", "component"])
 def test_layer_selection_refreshes_mouse_trace_once(
     viewer, panel, sample_voxeldata_3dt, monkeypatch, qapp, axis

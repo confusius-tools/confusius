@@ -53,7 +53,9 @@ def test_rename_preserves_selected_layer(
         add_layer(
             data,
             name=name,
-            metadata={"displayed_xarray": sample_voxeldata_3dt} if layer_type == "image" else {},
+            metadata={"displayed_xarray": sample_voxeldata_3dt}
+            if layer_type == "image"
+            else {},
         )
         for name in ("first", "selected")
     )
