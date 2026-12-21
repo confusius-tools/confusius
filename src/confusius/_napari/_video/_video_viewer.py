@@ -44,9 +44,9 @@ if TYPE_CHECKING:
 
     import napari
     import napari.layers
+    from daio.video import VideoReader
     from napari._qt.widgets.qt_dims import QtDims
     from napari._qt.widgets.qt_dims_slider import QtPlayButton
-    from napari_video.napari_video import VideoReaderNP
     from qtpy.QtGui import QMouseEvent
 
 
@@ -77,7 +77,7 @@ the canvases over the handle.
 
 
 class _VideoArray:
-    """Lazy `(T, H, W[, C])` array over a `VideoReaderNP` with frame skipping.
+    """Lazy `(T, H, W[, C])` array over a `VideoReader` with frame skipping.
 
     Provides the `shape`, `dtype`, and `__getitem__` interface that napari
     requires for frame-on-demand display.  Logical frame `t` maps to video
@@ -85,18 +85,19 @@ class _VideoArray:
 
     Parameters
     ----------
-    video : VideoReaderNP
+    video : daio.video.VideoReader
         The opened video reader.
     step : int, default: 1
         Show every *step*-th frame (temporal subsampling).
     """
 
-    def __init__(self, video: VideoReaderNP, *, step: int = 1) -> None:
+    def __init__(self, video: VideoReader, *, step: int = 1) -> None:
         self.video = video
         self._step = step
         # Reader metadata avoids seeking back to frame zero on every step change.
-        self._frame_shape = video.frame_shape
-        n_frames = len(range(0, video.number_of_frames, step))
+        self._frame_shape = video.shape[1:]
+        n_frames = len(range(0, video.shape[0], step))
+        self.frame_rate = float(video.stream.guessed_rate)
         self.shape = (n_frames, *self._frame_shape)
         self.dtype = video.dtype
         self.ndim = len(self.shape)
@@ -461,7 +462,7 @@ class VideoViewer:
 
     def add_video(
         self,
-        video: VideoReaderNP,
+        video: VideoReader,
         *,
         name: str,
     ) -> napari.layers.Image:
@@ -469,7 +470,7 @@ class VideoViewer:
 
         Parameters
         ----------
-        video : VideoReaderNP
+        video : daio.video.VideoReader
             The opened video reader. Its frame rate sets the time scale in seconds.
         name : str
             Layer name.
@@ -490,10 +491,10 @@ class VideoViewer:
                 data,
                 name=name,
                 rgb=is_rgb,
-                scale=(_time_scale(video.frame_rate, step), 1.0, 1.0),
+                scale=(_time_scale(data.frame_rate, step), 1.0, 1.0),
                 axis_labels=("time", "y", "x"),
                 units=("s", None, None),
-                metadata={"fps": video.frame_rate, "time_units": "s"},
+                metadata={"fps": data.frame_rate, "time_units": "s"},
             )
         finally:
             self._syncing = False
@@ -564,9 +565,8 @@ class VideoViewer:
             for layer in shown:
                 layer._visible = False
             for layer in self.model.layers:
-                video = layer.data.video
-                layer.data = _VideoArray(video, step=step)
-                layer.scale = (_time_scale(video.frame_rate, step), 1.0, 1.0)  # ty: ignore[invalid-assignment]
+                layer.data = _VideoArray(layer.data.video, step=step)
+                layer.scale = (_time_scale(layer.data.frame_rate, step), 1.0, 1.0)  # ty: ignore[invalid-assignment]
             self.model.dims.set_point(0, current_time)
         finally:
             for layer in shown:

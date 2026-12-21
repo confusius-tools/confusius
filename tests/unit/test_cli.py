@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -161,9 +162,8 @@ class TestRun:
         from confusius._cli import build_parser, run
 
         class _FakeVideo:
-            number_of_frames = 10
-            frame_rate = 30.0
-            frame_shape = (8, 6, 3)
+            shape = (10, 8, 6, 3)
+            stream = SimpleNamespace(guessed_rate=30.0)
             dtype = np.uint8
 
             def __getitem__(self, idx):
@@ -171,7 +171,7 @@ class TestRun:
 
         video_path = tmp_path / "v.mp4"
         video_path.touch()
-        monkeypatch.setattr(panel_module, "VideoReaderNP", lambda p, **kw: _FakeVideo())
+        monkeypatch.setattr(panel_module, "VideoReader", lambda p, **kw: _FakeVideo())
 
         paths = [str(scan_2d_path)] if with_scan else []
         args = build_parser().parse_args([*paths, "--video", str(video_path)])
