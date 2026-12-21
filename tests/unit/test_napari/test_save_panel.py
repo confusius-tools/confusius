@@ -17,7 +17,8 @@ import confusius._napari._data._save_panel as save_module
 from confusius._napari._data._save_panel import SavePanel
 from confusius._napari._signals._panel import SignalPanel
 from confusius.io import load
-from confusius.plotting.napari import plot_napari
+from confusius.plotting.napari import extract_labels_from_layer, plot_napari
+from confusius.xarray import create_voxeldata
 
 
 @pytest.fixture
@@ -30,6 +31,26 @@ def save_panel(viewer):
 def notifications(notification_spy) -> dict[str, list[str]]:
     """Messages the panel reports as napari info and error notifications."""
     return notification_spy(save_module, "info", "error")
+
+
+@pytest.fixture
+def oblique_recording(sample_voxeldata_3d_oblique) -> xr.DataArray:
+    """Oblique recording, displayed resampled onto an axis-aligned grid.
+
+    Returns
+    -------
+    (2, k, j, i) xarray.DataArray
+        Two identical frames of `sample_voxeldata_3d_oblique`, whose values are
+        linear in world coordinates.
+    """
+    volume = sample_voxeldata_3d_oblique
+    return create_voxeldata(
+        np.stack([volume.values, volume.values]),
+        dims=("time", "k", "j", "i"),
+        time=xr.DataArray([0.0, 0.5], dims=("time",), attrs={"units": "s"}),
+        voxel_to_world=volume.vd.voxel_to_world,
+        attrs={"long_name": "Intensity", "units": "a.u."},
+    )
 
 
 def _save(panel: SavePanel, qtbot, path) -> None:
@@ -150,8 +171,8 @@ def test_drawn_labels_are_saved_on_the_image_grid(
             loaded.vd.voxel_to_world, sample_voxeldata_3dt.vd.voxel_to_world
         )
         assert loaded.vd.world_units == "mm"
-        # Only a template carries DataArray attributes.
-        assert ("long_name" in loaded.attrs) is (template is not None)
+        # Labels are not described by the attributes of the image they are drawn on.
+        assert "long_name" not in loaded.attrs
     assert notifications["error"] == []
 
 
@@ -237,3 +258,69 @@ def test_invalid_saves_report_an_error_and_unlock_the_panel(
     assert notifications["info"] == []
     assert not (tmp_path / "out.zarr").exists()
     assert save_panel._save_btn.isEnabled()
+
+
+@pytest.mark.parametrize("source", ["signals_panel", "template_3d", "template_4d"])
+def test_labels_drawn_over_oblique_image_are_saved_on_its_grid(
+    viewer, save_panel, qtbot, tmp_path, oblique_recording, source, notifications
+):
+    """Labels painted on the resampled display grid map back to the image's voxels."""
+    volume = oblique_recording.isel(time=0)
+    image_data = volume if source == "template_3d" else oblique_recording
+    _, [image] = plot_napari(image_data, viewer=viewer)
+    spatial_shape = image.data.shape[-3:]
+    assert spatial_shape != volume.shape
+    if source == "signals_panel":
+        # The layer carries the image's grids itself, so it needs no template.
+        SignalPanel(viewer)._new_labels_btn.click()
+        labels = viewer.layers["Labels (3D)"]
+        save_panel._template_combo.setCurrentIndex(-1)
+    else:
+        labels = viewer.add_labels(np.zeros(spatial_shape, dtype=np.int32))
+        save_panel._template_combo.setCurrentText(image.name)
+    painted = np.zeros(spatial_shape, dtype=np.int32)
+    painted[..., : spatial_shape[-1] // 2] = 3
+    labels.data = painted
+    save_panel._layer_combo.setCurrentText(labels.name)
+
+    _save(save_panel, qtbot, tmp_path / "labels.zarr")
+
+    assert notifications["error"] == []
+    loaded = load(tmp_path / "labels.zarr")
+    assert loaded.dims == ("k", "j", "i")
+    assert np.issubdtype(loaded.dtype, np.integer)
+    assert "long_name" not in loaded.attrs
+    npt.assert_allclose(loaded.vd.voxel_to_world, volume.vd.voxel_to_world)
+    # `extract_labels_from_layer` reads the displayed grid from the layer's own
+    # metadata, which a plain labels layer lacks.
+    displayed = image.metadata["displayed_xarray"]
+    labels.metadata["displayed_xarray"] = displayed.isel(
+        dict.fromkeys(displayed.dims[:-3], 0)
+    )
+    expected = extract_labels_from_layer(labels, volume)
+    npt.assert_array_equal(loaded.values, expected.sum("mask").values)
+    assert set(np.unique(loaded.values)) == {0, 3}
+
+
+def test_image_with_oblique_template_is_saved_on_its_grid(
+    viewer, save_panel, qtbot, tmp_path, oblique_recording, notifications
+):
+    """An image saved with an oblique template is interpolated onto its voxels."""
+    volume = oblique_recording.isel(time=0)
+    _, [image] = plot_napari(volume, viewer=viewer)
+    # An image layer without a DataArray, on the template's displayed grid.
+    copy = viewer.add_image(np.asarray(image.data), name="copy")
+    save_panel._layer_combo.setCurrentText(copy.name)
+    save_panel._template_combo.setCurrentText(image.name)
+
+    _save(save_panel, qtbot, tmp_path / "copy.zarr")
+
+    assert notifications["error"] == []
+    loaded = load(tmp_path / "copy.zarr")
+    npt.assert_allclose(loaded.vd.voxel_to_world, volume.vd.voxel_to_world)
+    assert loaded.attrs["long_name"] == "Intensity"
+    # Linear interpolation reproduces a field linear in world coordinates, away from
+    # the edges where the displayed grid holds fill values.
+    npt.assert_allclose(
+        loaded.values[1:-1, 1:-1, 1:-1], volume.values[1:-1, 1:-1, 1:-1]
+    )

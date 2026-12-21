@@ -510,7 +510,8 @@ class TestPlotNapari:
             show_scale_bar=False,
         )
 
-        # `displayed_xarray` is the canonicalized copy of `labels`, not the original object.
+        # `displayed_xarray` is the canonicalized copy of `labels`, not the original
+        # object.
         xr.testing.assert_identical(layer.metadata["displayed_xarray"], labels)
         viewer.close()
 

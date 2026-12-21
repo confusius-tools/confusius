@@ -117,7 +117,10 @@ class TestWriteLayerWithDataArray:
         # wins over the layer data and state.
         da = get_layer_voxeldata(
             np.zeros(sample_voxeldata_3d.shape),
-            {"scale": [9.0, 9.0, 9.0], "metadata": {"displayed_xarray": sample_voxeldata_3d}},
+            {
+                "scale": [9.0, 9.0, 9.0],
+                "metadata": {"displayed_xarray": sample_voxeldata_3d},
+            },
         )
 
         xr.testing.assert_identical(da, sample_voxeldata_3d)
