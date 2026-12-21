@@ -490,7 +490,10 @@ class QCPanel(QWidget):
         layer_name = layer.name
         # Compute on the array the layer was created from: the displayed copy of
         # oblique data is resampled, which blurs it and pads it with fill values.
-        da = layer.metadata.get("source_xarray", layer.metadata.get("displayed_xarray"))
+        da = layer.metadata.get("source_xarray")
+        if da is None:
+            # A `source_xarray` key holding `None` hid the displayed copy.
+            da = layer.metadata.get("displayed_xarray")
         if da is None:
             show_error(
                 "Selected layer has no DataArray metadata. "

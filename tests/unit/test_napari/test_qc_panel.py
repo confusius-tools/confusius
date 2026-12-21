@@ -176,3 +176,21 @@ def test_oblique_recording_metrics_are_computed_on_its_own_grid(
         source = viewer.layers[f"rec — {name}"].metadata["source_xarray"]
         npt.assert_allclose(source.vd.voxel_to_world, volume.vd.voxel_to_world)
         npt.assert_allclose(source.values, metric(recording).values)
+
+
+def test_compute_falls_back_to_displayed_array_without_source(
+    viewer, qtbot, sample_voxeldata_3dt, errors
+):
+    """A layer whose source array is `None` is computed on the array it displays."""
+    viewer.add_image(
+        sample_voxeldata_3dt.values,
+        name="pwd",
+        metadata={"displayed_xarray": sample_voxeldata_3dt, "source_xarray": None},
+    )
+
+    _compute(QCPanel(viewer), qtbot, tsnr=True)
+
+    assert errors == []
+    npt.assert_allclose(
+        viewer.layers["pwd — tSNR"].data, compute_tsnr(sample_voxeldata_3dt).values
+    )
