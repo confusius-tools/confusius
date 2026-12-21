@@ -2059,7 +2059,9 @@ def _get_displayed_values(data: xr.DataArray) -> np.ndarray:
     numpy.ndarray
         Data of the layer, resampled onto an axis-aligned grid for oblique `data`.
     """
-    _, [layer] = plot_napari(data, viewer=ViewerModel(), layer_type="image")
+    # `plot_napari` is annotated for `napari.Viewer`, a `ViewerModel` with a window.
+    viewer: Any = ViewerModel()
+    _, [layer] = plot_napari(data, viewer=viewer, layer_type="image")
     return np.asarray(layer.data)
 
 
@@ -2156,7 +2158,7 @@ class TestObliqueLayers:
             SignalPanel(viewer)._new_labels_btn.click()
             layer = viewer.layers["Labels (3D)"]
         painted = np.random.default_rng(1).integers(0, 2, size=layer.data.shape)
-        layer.data = painted
+        np.asarray(layer.data)[:] = painted
         registration_panel._moving_mask_combo.setCurrentText(layer.name)
 
         registration_panel._run_btn.click()
@@ -2236,7 +2238,8 @@ class TestObliqueLayers:
         """Iterations emitted on the fixed grid are resampled for display."""
         rng = np.random.default_rng(0)
         fixed = _make_rotated(rng.random((4, 6, 8)))
-        _, [layer] = plot_napari(fixed, viewer=real_viewer, name="fixed")
+        plot_napari(fixed, viewer=real_viewer, name="fixed")
+        layer = real_viewer.layers["fixed"]
         create_volume_progress_plotter(
             real_registration_panel,
             moving_layer=layer,
@@ -2264,7 +2267,8 @@ class TestObliqueLayers:
         """Corrected frames and the final series are resampled for display."""
         rng = np.random.default_rng(0)
         moving = _make_rotated(rng.random((3, 4, 6, 8)), time=np.arange(3.0))
-        _, [moving_layer] = plot_napari(moving, viewer=viewer, name="series")
+        plot_napari(moving, viewer=viewer, name="series")
+        moving_layer = viewer.layers["series"]
         setup_volumewise_progress(
             registration_panel,
             moving_layer=moving_layer,

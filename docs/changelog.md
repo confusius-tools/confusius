@@ -35,6 +35,12 @@ Current development version for the next ConfUSIus release.
   neighboring voxels and the voxels padded around the field of view, and tSNR and CV
   maps were saved on the resampled grid
   ([#655](https://github.com/confusius-tools/confusius/pull/655)).
+- The Registration panel registers oblique layers on their own grid, and applies
+  transforms to it. It used the copy resampled for display, so it registered
+  interpolated volumes with padded edges, and results were saved on the resampled
+  grid. Masks painted over an oblique image are mapped onto its own grid
+  (nearest-neighbor), and masks created from the panel are saved on that grid
+  ([#674](https://github.com/confusius-tools/confusius/pull/674)).
 
 ## 0.11.0
 
