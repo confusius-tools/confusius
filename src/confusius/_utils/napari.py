@@ -481,11 +481,14 @@ def build_labels_layer_metadata(
     display = metadata.get("displayed_xarray")
     if display is None:
         return {}
+    # The key can be present with no source array, so `get` with a default would not
+    # fall back to the displayed one.
+    source = metadata.get("source_xarray")
     templates = {
         key: _make_label_template(data, name)
         for key, data in (
             ("displayed_xarray", display),
-            ("source_xarray", metadata.get("source_xarray", display)),
+            ("source_xarray", display if source is None else source),
         )
     }
     if templates["displayed_xarray"].shape != tuple(shape):

@@ -195,6 +195,8 @@ def test_new_labels_carry_label_templates_only_on_a_matching_grid(
     assert "displayed_xarray" not in viewer.layers[-1].metadata
 
     image.metadata["displayed_xarray"] = sample_voxeldata_3dt
+    # A layer can carry the source key without a source array.
+    image.metadata["source_xarray"] = None
     panel._new_labels_btn.click()
     for key in ("displayed_xarray", "source_xarray"):
         template = viewer.layers[-1].metadata[key]
