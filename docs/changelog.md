@@ -17,8 +17,10 @@ Released 2026-12-21.
 ### :frame_photo: Napari plugin
 
 - The ConfUSIus widget opens again on fresh installs. It failed with an `ImportError`
-  when napari-video 0.3.0 was installed, so ConfUSIus now requires napari-video below
-  0.3 ([#680](https://github.com/confusius-tools/confusius/pull/680)).
+  when napari-video 0.3.0 was installed. The video panel now reads videos with
+  napari-video 0.3, and ConfUSIus no longer installs OpenCV
+  ([#680](https://github.com/confusius-tools/confusius/pull/680),
+  [#682](https://github.com/confusius-tools/confusius/pull/682)).
 
 ## 0.11.0
 
