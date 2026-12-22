@@ -48,6 +48,7 @@ from confusius._napari._registration._panel_progress import (
 from confusius._napari._registration._panel_results import (
     on_volume_registration_finished,
     on_volumewise_registration_finished,
+    with_layer_data,
 )
 from confusius._napari._registration._panel_selection import (
     current_metric,
@@ -1813,7 +1814,7 @@ class RegistrationPanel(QWidget):
             except Exception:  # noqa: BLE001
                 return
 
-            worker = thread_worker(register_volume)(
+            worker = thread_worker(with_layer_data(register_volume))(
                 moving,
                 fixed,
                 fixed_mask=fixed_mask,
@@ -1845,7 +1846,7 @@ class RegistrationPanel(QWidget):
             self._begin_work()
             worker.returned.connect(
                 lambda result: on_volume_registration_finished(
-                    self, volume_payload, result
+                    self, volume_payload, *result
                 )
             )
         else:
@@ -1918,7 +1919,7 @@ class RegistrationPanel(QWidget):
                 ),
             )
 
-            worker = thread_worker(register_volumewise)(
+            worker = thread_worker(with_layer_data(register_volumewise))(
                 moving,
                 reference_time=volumewise_payload["reference_time"],
                 fixed=fixed_dataarray,
@@ -1949,7 +1950,7 @@ class RegistrationPanel(QWidget):
             self._begin_work()
             worker.returned.connect(
                 lambda result: on_volumewise_registration_finished(
-                    self, volumewise_payload, result
+                    self, volumewise_payload, *result
                 )
             )
         worker.errored.connect(lambda exc: on_registration_failed(self, exc))

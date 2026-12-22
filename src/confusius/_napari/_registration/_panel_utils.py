@@ -218,10 +218,60 @@ def _get_mask_dataarray(layer: Layer, image_layer: Layer) -> xr.DataArray:
     Raises
     ------
     ValueError
-        If the mask and the displayed image occupy different grids.
+        If the mask and the displayed image occupy different grids, or if the mask
+        selects no voxel of the image.
     """
     displayed = _get_displayed_dataarray(image_layer)
     source = _get_source_dataarray(image_layer)
+    if TIME_DIM in source.dims:
+        source = source.isel({TIME_DIM: 0}, drop=True)
+    mask = _map_mask_to_source(layer, displayed, source)
+    if not mask.any():
+        # ITK otherwise finds no valid point and returns the initial transform as a
+        # completed registration.
+        raise ValueError(
+            f"Mask layer {layer.name!r} selects no voxel of {image_layer.name!r}."
+        )
+    return mask
+
+
+def _map_mask_to_source(
+    layer: Layer, displayed: xr.DataArray, source: xr.DataArray
+) -> xr.DataArray:
+    """Map a mask layer from the displayed grid of its image to the source grid.
+
+    Parameters
+    ----------
+    layer : napari.layers.Layer
+        Labels layer containing the mask.
+    displayed : xarray.DataArray
+        Array the image layer displays.
+    source : xarray.DataArray
+        Spatial array the image layer was created from.
+
+    Returns
+    -------
+    xarray.DataArray
+        Boolean VoxelData array on the grid of `source`.
+
+    Raises
+    ------
+    ValueError
+        If the mask and the displayed image occupy different grids.
+    """
+    own_source = layer.metadata.get("source_xarray")
+    own_displayed = layer.metadata.get("displayed_xarray")
+    # An unedited mask that is already on the source grid, such as one saved from the
+    # viewer and reloaded, is used as is: mapping its displayed copy back would move
+    # voxels on its border.
+    if (
+        own_source is not None
+        and own_displayed is not None
+        and own_source.shape == source.shape
+        and own_source.xindexes["z"].equals(source.xindexes["z"])
+        and np.array_equal(layer.data, own_displayed.values)
+    ):
+        return own_source > 0
     # Layer metadata and cached reconstructions can miss painting or replaced data.
     mask = _reconstruct_layer_dataarray(layer) > 0
     try:
@@ -235,8 +285,6 @@ def _get_mask_dataarray(layer: Layer, image_layer: Layer) -> xr.DataArray:
         return mask
     # Registration runs on the source array, whose grid differs from the displayed
     # one the mask was painted on, such as for oblique data (#646).
-    if TIME_DIM in source.dims:
-        source = source.isel({TIME_DIM: 0}, drop=True)
     return (
         resample_like(
             mask.astype(np.uint8),
@@ -249,7 +297,9 @@ def _get_mask_dataarray(layer: Layer, image_layer: Layer) -> xr.DataArray:
     )
 
 
-def _set_layer_dataarray(layer: Layer, data: xr.DataArray) -> None:
+def _set_layer_dataarray(
+    layer: Layer, data: xr.DataArray, layer_data: tuple[Any, ...] | None = None
+) -> None:
     """Show a VoxelData array in an existing image layer.
 
     The layer gets the data, position, and metadata that
@@ -263,13 +313,25 @@ def _set_layer_dataarray(layer: Layer, data: xr.DataArray) -> None:
         Image layer to update in place.
     data : xarray.DataArray
         VoxelData array to display.
+    layer_data : tuple, optional
+        Layer data already built from the values of `data` by
+        `build_napari_layer_data`, such as in a worker thread. If not provided, it is
+        built here.
     """
-    displayed, kwargs, _ = build_napari_layer_data(data, layer_type="image")[0]
+    displayed, kwargs, _ = (
+        layer_data or build_napari_layer_data(data, layer_type="image")[0]
+    )
     # napari's stubs declare `data` read-only on the base layer class.
     cast("Any", layer).data = np.asarray(displayed)
     layer.scale = kwargs["scale"]
     layer.translate = kwargs["translate"]
     layer.metadata.update(kwargs["metadata"])
+    if layer_data is not None:
+        # Attributes added to `data` after `layer_data` was built must not be lost.
+        layer.metadata["source_xarray"] = data
+        layer.metadata["displayed_xarray"] = kwargs["metadata"][
+            "displayed_xarray"
+        ].assign_attrs(data.attrs)
 
 
 def _is_registration_source_layer(layer: Layer) -> bool:
