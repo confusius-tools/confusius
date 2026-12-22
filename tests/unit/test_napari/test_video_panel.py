@@ -834,7 +834,7 @@ def test_viewer_controls_act_on_video_viewer_only(viewer, panel, add_video):
 def test_video_canvas_sits_between_main_canvas_and_panel_dock(
     make_napari_viewer, sample_voxeldata_3dt, monkeypatch, tmp_path
 ):
-    from qtpy.QtCore import QEvent, QPoint, QPointF, Qt
+    from qtpy.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
     from qtpy.QtGui import QMouseEvent
     from qtpy.QtWidgets import QApplication
 
@@ -960,11 +960,17 @@ def test_video_canvas_sits_between_main_canvas_and_panel_dock(
                 ),
             )
 
+        # Run the handle's deferred resize by hand: an event-loop pass could also
+        # deliver a late resize of the window.
+        deferred = []
         send_mouse(QEvent.Type.MouseButtonPress)
-        for dx in (20, 40, 60):
-            send_mouse(QEvent.Type.MouseMove, dx)
+        with monkeypatch.context() as patch:
+            patch.setattr(QTimer, "singleShot", lambda _, slot: deferred.append(slot))
+            for dx in (20, 40, 60):
+                send_mouse(QEvent.Type.MouseMove, dx)
         assert splitter.sizes() == [main_width, video_width]
-        relayout()
+        assert len(deferred) == 1
+        deferred[0]()
         assert splitter.sizes() == [main_width + 60, video_width - 60]
         # Releasing the button applies the last move at once.
         send_mouse(QEvent.Type.MouseMove)
