@@ -10,8 +10,17 @@ icon: lucide/history
 
 Current development version for the next ConfUSIus release.
 
+### :wrench: Maintenance
+
+- The test checking that wheel scrolling over a combo box scrolls the napari sidebar
+  no longer fails intermittently when the machine is under load
+  ([#675](https://github.com/confusius-tools/confusius/pull/675)).
+
 ### :frame_photo: Napari plugin
 
+- The video panel reads videos itself and works alongside napari-video 0.3. ConfUSIus
+  no longer installs napari-video or OpenCV, and variable frame rate videos are decoded
+  at the right frame ([#682](https://github.com/confusius-tools/confusius/pull/682)).
 - Saving a Labels layer created by
   [`draw_napari_labels`][confusius.plotting.draw_napari_labels] from the napari
   UI writes the painted integer label map on the background's spatial grid. It wrote

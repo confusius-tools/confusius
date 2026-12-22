@@ -161,7 +161,7 @@ def _style_colorbar(
 
     cbar.ax.yaxis.set_tick_params(color=text_color, labelsize=tick_fontsize)
     plt.setp(cbar.ax.yaxis.get_ticklabels(), color=text_color, fontsize=tick_fontsize)
-    cbar.outline.set_edgecolor(text_color)  # type: ignore
+    cbar.outline.set_edgecolor(text_color)
     if bg_color is not None:
         cbar.ax.set_facecolor(bg_color)
     if label is not None:
