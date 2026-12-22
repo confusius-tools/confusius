@@ -810,6 +810,105 @@ class TestFirstLevelModelReference:
             assert_allclose(z_pose.isel(pose=grid).values, z_single.values)
 
 
+class TestFirstLevelModelSampleMasks:
+    """Tests for `sample_masks` in FirstLevelModel.fit."""
+
+    @pytest.fixture
+    def sample_mask(self, frame_times):
+        """Mask censoring a block of volumes and a few scattered ones."""
+        mask = np.ones(len(frame_times), dtype=bool)
+        mask[[3, 50, 51, 52, 120, 199]] = False
+        return xr.DataArray(mask, dims=("time",), coords={"time": frame_times})
+
+    @pytest.mark.parametrize("noise_model", ["ols", "ar1"])
+    def test_matches_fit_on_manually_sliced_data(
+        self, fusi_data, frame_times, events, sample_mask, noise_model
+    ):
+        """Masking equals fitting the retained volumes and design rows directly, with
+        the design built on every volume so HRF timing is preserved."""
+        model = FirstLevelModel(noise_model=noise_model)
+        model.fit(fusi_data, events=events, sample_masks=sample_mask)
+
+        full_dm = make_first_level_design_matrix(frame_times, events=events)
+        reference = FirstLevelModel(noise_model=noise_model)
+        reference.fit(
+            fusi_data.isel(time=sample_mask),
+            design_matrices=full_dm[sample_mask.values],
+        )
+
+        pd.testing.assert_frame_equal(model.design_matrices_[0], full_dm)
+        for output_type in ("effect", "zscore"):
+            assert_allclose(
+                model.compute_contrast("A - B", output_type=output_type).values,
+                reference.compute_contrast("A - B", output_type=output_type).values,
+                rtol=1e-10,
+            )
+
+    def test_censored_spikes_do_not_affect_betas(self, fusi_data, events, sample_mask):
+        spiked = fusi_data.copy()
+        spiked[~sample_mask.values] = 1e6
+
+        clean = FirstLevelModel(noise_model="ols")
+        clean.fit(fusi_data, events=events, sample_masks=sample_mask)
+        masked = FirstLevelModel(noise_model="ols")
+        masked.fit(spiked, events=events, sample_masks=sample_mask)
+        unmasked = FirstLevelModel(noise_model="ols")
+        unmasked.fit(spiked, events=events)
+
+        effect_clean = clean.compute_contrast("A", output_type="effect").values
+        assert_allclose(
+            masked.compute_contrast("A", output_type="effect").values, effect_clean
+        )
+        assert (
+            np.abs(unmasked.compute_contrast("A", output_type="effect").values).min()
+            > 1e3
+        )
+
+    def test_multi_run_masks_apply_per_run(self, fusi_data, events, sample_mask):
+        all_true = xr.ones_like(sample_mask)
+        model = FirstLevelModel(noise_model="ols", minimize_memory=False)
+        model.fit(
+            [fusi_data, fusi_data], events=events, sample_masks=[sample_mask, all_true]
+        )
+        assert model.results_[0].residuals.shape[0] == int(sample_mask.sum())
+        assert model.results_[1].residuals.shape[0] == len(sample_mask)
+
+    def test_numpy_mask_warns_about_unverified_alignment(
+        self, fusi_data, events, sample_mask
+    ):
+        model = FirstLevelModel(noise_model="ols")
+        with pytest.warns(UserWarning, match="alignment"):
+            model.fit(fusi_data, events=events, sample_masks=sample_mask.values)
+
+    def test_dataarray_mask_with_mismatched_time_raises(
+        self, fusi_data, events, sample_mask, frame_times
+    ):
+        mask = sample_mask.assign_coords(time=frame_times + 1.0)
+        model = FirstLevelModel(noise_model="ols")
+        with pytest.raises(ValueError, match="time coordinates do not match"):
+            model.fit(fusi_data, events=events, sample_masks=mask)
+
+    def test_wrong_length_raises(self, fusi_data, events, sample_mask):
+        model = FirstLevelModel(noise_model="ols")
+        with pytest.raises(ValueError, match=r"sample_masks\[0\] length"):
+            model.fit(fusi_data, events=events, sample_masks=sample_mask.values[:-1])
+
+    def test_wrong_number_of_runs_raises(self, fusi_data, events, sample_mask):
+        model = FirstLevelModel(noise_model="ols")
+        with pytest.raises(ValueError, match="1 sample masks for 2 runs"):
+            model.fit([fusi_data, fusi_data], events=events, sample_masks=sample_mask)
+
+    def test_non_boolean_raises(self, fusi_data, events, sample_mask):
+        model = FirstLevelModel(noise_model="ols")
+        with pytest.raises(ValueError, match="must be boolean"):
+            model.fit(fusi_data, events=events, sample_masks=sample_mask.astype(int))
+
+    def test_all_false_raises(self, fusi_data, events, sample_mask):
+        model = FirstLevelModel(noise_model="ols")
+        with pytest.raises(ValueError, match="censors every volume"):
+            model.fit(fusi_data, events=events, sample_masks=xr.zeros_like(sample_mask))
+
+
 # -----------------------------------------------------------------------------
 # FirstLevelModel: error handling
 # -----------------------------------------------------------------------------
