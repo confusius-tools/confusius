@@ -23,5 +23,9 @@ updates:
       python-dependencies:
         patterns:
           - "*"
+    # `uv-build` is a build requirement and has no entry in `uv.lock`. Dependabot
+    # cannot compare it to a locked version and then drops the whole group update.
+    ignore:
+      - dependency-name: "uv-build"
     labels:
       - dependencies
