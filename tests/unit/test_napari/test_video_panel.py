@@ -847,6 +847,7 @@ def test_video_canvas_sits_between_main_canvas_and_panel_dock(
     widget = ConfUSIusWidget(viewer)
     panel_dock = viewer.window.add_dock_widget(widget, name="ConfUSIus", area="right")
     panel = widget.findChild(VideoPanel)
+    assert panel is not None
 
     window = panel_dock.parentWidget()
     central = window.centralWidget()
@@ -876,6 +877,7 @@ def test_video_canvas_sits_between_main_canvas_and_panel_dock(
     path.touch()
     monkeypatch.setattr(panel_module, "VideoReader", lambda p, **kw: _FakeVideo())
     load_panel = widget.findChild(DataPanel)
+    assert load_panel is not None
     load_panel._path_edit.setText(str(path))
     load_panel._load_btn.click()
     video_viewer = panel._video_viewer

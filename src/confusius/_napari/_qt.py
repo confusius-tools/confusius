@@ -22,7 +22,7 @@ class _NoScrollWheelFilter(QObject):
     surface.
     """
 
-    def eventFilter(self, watched: QObject | None, event: QEvent | None) -> bool:  # type: ignore
+    def eventFilter(self, watched: QObject | None, event: QEvent | None) -> bool:
         """Redirect the watched control's wheel events to its scroll area."""
         if (
             event is not None

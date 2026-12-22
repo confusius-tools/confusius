@@ -84,12 +84,6 @@ dev = [
     "zallery>=0.0.9",
 ]
 
-[tool.uv]
-# PyQt6 6.12 aborts while Qt deletes closed widgets, which kills the napari tests. PyQt6
-# is not a direct dependency, so this only constrains `uv.lock`, not what users install.
-# TODO: remove once the napari tests pass on PyQt6 6.12.
-constraint-dependencies = ["pyqt6<6.12", "pyqt6-qt6<6.12"]
-
 [tool.zallery]
 # Examples gallery in `docs/examples`, built by the zallery package with
 # `uv run zallery`.

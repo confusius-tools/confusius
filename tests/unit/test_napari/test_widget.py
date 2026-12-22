@@ -36,7 +36,9 @@ def test_docked_widget_fills_height_and_groups_video_with_data_io(
     assert video_panel is not None
     data_io = widget._accordion_panels["Data I/O"]
     assert data_io.isAncestorOf(video_panel)
-    assert widget.findChild(DataPanel).video_panel is video_panel
+    data_panel = widget.findChild(DataPanel)
+    assert data_panel is not None
+    assert data_panel.video_panel is video_panel
     assert [group.title() for group in data_io.findChildren(QGroupBox)] == [
         "Load Data",
         "Layer Export",
@@ -57,7 +59,9 @@ def test_data_tour_highlights_video_reopen_buttons(make_napari_viewer):
     try:
         steps = {step.title: step for step in tour._steps}
         load_step = steps["Load Data"]
-        assert load_step.target() is widget.findChild(DataPanel)._file_group
+        data_panel = widget.findChild(DataPanel)
+        assert data_panel is not None
+        assert load_step.target() is data_panel._file_group
         assert "fUSI" in load_step.body
         assert "videos" in load_step.body
 
@@ -66,6 +70,7 @@ def test_data_tour_highlights_video_reopen_buttons(make_napari_viewer):
         assert video_step.spotlight_rect is not None
         video_step.pre_action()
         panel = widget.findChild(VideoPanel)
+        assert panel is not None
         assert video_step.target() is panel
         buttons = (panel._show_viewer_btn, panel._show_layer_list_btn)
         rects = [
