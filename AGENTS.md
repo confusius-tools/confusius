@@ -105,8 +105,9 @@ here only when zallery has none for it. The site uses the stylesheet and the
 mkdocstrings templates that a gallery build writes, so it does not build before the
 gallery has been built once (`just docs` does both).
 
-Use the `/release NEW_VERSION` skill (`.claude/skills/release/SKILL.md`) for the full
-release process (version bumps, changelog, tag, push, announcements).
+Releases go through the `/release <prepare|publish|post-bump> <version>` skill
+(`.claude/skills/release/SKILL.md`): version bumps, changelog, tag, push, announcements.
+Only the user can start it.
 
 ## Code Architecture
 
@@ -229,7 +230,7 @@ Commit messages follow [Commitizen](https://commitizen.github.io/cz-cli/):
 <body>
 ```
 
-Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `chore`.
+Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `ci`, `chore`.
 
 Scope: the module or area touched, e.g. `io`, `nifti`, `xarray`, `registration`,
 `plotting`, `napari`, `datasets`, `docs`, `ci`, `deps`, `tests`.

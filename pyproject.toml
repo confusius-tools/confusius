@@ -63,7 +63,7 @@ confusius = "confusius._cli:main"
 confusius = "confusius._napari:napari.yaml"
 
 [build-system]
-requires = ["uv-build>=0.9.5,<0.12.0"]
+requires = ["uv-build>=0.9.5,<0.15.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
@@ -75,7 +75,7 @@ dev = [
     "pytest-cov>=6.0.0",
     "pytest-mpl>=0.19.0",
     "ruff>=0.17.4",
-    "ty>=0.0.100,<0.1.0",
+    "ty>=1.5.0",
     "mike @ git+https://github.com/squidfunk/mike.git",
     "zensical>=0.0.67",
     "mkdocstrings[python]>=1.0.4",
@@ -83,6 +83,12 @@ dev = [
     "nilearn>=0.14.1",
     "zallery>=0.0.9",
 ]
+
+[tool.uv]
+# PyQt6 6.12 aborts while Qt deletes closed widgets, which kills the napari tests. PyQt6
+# is not a direct dependency, so this only constrains `uv.lock`, not what users install.
+# TODO: remove once the napari tests pass on PyQt6 6.12.
+constraint-dependencies = ["pyqt6<6.12", "pyqt6-qt6<6.12"]
 
 [tool.zallery]
 # Examples gallery in `docs/examples`, built by the zallery package with

@@ -10,6 +10,12 @@ icon: lucide/history
 
 Current development version for the next ConfUSIus release.
 
+### :wrench: Maintenance
+
+- The test checking that wheel scrolling over a combo box scrolls the napari sidebar
+  no longer fails intermittently when the machine is under load
+  ([#675](https://github.com/confusius-tools/confusius/pull/675)).
+
 ### :frame_photo: Napari plugin
 
 - The video panel reads videos itself and works alongside napari-video 0.3. ConfUSIus

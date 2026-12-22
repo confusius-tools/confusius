@@ -12,16 +12,3 @@ updates:
     labels:
       - dependencies
       - infrastructure
-  # CI installs from `uv.lock`, so a breaking upstream release only shows up when the
-  # lock is refreshed. One grouped pull request keeps the lock close to what a fresh
-  # install resolves.
-  - package-ecosystem: uv
-    directory: "/"
-    schedule:
-      interval: "daily"
-    groups:
-      python-dependencies:
-        patterns:
-          - "*"
-    labels:
-      - dependencies
