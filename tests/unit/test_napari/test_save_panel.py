@@ -153,6 +153,8 @@ def test_drawn_labels_are_saved_on_the_image_grid(
     painted[1, 2, 3] = 7
     labels.data = painted
     save_panel._layer_combo.setCurrentText(labels.name)
+    # A template without a source array lends the grid it displays.
+    image_3d.metadata["source_xarray"] = None
 
     # A 4D template lends its spatial grid, a 3D one its whole grid, and without a
     # template the grid is rebuilt from the layer scale and translate.
