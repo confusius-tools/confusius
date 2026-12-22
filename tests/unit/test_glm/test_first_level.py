@@ -660,8 +660,8 @@ class TestFirstLevelModelReference:
         model = FirstLevelModel(noise_model=noise_model)
         model.fit(fusi_data, events=events)
         design = model.design_matrices_[0]
-        a = (design.columns == "A").astype(float)
-        b = (design.columns == "B").astype(float)
+        a = np.asarray(design.columns == "A", dtype=float)
+        b = np.asarray(design.columns == "B", dtype=float)
         contrast = a - b if stat_type == "t" else np.stack([a + b, a - b])
 
         labels, results = _fit_with_nilearn(

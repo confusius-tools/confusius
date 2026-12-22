@@ -1486,10 +1486,10 @@ class RegistrationPanel(QWidget):
         kwargs: dict[str, Any] = {}
         if any(u is not None for u in units):
             kwargs["units"] = units
-        # `add_labels` exists at runtime, but napari injects it dynamically onto
-        # `ViewerModel`, so ty does not see it on `napari.Viewer`.
-        self.viewer.add_labels(  # ty: ignore[missing-attribute]
-            np.zeros(spatial.shape, dtype=np.int32),
+        # napari injects `add_labels` onto `ViewerModel` as a plain function, so ty
+        # reads the first argument as `self`.
+        self.viewer.add_labels(
+            np.zeros(spatial.shape, dtype=np.int32),  # ty: ignore[invalid-argument-type]
             name=name,
             scale=scale,
             translate=translate,

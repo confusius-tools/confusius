@@ -10,8 +10,17 @@ icon: lucide/history
 
 Current development version for the next ConfUSIus release.
 
+### :wrench: Maintenance
+
+- The test checking that wheel scrolling over a combo box scrolls the napari sidebar
+  no longer fails intermittently when the machine is under load
+  ([#675](https://github.com/confusius-tools/confusius/pull/675)).
+
 ### :frame_photo: Napari plugin
 
+- The video panel reads videos itself and works alongside napari-video 0.3. ConfUSIus
+  no longer installs napari-video or OpenCV, and variable frame rate videos are decoded
+  at the right frame ([#682](https://github.com/confusius-tools/confusius/pull/682)).
 - **Breaking:** napari layers created by ConfUSIus keep the DataArray they display in
   `layer.metadata["displayed_xarray"]` instead of `layer.metadata["xarray"]`. Scripts
   reading `layer.metadata["xarray"]` must be updated. `layer.metadata["source_xarray"]`,

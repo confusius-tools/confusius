@@ -741,8 +741,10 @@ class SignalPanel(QWidget):
             # napari's default point size is 10 world-units, which is enormous for
             # mm-scale data.
             kwargs["size"] = 2.0
-        self._viewer.add_points(  # type: ignore
-            np.empty((0, ndim)),
+        # napari injects `add_points` onto `ViewerModel` as a plain function, so ty
+        # reads the first argument as `self`.
+        self._viewer.add_points(
+            np.empty((0, ndim)),  # ty: ignore[invalid-argument-type]
             name="Points (3D)",
             ndim=ndim,
             projection_mode="rescale_linear",
@@ -763,8 +765,8 @@ class SignalPanel(QWidget):
         name = "Labels (3D)"
         info = self._spatial_info()
         shape, kwargs, metadata = info if info is not None else ((64, 64, 64), {}, {})
-        self._viewer.add_labels(  # type: ignore
-            np.zeros(shape, dtype=np.int32),
+        self._viewer.add_labels(
+            np.zeros(shape, dtype=np.int32),  # ty: ignore[invalid-argument-type]
             name=name,
             metadata=build_labels_layer_metadata(metadata, name, shape),
             **kwargs,
