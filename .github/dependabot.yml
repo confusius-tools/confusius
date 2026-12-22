@@ -19,6 +19,9 @@ updates:
     directory: "/"
     schedule:
       interval: "daily"
+    # Refresh the lock within the ranges of `pyproject.toml`. The default strategy
+    # also widens those ranges, which lifts caps set on purpose.
+    versioning-strategy: lockfile-only
     groups:
       python-dependencies:
         patterns:
