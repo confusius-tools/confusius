@@ -1,0 +1,44 @@
+name: Lock file update
+
+on:
+  schedule:
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      # CI installs from `uv.lock`, so it only tests the versions a fresh install
+      # resolves once the lock is refreshed. `--upgrade` stays within the ranges of
+      # `pyproject.toml` and also moves transitive dependencies.
+      - name: Upgrade the lock file
+        run: |
+          {
+            echo "Refresh \`uv.lock\` to the newest versions \`pyproject.toml\` allows."
+            echo
+            echo '```'
+            uv lock --upgrade 2>&1 | grep -E '^(Updated|Added|Removed) ' || true
+            echo '```'
+          } > "$RUNNER_TEMP/body.md"
+
+      - name: Create Pull Request
+        uses: peter-evans/create-pull-request@v8
+        with:
+          base: main
+          branch: update/uv-lock
+          title: "chore(deps): refresh uv.lock"
+          commit-message: "chore(deps): refresh uv.lock"
+          body-path: ${{ runner.temp }}/body.md
+          labels: dependencies
