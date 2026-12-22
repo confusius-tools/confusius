@@ -687,7 +687,6 @@ dependencies = [
     { name = "llvmlite", version = "0.48.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.14' and platform_machine != 'x86_64') or (python_full_version >= '3.14' and sys_platform != 'darwin')" },
     { name = "matplotlib" },
     { name = "napari", extra = ["all"] },
-    { name = "napari-video" },
     { name = "nibabel" },
     { name = "numba", version = "0.66.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.14' and platform_machine != 'x86_64') or (python_full_version >= '3.14' and sys_platform != 'darwin')" },
     { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
@@ -740,7 +739,6 @@ requires-dist = [
     { name = "llvmlite", marker = "(python_full_version >= '3.14' and platform_machine != 'x86_64') or (python_full_version >= '3.14' and sys_platform != 'darwin')", specifier = ">=0.46" },
     { name = "matplotlib", specifier = ">=3.11.0" },
     { name = "napari", extras = ["all"], specifier = ">=0.9.0" },
-    { name = "napari-video", specifier = ">=0.3.0" },
     { name = "nibabel", specifier = ">=5.0.0" },
     { name = "numba", marker = "(python_full_version >= '3.14' and platform_machine != 'x86_64') or (python_full_version >= '3.14' and sys_platform != 'darwin')", specifier = ">=0.64" },
     { name = "numpy", specifier = ">=2.3.4" },
@@ -2642,18 +2640,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/a7/90/802f8288d16c1513b908d644779e733461a53b6c1a2c7561f1464c9f1516/napari_svg-0.2.1.tar.gz", hash = "sha256:031f13b34b0948afbdcb11eb00728fe32ef7e4e3aa3905f923001d6871a08ad9", size = 17533, upload-time = "2025-01-14T07:26:30.657Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d0/ae/0eeb22806c4157a9199f65a93374e5ff5c4d2cc1411b5d25053bcd9e6b91/napari_svg-0.2.1-py3-none-any.whl", hash = "sha256:9eaa54fbbf9bfd5078b67b7d1edc9eccfd872dab89fd586374909fef4ed89a49", size = 16458, upload-time = "2025-01-14T07:26:29.328Z" },
-]
-
-[[package]]
-name = "napari-video"
-version = "0.3.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "daio" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/71/49/0e57a5bd9047833d0f9c42d110f3fe72eb106c15809d576f755fafb40254/napari_video-0.3.0.tar.gz", hash = "sha256:6e540387d66545c41c000a6494b95cfe81af610a539ba1c6320b864e3a7bdd50", size = 2511, upload-time = "2026-12-11T18:47:34.557Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/d1/db/36c6edf2f5c9563dc77d5c3aa049e8c231ecd35ab5b9fbdd8acf08c8165e/napari_video-0.3.0-py3-none-any.whl", hash = "sha256:23d266aba2661a44b9eb8be8993d07379d62012ad16cd8eff6ef060e4d794528", size = 3631, upload-time = "2026-12-11T18:47:33.661Z" },
 ]
 
 [[package]]
