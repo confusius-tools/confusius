@@ -41,6 +41,9 @@ Current development version for the next ConfUSIus release.
   grid. Masks painted over an oblique image are mapped onto its own grid
   (nearest-neighbor), and masks created from the panel are saved on that grid
   ([#674](https://github.com/confusius-tools/confusius/pull/674)).
+- The Registration panel reports an error when a registration mask selects no voxel
+  of its image. The run used to return the initial transform as a completed
+  registration ([#674](https://github.com/confusius-tools/confusius/pull/674)).
 
 ## 0.11.1
 
