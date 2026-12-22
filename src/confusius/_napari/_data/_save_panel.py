@@ -233,7 +233,9 @@ class SavePanel(QWidget):
             # resampled when the template is oblique: map it back onto the grid
             # the template was created from.
             display: xr.DataArray = template_layer.metadata["displayed_xarray"]
-            source: xr.DataArray = template_layer.metadata.get("source_xarray", display)
+            source: xr.DataArray | None = template_layer.metadata.get("source_xarray")
+            if source is None:
+                source = display
             layer_shape = layer.data.shape
             if layer_shape != display.shape[len(display.shape) - len(layer_shape) :]:
                 show_error(

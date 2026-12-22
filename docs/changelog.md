@@ -6,7 +6,7 @@ icon: lucide/history
 
 # Changelog
 
-## 0.11.1.dev0
+## 0.11.2.dev0
 
 Current development version for the next ConfUSIus release.
 
@@ -41,6 +41,16 @@ Current development version for the next ConfUSIus release.
   grid. Masks painted over an oblique image are mapped onto its own grid
   (nearest-neighbor), and masks created from the panel are saved on that grid
   ([#674](https://github.com/confusius-tools/confusius/pull/674)).
+
+## 0.11.1
+
+Released 2026-12-21.
+
+### :frame_photo: Napari plugin
+
+- The ConfUSIus widget opens again on fresh installs. It failed with an `ImportError`
+  when napari-video 0.3.0 was installed, so ConfUSIus now requires napari-video below
+  0.3 ([#680](https://github.com/confusius-tools/confusius/pull/680)).
 
 ## 0.11.0
 
