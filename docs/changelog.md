@@ -23,8 +23,8 @@ Current development version for the next ConfUSIus release.
   at the right frame ([#682](https://github.com/confusius-tools/confusius/pull/682)).
 - Closing the guided tour no longer risks crashing napari with PyQt6 6.12
   ([#696](https://github.com/confusius-tools/confusius/pull/696)).
-- The test checking the layout of the video canvas no longer fails intermittently on
-  macOS ([#697](https://github.com/confusius-tools/confusius/pull/697)).
+- The test checking the layout of the video canvas is skipped on macOS, where it
+  failed intermittently ([#697](https://github.com/confusius-tools/confusius/pull/697)).
 
 ## 0.11.1
 

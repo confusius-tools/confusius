@@ -8,6 +8,7 @@ See https://napari.org/dev/plugins/testing_and_publishing/test.html
 
 from __future__ import annotations
 
+import sys
 import time
 from contextlib import nullcontext
 from types import SimpleNamespace
@@ -831,10 +832,19 @@ def test_viewer_controls_act_on_video_viewer_only(viewer, panel, add_video):
     assert viewer.canvas.grid.enabled == main_grid
 
 
+# The test lays out a hidden 1600 x 900 window by hand. macOS is the only platform where
+# the tests use a real window server, and the CI runners' screen is smaller than that
+# window: macOS then shrinks the window at an unpredictable time, which squeezes the
+# docks and fails the test at random. The layout code under test is plain Qt and is
+# still covered on Linux and Windows.
+@pytest.mark.skipif(
+    sys.platform == "darwin",
+    reason="macOS shrinks the hidden test window to its screen at random times.",
+)
 def test_video_canvas_sits_between_main_canvas_and_panel_dock(
     make_napari_viewer, sample_voxeldata_3dt, monkeypatch, tmp_path
 ):
-    from qtpy.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
+    from qtpy.QtCore import QEvent, QPoint, QPointF, Qt
     from qtpy.QtGui import QMouseEvent
     from qtpy.QtWidgets import QApplication
 
@@ -853,16 +863,13 @@ def test_video_canvas_sits_between_main_canvas_and_panel_dock(
     central = window.centralWidget()
     main_canvas = viewer.window._qt_viewer
 
-    def relayout(flush: bool = True) -> None:
+    def relayout() -> None:
         # The window stays hidden, so Qt holds back its resize events and the
         # layout does not follow a resize by itself; on macOS, pending window
         # events can even undo a first resize back to Qt's default 640 x 480.
         # Flush them, then lay the window out at 1600 x 900 explicitly, down to
-        # the splitter that holds the two canvases. Do not flush right after
-        # resizing a dock or the splitter: a late shrink of the window would undo
-        # that resize, and growing the window back does not restore it.
-        if flush:
-            QApplication.processEvents()
+        # the splitter that holds the two canvases.
+        QApplication.processEvents()
         window.resize(1600, 900)
         for widget in (window, central):
             widget.layout().invalidate()
@@ -925,21 +932,20 @@ def test_video_canvas_sits_between_main_canvas_and_panel_dock(
         # only: the main canvas takes the difference, the panel is untouched.
         main_width, video_width = splitter.sizes()
         splitter.setSizes([main_width + 60, video_width - 60])
-        relayout(flush=False)
+        relayout()
         assert video_canvas.width() == video_width - 60
         assert main_canvas.width() == main_width + 60
         assert panel_dock.width() == pytest.approx(panel_width, abs=4)
         # Dragging the panel's separator resizes the panel only: again the main
         # canvas takes the difference, and the video canvas keeps its width.
         window.resizeDocks([panel_dock], [panel_width + 40], Qt.Orientation.Horizontal)
-        relayout(flush=False)
+        relayout()
         assert panel_dock.width() == pytest.approx(panel_width + 40, abs=4)
         assert video_canvas.width() == video_width - 60
         assert main_canvas.width() < main_width + 60
         window.resizeDocks([panel_dock], [panel_width], Qt.Orientation.Horizontal)
-        relayout()
         splitter.setSizes([main_width, video_width])
-        relayout(flush=False)
+        relayout()
 
         # A fast drag delivers a burst of mouse moves between two event-loop
         # passes. Resizing both GL canvases on each one would lag behind the
@@ -960,17 +966,11 @@ def test_video_canvas_sits_between_main_canvas_and_panel_dock(
                 ),
             )
 
-        # Run the handle's deferred resize by hand: an event-loop pass could also
-        # deliver a late resize of the window.
-        deferred = []
         send_mouse(QEvent.Type.MouseButtonPress)
-        with monkeypatch.context() as patch:
-            patch.setattr(QTimer, "singleShot", lambda _, slot: deferred.append(slot))
-            for dx in (20, 40, 60):
-                send_mouse(QEvent.Type.MouseMove, dx)
+        for dx in (20, 40, 60):
+            send_mouse(QEvent.Type.MouseMove, dx)
         assert splitter.sizes() == [main_width, video_width]
-        assert len(deferred) == 1
-        deferred[0]()
+        relayout()
         assert splitter.sizes() == [main_width + 60, video_width - 60]
         # Releasing the button applies the last move at once.
         send_mouse(QEvent.Type.MouseMove)
@@ -979,10 +979,10 @@ def test_video_canvas_sits_between_main_canvas_and_panel_dock(
 
         # A user can widen the shared column and shrink it back again.
         window.resizeDocks([layer_dock], [layer_width + 150], Qt.Orientation.Horizontal)
-        relayout(flush=False)
+        relayout()
         assert layer_dock.width() > layer_width
         window.resizeDocks([layer_dock], [layer_width], Qt.Orientation.Horizontal)
-        relayout(flush=False)
+        relayout()
         assert layer_dock.width() == pytest.approx(layer_width, abs=4)
         assert controls_dock.width() == layer_dock.width()
 
