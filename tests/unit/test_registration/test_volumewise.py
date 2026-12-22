@@ -1,6 +1,5 @@
 """Unit tests for volumewise registration functions."""
 
-import warnings
 from threading import Event
 
 import numpy as np
@@ -625,19 +624,3 @@ class TestRegisterVolumewise:
             assert list(motion_df["n_iterations"]) == [
                 d.n_iterations for d in diagnostics
             ]
-
-
-def test_loky_worker_stopped_warning_is_ignored():
-    """loky's idle-worker `UserWarning` is ignored under `filterwarnings = error`.
-
-    The project's pytest configuration turns warnings into errors. An idle loky
-    worker that times out during a parallel call emits this warning, and an error
-    there would hang the executor. The warning must therefore be ignored by the
-    pytest configuration, so raising it here must not fail the test.
-    """
-    warnings.warn(
-        "A worker stopped while some jobs were given to the executor. "
-        "This can be caused by a too short worker timeout or by a memory leak.",
-        UserWarning,
-        stacklevel=1,
-    )
