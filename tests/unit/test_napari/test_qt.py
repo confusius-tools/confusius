@@ -49,8 +49,10 @@ def test_wheel_over_combo_box_scrolls_area_instead_of_changing_value(qtbot):
     assert vbar.maximum() > 0  # sanity: there is actually something to scroll
     before_index, before_scroll = combo.currentIndex(), vbar.value()
 
+    # `sendEvent` is synchronous, so assert right away. Processing events here
+    # used to make this test flaky: when the window activation was still pending,
+    # it gave focus to the combo box and the scroll area scrolled back to it.
     QApplication.sendEvent(combo, _wheel_event())
-    QApplication.processEvents()
 
     assert combo.currentIndex() == before_index
     assert vbar.value() != before_scroll

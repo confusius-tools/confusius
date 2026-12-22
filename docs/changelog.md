@@ -10,6 +10,12 @@ icon: lucide/history
 
 Current development version for the next ConfUSIus release.
 
+### :wrench: Maintenance
+
+- The test checking that wheel scrolling over a combo box scrolls the napari sidebar
+  no longer fails intermittently when the machine is under load
+  ([#675](https://github.com/confusius-tools/confusius/pull/675)).
+
 ## 0.11.1
 
 Released 2026-12-21.
