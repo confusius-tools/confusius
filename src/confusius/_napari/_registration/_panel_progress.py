@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import xarray as xr
@@ -23,7 +23,6 @@ from confusius._napari._registration._progress import (
     NapariRegistrationProgressReporterBridge,
     make_napari_progress_factory,
 )
-from confusius._utils.napari import build_napari_layer_data
 from confusius.plotting.napari import plot_napari
 from confusius.registration import resample_like
 
@@ -148,6 +147,9 @@ def setup_volumewise_progress(
     return NapariRegistrationProgressReporter(
         bridge,
         n_frames=panel._volumewise_progress_total,
+        # Converting frames for display on the GUI thread froze the viewer on
+        # oblique data.
+        emit_displayed_frames=True,
     )
 
 
@@ -187,7 +189,7 @@ def update_volumewise_progress_frame(
     frame_index : int
         Time index of the completed frame.
     frame_data : object
-        Registered frame data emitted by the worker.
+        Registered frame emitted by the worker, as the layer displays it.
 
     Returns
     -------
@@ -202,18 +204,12 @@ def update_volumewise_progress_frame(
         return
     if frame_index < 0 or frame_index >= layer.data.shape[time_axis]:
         return
-    # Frames arrive on the grid of the registered recording, which oblique data is
-    # not displayed on (#646).
-    source_frame = layer.metadata["source_xarray"].isel(
-        {TIME_DIM: frame_index}, drop=True
-    )
-    displayed_frame = build_napari_layer_data(
-        source_frame.copy(data=np.broadcast_to(frame_data, source_frame.shape)),
-        layer_type="image",
-    )[0][0]
     slicer: list[int | slice] = [slice(None) for _ in range(layer.data.ndim)]
     slicer[time_axis] = frame_index
-    np.asarray(layer.data)[tuple(slicer)] = displayed_frame
+    displayed_frame = np.asarray(layer.data)[tuple(slicer)]
+    if frame_data.shape != displayed_frame.shape:
+        return
+    displayed_frame[...] = frame_data
     layer.refresh()
 
 
@@ -389,7 +385,15 @@ def create_volume_progress_plotter(
     if plotter is not None:
         plotter.reset()
         bridge.metric_updated.connect(plotter.add_metric)
-    return make_napari_progress_factory(bridge)
+    # Previews are resampled by the worker straight onto the grid the layer displays:
+    # converting them for display on the GUI thread froze the viewer on oblique data.
+    displayed = layer.metadata["displayed_xarray"]
+    displays_fixed_grid = displayed.shape == fixed.shape and np.allclose(
+        displayed.vd.voxel_to_world, fixed.vd.voxel_to_world
+    )
+    return make_napari_progress_factory(
+        bridge, display_reference=None if displays_fixed_grid else displayed
+    )
 
 
 def update_progress_layer(panel: RegistrationPanel, arr: object) -> None:
@@ -400,7 +404,8 @@ def update_progress_layer(panel: RegistrationPanel, arr: object) -> None:
     panel : RegistrationPanel
         Registration panel whose between-scan preview layer is updated.
     arr : object
-        Intermediate resampled array emitted by the worker.
+        Intermediate resampled array emitted by the worker, on the grid the layer
+        displays.
 
     Returns
     -------
@@ -412,12 +417,10 @@ def update_progress_layer(panel: RegistrationPanel, arr: object) -> None:
         return
     if not isinstance(arr, np.ndarray):
         return
-    # Iterations arrive on the fixed image's own grid, which oblique data is not
-    # displayed on (#646).
-    source = layer.metadata["source_xarray"]
-    if arr.shape != source.shape:
+    if arr.shape != layer.data.shape:
         return
-    _set_layer_dataarray(layer, source.copy(data=arr))
+    # napari's stubs declare `data` read-only on the base layer class.
+    cast("Any", layer).data = arr
 
 
 def teardown_volume_progress(panel: RegistrationPanel) -> None:

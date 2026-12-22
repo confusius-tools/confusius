@@ -34,6 +34,7 @@ from confusius._napari._signals._panel import SignalPanel
 from confusius.plotting import draw_napari_labels, plot_napari
 from confusius.registration import (
     RegistrationDiagnostics,
+    register_volume,
     resample_like,
     resample_volume,
 )
@@ -2232,58 +2233,105 @@ class TestObliqueLayers:
             np.asarray(result_layer.data), _get_displayed_values(registered)
         )
 
-    def test_progress_layer_shows_source_grid_iterations(
+    def test_progress_layer_shows_display_grid_iterations(
         self, real_viewer, real_registration_panel
     ):
-        """Iterations emitted on the fixed grid are resampled for display."""
-        rng = np.random.default_rng(0)
-        fixed = _make_rotated(rng.random((4, 6, 8)))
+        """Iterations are emitted on the display grid and assigned as they are.
+
+        The optimizer barely moves from the initial transform, so every iteration
+        is the moving scan resampled through that transform onto the display grid.
+        """
+        k, j, i = np.mgrid[:6, :24, :24]
+        blob = np.exp(
+            -((k - 2.5) ** 2 / 4.0 + (j - 11.5) ** 2 / 18.0 + (i - 11.0) ** 2 / 18.0)
+        )
+        fixed = _make_rotated(blob.astype(np.float32))
+        moving = fixed.copy(data=np.roll(fixed.values, 1, axis=-1))
         plot_napari(fixed, viewer=real_viewer, name="fixed")
         layer = real_viewer.layers["fixed"]
-        create_volume_progress_plotter(
+        initial_transform = np.eye(4)
+        initial_transform[2, 3] = 0.1
+        progress_plotter = create_volume_progress_plotter(
             real_registration_panel,
             moving_layer=layer,
             fixed_layer=layer,
-            moving=fixed,
+            moving=moving,
             fixed=fixed,
             layer_name="Registered (rigid)",
+            initial_transform=initial_transform,
         )
-        iteration = rng.random(fixed.shape)
-
-        update_progress_layer(real_registration_panel, iteration)
-
         progress_layer = real_viewer.layers["Registered (rigid)"]
-        np.testing.assert_allclose(
-            np.asarray(progress_layer.data),
-            _get_displayed_values(fixed.copy(data=iteration)),
-        )
-        np.testing.assert_array_equal(
-            progress_layer.metadata["source_xarray"].values, iteration
+        display_grid = progress_layer.metadata["displayed_xarray"]
+        scale, translate = progress_layer.scale.copy(), progress_layer.translate.copy()
+        metadata = dict(progress_layer.metadata)
+        iterations = []
+        real_registration_panel._progress_bridge.iterated.connect(iterations.append)
+
+        register_volume(
+            moving,
+            fixed,
+            transform_type="translation",
+            initialization=initial_transform,
+            learning_rate=1e-9,
+            number_of_iterations=2,
+            use_multi_resolution=False,
+            fill_value=-1.0,
+            show_progress=True,
+            progress_plotter=progress_plotter,
         )
 
-    def test_volumewise_layers_show_source_grid_frames(
+        expected = resample_like(
+            moving, display_grid, initial_transform, "linear", fill_value=-1.0
+        ).values
+        assert expected.shape == display_grid.shape != fixed.shape
+        # The display grid extends past the moving scan, where it shows the fill.
+        assert (expected == -1.0).any()
+        assert len(iterations) > 0
+        for iteration in iterations:
+            np.testing.assert_allclose(iteration, expected, atol=1e-5)
+        # The slot assigned the last iteration without converting it again.
+        assert progress_layer.data is iterations[-1]
+        np.testing.assert_array_equal(progress_layer.scale, scale)
+        np.testing.assert_array_equal(progress_layer.translate, translate)
+        assert progress_layer.metadata.keys() == metadata.keys()
+        assert all(progress_layer.metadata[key] is metadata[key] for key in metadata)
+
+    def test_volumewise_layers_show_display_grid_frames(
         self, viewer, registration_panel
     ):
-        """Corrected frames and the final series are resampled for display."""
+        """Frames are emitted as displayed; the final series is resampled once."""
         rng = np.random.default_rng(0)
         moving = _make_rotated(rng.random((3, 4, 6, 8)), time=np.arange(3.0))
         plot_napari(moving, viewer=viewer, name="series")
         moving_layer = viewer.layers["series"]
-        setup_volumewise_progress(
+        reporter = setup_volumewise_progress(
             registration_panel,
             moving_layer=moving_layer,
             moving=moving,
             layer_name="Motion corrected",
         )
         layer = viewer.layers["Motion corrected"]
-        frame = rng.random(moving.shape[1:])
-
-        update_volumewise_progress_frame(registration_panel, 1, frame)
-
-        np.testing.assert_allclose(
-            np.asarray(layer.data)[1],
-            _get_displayed_values(moving.isel(time=1, drop=True).copy(data=frame)),
+        scale, translate = layer.scale.copy(), layer.translate.copy()
+        metadata = dict(layer.metadata)
+        frame = moving.isel(time=1, drop=True).copy(data=rng.random(moving.shape[1:]))
+        emitted = []
+        registration_panel._volumewise_progress_bridge.frame_completed.connect(
+            lambda index, frame_data: emitted.append((index, frame_data))
         )
+
+        reporter.frame_completed(1, frame, _make_diagnostics())
+
+        [(index, frame_data)] = emitted
+        assert index == 1
+        np.testing.assert_allclose(frame_data, _get_displayed_values(frame))
+        np.testing.assert_array_equal(np.asarray(layer.data)[1], frame_data)
+        np.testing.assert_array_equal(layer.scale, scale)
+        np.testing.assert_array_equal(layer.translate, translate)
+        assert all(layer.metadata[key] is metadata[key] for key in metadata)
+
+        # A frame that is not on the displayed grid is ignored.
+        update_volumewise_progress_frame(registration_panel, 2, frame.values)
+        assert not np.array_equal(np.asarray(layer.data)[2, :4, :6, :8], frame.values)
 
         registered = moving.copy(data=rng.random(moving.shape))
         on_registration_finished(
