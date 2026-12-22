@@ -6,7 +6,7 @@ icon: lucide/history
 
 # Changelog
 
-## 0.11.1.dev0
+## 0.11.2.dev0
 
 Current development version for the next ConfUSIus release.
 
@@ -15,6 +15,16 @@ Current development version for the next ConfUSIus release.
 - The test checking that wheel scrolling over a combo box scrolls the napari sidebar
   no longer fails intermittently when the machine is under load
   ([#675](https://github.com/confusius-tools/confusius/pull/675)).
+
+## 0.11.1
+
+Released 2026-12-21.
+
+### :frame_photo: Napari plugin
+
+- The ConfUSIus widget opens again on fresh installs. It failed with an `ImportError`
+  when napari-video 0.3.0 was installed, so ConfUSIus now requires napari-video below
+  0.3 ([#680](https://github.com/confusius-tools/confusius/pull/680)).
 
 ## 0.11.0
 
