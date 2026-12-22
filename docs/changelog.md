@@ -181,6 +181,11 @@ Released 2026-12-20.
   NIfTI chunks still requires non-negative integers, and its error names the
   relabelling call
   ([#569](https://github.com/confusius-tools/confusius/pull/569)).
+- [`smooth_volume`][confusius.spatial.smooth_volume] takes a
+  [`mask`][confusius.spatial.smooth_volume(mask)] to smooth within a brain mask only,
+  like AFNI's `3dBlurInMask`: signal outside the mask no longer bleeds into voxels near
+  its edges, and voxels outside the mask are set to `NaN`
+  ([#649](https://github.com/confusius-tools/confusius/pull/649)).
 
 ### :bug: Fixes
 
