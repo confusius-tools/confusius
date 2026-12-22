@@ -6,7 +6,7 @@ icon: lucide/history
 
 # Changelog
 
-## 0.11.1.dev0
+## 0.11.2.dev0
 
 Current development version for the next ConfUSIus release.
 
@@ -35,6 +35,16 @@ Current development version for the next ConfUSIus release.
   neighboring voxels and the voxels padded around the field of view, and tSNR and CV
   maps were saved on the resampled grid
   ([#655](https://github.com/confusius-tools/confusius/pull/655)).
+
+## 0.11.1
+
+Released 2026-12-21.
+
+### :frame_photo: Napari plugin
+
+- The ConfUSIus widget opens again on fresh installs. It failed with an `ImportError`
+  when napari-video 0.3.0 was installed, so ConfUSIus now requires napari-video below
+  0.3 ([#680](https://github.com/confusius-tools/confusius/pull/680)).
 
 ## 0.11.0
 
