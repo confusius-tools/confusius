@@ -6,7 +6,7 @@ icon: lucide/history
 
 # Changelog
 
-## 0.11.1.dev0
+## 0.11.2.dev0
 
 Current development version for the next ConfUSIus release.
 
@@ -18,6 +18,16 @@ Current development version for the next ConfUSIus release.
   the background image instead: as `float32` for a 3D background, and as the whole
   time series for a `(time, k, j, i)` one
   ([#652](https://github.com/confusius-tools/confusius/pull/652)).
+
+## 0.11.1
+
+Released 2026-12-21.
+
+### :frame_photo: Napari plugin
+
+- The ConfUSIus widget opens again on fresh installs. It failed with an `ImportError`
+  when napari-video 0.3.0 was installed, so ConfUSIus now requires napari-video below
+  0.3 ([#680](https://github.com/confusius-tools/confusius/pull/680)).
 
 ## 0.11.0
 
