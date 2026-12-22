@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from daio.video import VideoReader
 from napari.utils.notifications import NotificationSeverity, show_error
-from napari_video.napari_video import VideoReaderNP
 from qtpy.QtWidgets import (
     QHBoxLayout,
     QPushButton,
@@ -122,7 +122,7 @@ class VideoPanel(QWidget):
             return
 
         try:
-            video = VideoReaderNP(str(path), remove_leading_singleton=False)
+            video = VideoReader(str(path), format="rgb24")
             # Decode one frame now: a file that opens but cannot be decoded (truncated,
             # zero frames) must fail before the video viewer shows.
             video[0]

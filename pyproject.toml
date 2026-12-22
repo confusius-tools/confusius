@@ -24,6 +24,7 @@ classifiers = [
 dependencies = [
     "boto3>=1.40",
     "brainglobe-atlasapi>=3.0.3",
+    "daio>=1.3.1",
     "dask[complete]>=2025.9.0",
     "flox>=0.11.1",
     "fsspec[http]>=2025.9.0",
@@ -32,9 +33,6 @@ dependencies = [
     "joblib>=1.5.2",
     "joblib-progress>=1.0.6",
     "matplotlib>=3.11.0",
-    # napari-video 0.3.0 removed `VideoReaderNP`, which the video panel uses.
-    # TODO: migrate the video panel to the 0.3 reader and lift this cap.
-    "napari-video>=0.2.13,<0.3",
     "napari[all]>=0.9.0",
     "nibabel>=5.0.0",
     "numpy>=2.3.4",
