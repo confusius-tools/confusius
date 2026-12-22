@@ -131,7 +131,7 @@ def _add_layer(
     else:
         if viewer is None:
             viewer = napari.Viewer()
-        layer = viewer.add_labels(plot_data, **layer_kwargs)  # type: ignore
+        layer = viewer.add_labels(plot_data, **layer_kwargs)
 
     return viewer, layer
 
@@ -380,8 +380,12 @@ def draw_napari_labels(
     if any(unit is not None for unit in units):
         labels_kwargs["units"] = units
 
-    labels_layer = viewer.add_labels(  # type: ignore
-        labels_array, name=labels_layer_name, **labels_kwargs
+    # napari injects `add_labels` onto `ViewerModel` as a plain function, so ty reads
+    # the first argument as `self`.
+    labels_layer = viewer.add_labels(
+        labels_array,  # ty: ignore[invalid-argument-type]
+        name=labels_layer_name,
+        **labels_kwargs,
     )
 
     return viewer, labels_layer
