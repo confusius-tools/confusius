@@ -170,7 +170,7 @@ Group them by conventional commit prefix, omitting empty sections:
 | `fix`                      | Bug fixes         |
 | `docs`                     | Documentation     |
 | `refactor`, `perf`         | Improvements      |
-| `test`, `chore`, `style`   | Other             |
+| `test`, `ci`, `chore`, `style` | Other         |
 
 Strip the prefix from each bullet in the generated summary.
 

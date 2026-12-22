@@ -135,7 +135,7 @@ jobs:
           fi
 
       - name: Post preview URL comment
-        uses: marocchino/sticky-pull-request-comment@v3
+        uses: marocchino/sticky-pull-request-comment@v4
         with:
           number: ${{ needs.request-preview.outputs.pr_number }}
           message: |
