@@ -244,16 +244,11 @@ viewer, labels_layer = cf.plotting.draw_napari_labels(
 The Labels layer shares the image layer's world coordinates, so painted labels line up
 with the image whatever its voxel size or origin.
 
-Each voxel holds one label ID. By default, painting over an existing label replaces
-it. Enable **Preserve labels** in napari to protect earlier strokes. For regions
-that should overlap, paint them on separate Labels layers.
-
 ![napari viewer with two painted ROI regions](../images/visualization/napari-draw-labels.png)
 
 When you're done,
 [`extract_labels_from_layer`][confusius.plotting.extract_labels_from_layer] converts the
-Labels layer into a single integer VoxelData array on the original grid, just like
-saving the layer from napari. Use it with
+Labels layer into an integer label map for
 [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels],
 [`plot_contours`][confusius.plotting.plot_contours], and
 [`VolumePlotter.add_contours`][confusius.plotting.VolumePlotter.add_contours]:
