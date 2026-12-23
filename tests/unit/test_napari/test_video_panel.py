@@ -8,6 +8,7 @@ See https://napari.org/dev/plugins/testing_and_publishing/test.html
 
 from __future__ import annotations
 
+import sys
 import time
 from contextlib import nullcontext
 from types import SimpleNamespace
@@ -831,6 +832,15 @@ def test_viewer_controls_act_on_video_viewer_only(viewer, panel, add_video):
     assert viewer.canvas.grid.enabled == main_grid
 
 
+# The test lays out a hidden 1600 x 900 window by hand. macOS is the only platform where
+# the tests use a real window server, and the CI runners' screen is smaller than that
+# window: macOS then shrinks the window at an unpredictable time, which squeezes the
+# docks and fails the test at random. The layout code under test is plain Qt and is
+# still covered on Linux and Windows.
+@pytest.mark.skipif(
+    sys.platform == "darwin",
+    reason="macOS shrinks the hidden test window to its screen at random times.",
+)
 def test_video_canvas_sits_between_main_canvas_and_panel_dock(
     make_napari_viewer, sample_voxeldata_3dt, monkeypatch, tmp_path
 ):
