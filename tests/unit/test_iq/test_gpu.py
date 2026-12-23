@@ -166,3 +166,21 @@ def test_non_finite_gpu_iq_raises(gpu_iq):
     threshold = compute_svd_cumulative_energy_threshold(gpu_iq, 2, window_width=10)
     with pytest.raises(ValueError, match="infs or NaNs"):
         threshold.compute()
+
+
+def test_power_doppler_accepts_gpu_clutter_mask(sample_voxeldata_iq_dataarray, gpu_iq):
+    """A CuPy-backed clutter mask gives the same result as its NumPy counterpart."""
+    kwargs: dict[str, Any] = {
+        "low_cutoff": 2,
+        "clutter_window_width": 10,
+        "doppler_window_width": 5,
+    }
+    mask = sample_voxeldata_iq_dataarray.isel(time=0, drop=True).real > 0.3
+    gpu_mask = gpu_iq.isel(time=0, drop=True).real > 0.3
+
+    expected = process_iq_to_power_doppler(
+        sample_voxeldata_iq_dataarray, clutter_mask=mask, **kwargs
+    )
+    result = process_iq_to_power_doppler(gpu_iq, clutter_mask=gpu_mask, **kwargs)
+
+    assert_allclose(_compute_on_gpu(result), expected.values, rtol=1e-10)

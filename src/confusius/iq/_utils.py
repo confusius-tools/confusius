@@ -122,7 +122,7 @@ def get_clutter_mask(
         return None
     return canonicalize_mask(
         clutter_mask, iq, "clutter_mask", require_exact_dims=True
-    ).values
+    ).to_numpy()
 
 
 def validate_svd_index_cutoffs(
