@@ -330,7 +330,11 @@ class SavePanel(QWidget):
             )
             return
 
-        da = self._build_da()
+        try:
+            da = self._build_da()
+        except ValueError as exc:
+            show_error(str(exc))
+            return
         if da is None:
             return
 

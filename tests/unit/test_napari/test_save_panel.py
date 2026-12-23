@@ -273,3 +273,24 @@ def test_invalid_saves_report_an_error_and_unlock_the_panel(
     assert notifications["info"] == []
     assert not (tmp_path / "out.zarr").exists()
     assert save_panel._save_btn.isEnabled()
+
+
+def test_labels_with_another_shape_report_an_error(
+    viewer, save_panel, tmp_path, sample_voxeldata_3d, notifications
+):
+    """A cropped labels layer is reported by the panel, not raised from its slot."""
+    _, labels = draw_napari_labels(sample_voxeldata_3d, viewer=viewer)
+    cropped = np.ones(labels.data.shape, dtype=np.int32)[..., :-1]
+    labels.data = cropped  # ty: ignore[invalid-assignment]
+    save_panel._layer_combo.setCurrentText(labels.name)
+    save_panel._template_combo.setCurrentIndex(-1)
+    path = tmp_path / "labels.nii.gz"
+    save_panel._path_edit.setText(str(path))
+    save_panel._save_btn.click()
+
+    assert notifications["error"] == [
+        "labels_layer shape does not match its voxel grid."
+    ]
+    assert notifications["info"] == []
+    assert not path.exists()
+    assert save_panel._save_btn.isEnabled()
