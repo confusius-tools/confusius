@@ -15,6 +15,8 @@ Current development version for the next ConfUSIus release.
 - The test checking that wheel scrolling over a combo box scrolls the napari sidebar
   no longer fails intermittently when the machine is under load
   ([#675](https://github.com/confusius-tools/confusius/pull/675)).
+- Parallel tests no longer hang when an idle loky worker times out during a run
+  ([#679](https://github.com/confusius-tools/confusius/pull/679)).
 
 ### :frame_photo: Napari plugin
 
@@ -27,6 +29,10 @@ Current development version for the next ConfUSIus release.
   the background image instead: as `float32` for a 3D background, and as the whole
   time series for a `(time, k, j, i)` one
   ([#652](https://github.com/confusius-tools/confusius/pull/652)).
+- Closing the guided tour no longer risks crashing napari with PyQt6 6.12
+  ([#696](https://github.com/confusius-tools/confusius/pull/696)).
+- The test checking the layout of the video canvas is skipped on macOS, where it
+  failed intermittently ([#697](https://github.com/confusius-tools/confusius/pull/697)).
 
 ## 0.11.1
 

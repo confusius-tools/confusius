@@ -84,12 +84,6 @@ dev = [
     "zallery>=0.0.9",
 ]
 
-[tool.uv]
-# PyQt6 6.12 aborts while Qt deletes closed widgets, which kills the napari tests. PyQt6
-# is not a direct dependency, so this only constrains `uv.lock`, not what users install.
-# TODO: remove once the napari tests pass on PyQt6 6.12.
-constraint-dependencies = ["pyqt6<6.12", "pyqt6-qt6<6.12"]
-
 [tool.zallery]
 # Examples gallery in `docs/examples`, built by the zallery package with
 # `uv run zallery`.
@@ -170,4 +164,8 @@ filterwarnings = [
     # napari uses deprecated pydantic json_encoders internally; suppress
     # until napari migrates to the new serialization API.
     "ignore:`json_encoders` is deprecated:pydantic.warnings.PydanticDeprecatedSince20",
+    # loky warns when an idle worker hits joblib's idle timeout just as a new
+    # parallel call submits jobs. Turning it into an error kills loky's executor
+    # manager thread and hangs the parallel call, so suppress it.
+    "ignore:A worker stopped while some jobs were given to the executor:UserWarning",
 ]

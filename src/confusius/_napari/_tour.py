@@ -398,11 +398,18 @@ class GuidedTour(QObject):
         self._overlay.deleteLater()
         self._tooltip.deleteLater()
         self.finished.emit()
+        # Drop every reference to the window and its widgets before the deferred delete.
+        # PyQt6 6.12 crashes when the deleted object holds the last Python reference to
+        # its own parent, which happens when the viewer closes before the delete runs.
+        self._steps = []
+        self._on_close = None
+        self._animations_source = None
+        del self._window
         self.deleteLater()
 
     # -- Event handling ------------------------------------------------------
 
-    def eventFilter(self, watched: QObject | None, event: QEvent | None) -> bool:  # type: ignore
+    def eventFilter(self, watched: QObject | None, event: QEvent | None) -> bool:
         """Reposition the overlay when the watched window is resized.
 
         Parameters
