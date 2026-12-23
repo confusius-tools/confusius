@@ -139,3 +139,15 @@ def test_cumulative_energy_threshold_matches_cpu(sample_voxeldata_iq_dataarray, 
 
     assert isinstance(result, cp.ndarray)
     assert_allclose(float(result), float(np.asarray(expected)), rtol=1e-10)
+
+
+def test_eager_gpu_recording_is_not_copied(gpu_iq):
+    """Chunking an in-memory CuPy recording does not duplicate it on the GPU."""
+    pool = cp.get_default_memory_pool()
+    used_before = pool.used_bytes()
+
+    # Keeping the lazy result alive keeps any copy held by its graph allocated.
+    result = process_iq_to_bmode(gpu_iq, bmode_window_width=5)
+
+    assert result.chunks is not None
+    assert pool.used_bytes() - used_before < gpu_iq.nbytes

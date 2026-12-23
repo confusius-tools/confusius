@@ -70,8 +70,11 @@ def get_chunked_iq_data(iq: xr.DataArray) -> "Array":
         return cast("Array", samples.data)
 
     preferred = samples.encoding.get("preferred_chunks")
-    # Checking residency before accessing .data keeps file-backed IQ lazy.
-    if not samples._in_memory:
+    # Checking residency before accessing .data keeps file-backed IQ lazy. xarray
+    # reports CuPy arrays as not in memory, although they are resident on the GPU, and
+    # chunking them through Dask's from_array would copy the whole recording there.
+    on_gpu = hasattr(samples._data, "__cuda_array_interface__")
+    if not samples._in_memory and not on_gpu:
         return cast("Array", samples.chunk(preferred or "auto").data)
 
     # Dask's from_array copies a NumPy input. Basic slices hold views of its buffer.
