@@ -120,7 +120,8 @@ def test_regress_confounds_matches_cpu(
     )
 
 
-def test_compcor_matches_cpu(signals, gpu_backend):
+@pytest.mark.parametrize("mask_on_gpu", [False, True], ids=["host", "gpu"])
+def test_compcor_matches_cpu(signals, gpu_backend, mask_on_gpu):
     """CompCor on CuPy data gives the NumPy components, signs included."""
     noise_mask = signals.isel(time=0, drop=True) > 5.5
     expected = sig.compute_compcor_confounds(
@@ -129,7 +130,7 @@ def test_compcor_matches_cpu(signals, gpu_backend):
 
     result = sig.compute_compcor_confounds(
         gpu_backend.to_device(signals),
-        noise_mask=noise_mask,
+        noise_mask=gpu_backend.to_device(noise_mask) if mask_on_gpu else noise_mask,
         n_components=3,
         variance_threshold=0.5,
     )
@@ -137,6 +138,57 @@ def test_compcor_matches_cpu(signals, gpu_backend):
     assert_allclose(gpu_backend.to_host(result), expected.values, rtol=1e-8)
     assert_allclose(
         result.explained_variance_ratio, expected.explained_variance_ratio, rtol=1e-8
+    )
+
+
+@pytest.mark.parametrize(
+    "process",
+    [
+        pytest.param(sig.censor_samples, id="censor"),
+        pytest.param(sig.interpolate_samples, id="interpolate"),
+        pytest.param(
+            lambda s, mask: sig.clean(
+                s, sample_mask=mask, low_cutoff=0.05, high_cutoff=0.5
+            ),
+            id="clean",
+        ),
+    ],
+)
+@pytest.mark.parametrize("mask_on_gpu", [False, True], ids=["host", "gpu"])
+def test_sample_mask_matches_cpu(signals, gpu_backend, process, mask_on_gpu):
+    """Censoring CuPy data equals NumPy, wherever the sample mask lives."""
+    # The first sample is censored, so that `clean` fills a boundary.
+    mask = xr.DataArray(np.arange(120) % 10 != 0, coords={"time": signals.time})
+    expected = process(signals, mask)
+    if mask_on_gpu:
+        mask = gpu_backend.to_device(mask)
+
+    result = process(gpu_backend.to_device(signals), mask)
+
+    assert_allclose(
+        gpu_backend.to_host(result), expected.values, rtol=1e-10, atol=1e-12
+    )
+
+
+@pytest.mark.parametrize("n_confounds", [1, 3])
+def test_clean_with_gpu_confounds_matches_cpu(
+    signals, confounds, gpu_backend, n_confounds
+):
+    """Cleaning with confounds living on the GPU gives the result of their host copy."""
+    confounds = confounds if n_confounds > 1 else confounds.isel(confound=0)
+    expected = sig.clean(
+        signals, confounds=confounds, low_cutoff=0.05, filter_method="cosine"
+    )
+
+    result = sig.clean(
+        gpu_backend.to_device(signals),
+        confounds=gpu_backend.to_device(confounds),
+        low_cutoff=0.05,
+        filter_method="cosine",
+    )
+
+    assert_allclose(
+        gpu_backend.to_host(result), expected.values, rtol=1e-10, atol=1e-12
     )
 
 

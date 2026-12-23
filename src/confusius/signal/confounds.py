@@ -672,7 +672,7 @@ def compute_compcor_confounds(
         noise_mask = validate_spatial_or_feature_mask(
             signals, noise_mask, "noise_mask", require_exact_dims=True
         )
-        noise_mask_flat = noise_mask.values.flatten()
+        noise_mask_flat = to_numpy(noise_mask.data).flatten()
 
         if noise_mask_flat.shape[0] != n_voxels:
             raise ValueError(

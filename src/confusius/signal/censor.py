@@ -6,6 +6,7 @@ import numpy as np
 import xarray as xr
 from xarray.core.types import InterpOptions
 
+from confusius._utils.backends import to_numpy
 from confusius._utils.stack import find_stack_level
 from confusius._utils.timing import interpolate_timeseries
 from confusius.validation import ensure_time_aligned, validate_time_series
@@ -43,9 +44,11 @@ def _validate_sample_mask(
     UserWarning
         If `sample_mask` has no `time` coordinates, since alignment cannot be verified.
     """
-    mask_values = ensure_time_aligned(
-        signals, sample_mask, "sample_mask", ndim=1, allow_dataframe=False
-    ).values
+    mask_values = to_numpy(
+        ensure_time_aligned(
+            signals, sample_mask, "sample_mask", ndim=1, allow_dataframe=False
+        ).data
+    )
     if mask_values.dtype != bool:
         raise ValueError(f"sample_mask must be boolean, got dtype {mask_values.dtype}")
     return mask_values

@@ -10,6 +10,7 @@ from matplotlib.colors import Normalize
 from sklearn.base import BaseEstimator
 from voxeldata.extract import extract_with_labels, extract_with_mask, unmask
 
+from confusius._utils.backends import move_to_host, to_numpy
 from confusius._utils.transforms import use_transforms_like
 from confusius.signal import clean
 from confusius.validation import (
@@ -377,6 +378,10 @@ def _extract_with_labels_from_masked_space(
             f"extraction. Expected {spatial_dims}, got {labels_spatial_dims}."
         )
 
+    # Regions are selected with host indexers, which every backend of `data` accepts,
+    # whereas CuPy rejects conditions living on another device.
+    labels, mask = move_to_host(labels), move_to_host(mask)
+
     # `fit` checked both grids; the plain variable skips alignment, which requires
     # identical space transforms.
     if "mask" in labels.dims:
@@ -390,7 +395,7 @@ def _extract_with_labels_from_masked_space(
         region_names: list[object] = []
         for i in range(labels_masked.sizes["mask"]):
             layer = labels_masked.isel(mask=i)
-            selected = data.where(layer != 0)
+            selected = data.isel(space=to_numpy(layer.data) != 0)
             region_signals.append(getattr(selected, reduction)(dim="space"))
             region_names.append(labels_masked.coords["mask"].values[i])
 
@@ -404,10 +409,11 @@ def _extract_with_labels_from_masked_space(
     labels_masked = labels_masked.stack(space=list(spatial_dims))
     labels_masked = labels_masked.sel(space=data.coords["space"])
 
-    region_ids = np.unique(labels_masked.values)
+    labels_values = to_numpy(labels_masked.data)
+    region_ids = np.unique(labels_values)
     region_ids = region_ids[region_ids != 0]
     region_signals = [
-        getattr(data.where(labels_masked == region_id), reduction)(dim="space")
+        getattr(data.isel(space=labels_values == region_id), reduction)(dim="space")
         for region_id in region_ids
     ]
     return (

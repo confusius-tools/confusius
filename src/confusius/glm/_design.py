@@ -20,6 +20,7 @@ import xarray as xr
 from scipy.interpolate import interp1d
 from voxeldata.coordinates import get_representative_step
 
+from confusius._utils.backends import to_numpy
 from confusius._utils.bids import DEFAULT_TRIAL_TYPE
 from confusius._utils.filtering import make_cosine_drift_regressors
 from confusius._utils.stack import find_stack_level
@@ -561,7 +562,7 @@ def _align_confounds(
             label.decode() if isinstance(label, bytes) else str(label)
             for label in labels.values
         ]
-    return aligned.values, names
+    return to_numpy(aligned.data), names
 
 
 def _prepare_confounds(
