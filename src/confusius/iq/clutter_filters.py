@@ -147,6 +147,10 @@ def _compute_temporal_basis(
         vectors = vectors[:, ::-1]
     else:
         eigenvalues, vectors = xp.linalg.eigvalsh(gram_matrix), None
+    # Roundoff makes the weakest eigenvalues of the Gram matrix slightly negative, mostly
+    # in single precision. Energies are non-negative: negative ones would fall below a
+    # zero energy cutoff and bias cumulative energies.
+    eigenvalues = xp.maximum(eigenvalues, 0)
     # eigh returns eigenvalues in ascending order.
     return eigenvalues[::-1], vectors
 

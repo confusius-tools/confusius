@@ -649,6 +649,36 @@ class TestSvdSolver:
 
         assert _relative_error(result, _reference_svd_filter(block, keep)) < 1e-2
 
+    def test_evd_mixed_energy_filter_keeps_components_under_gram_roundoff(self, rng):
+        """`"evd_mixed"` keeps components whose energy is under its Gram roundoff.
+
+        The noise floor holds about 1e-10 of the strong component's energy, under the
+        roundoff of a single-precision Gram matrix, so its eigenvalues come out with
+        either sign. Negative ones must not fall below the default `low_cutoff` of 0.
+        """
+        shape = (20, 4, 5, 5)
+        n_voxels = int(np.prod(shape[1:]))
+        strong = np.outer(
+            rng.standard_normal(shape[0]) + 1j * rng.standard_normal(shape[0]),
+            rng.standard_normal(n_voxels),
+        )
+        noise = 1e-5 * (
+            rng.standard_normal((shape[0], n_voxels))
+            + 1j * rng.standard_normal((shape[0], n_voxels))
+        )
+        block = (strong + noise).astype(np.complex64).reshape(shape)
+        energies = np.linalg.svd(block.reshape(shape[0], -1), compute_uv=False) ** 2
+        # Remove the strong component only.
+        high_cutoff = float(np.sqrt(energies[0] * energies[1]))
+        keep = np.arange(shape[0]) >= 1
+
+        result = clutter_filter_svd_from_energy(
+            block, high_cutoff=high_cutoff, svd_solver="evd_mixed"
+        )
+
+        # The strong component's single-precision residual is about 1% of the noise.
+        assert _relative_error(result, _reference_svd_filter(block, keep)) < 0.1
+
     @pytest.mark.parametrize(
         ("svd_solver", "input_dtype", "expected_dtype"),
         [
