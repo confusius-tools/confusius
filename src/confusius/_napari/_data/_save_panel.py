@@ -225,9 +225,11 @@ class SavePanel(QWidget):
         layer_name = layer.name
         template_layer = self._template_combo.currentData()
 
-        # A layer already owns its coordinates. Borrowing its display grid would
-        # bypass the writer's restoration of the original oblique grid.
-        if template_layer is not None and template_layer is not layer:
+        # Labels already own their coordinates. Borrowing their display grid would
+        # bypass the writer's restoration of the original oblique grid. Images do not
+        # qualify: the writer saves their source array, not data replaced since.
+        is_own_labels = template_layer is layer and isinstance(layer, Labels)
+        if template_layer is not None and not is_own_labels:
             template_name = template_layer.name
             template_da: xr.DataArray = template_layer.metadata["xarray"]
             layer_shape = layer.data.shape

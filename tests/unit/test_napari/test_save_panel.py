@@ -173,6 +173,24 @@ def test_drawn_labels_as_own_template_keep_source_grid(
     npt.assert_allclose(saved.vd.voxel_to_world, background.vd.voxel_to_world)
 
 
+def test_image_as_own_template_saves_replaced_data(
+    viewer, save_panel, qtbot, tmp_path, sample_voxeldata_3d
+):
+    """An image processed in the viewer is saved, not the array it was opened from."""
+    _, [image] = plot_napari(sample_voxeldata_3d, viewer=viewer)
+    processed = np.asarray(sample_voxeldata_3d) * 2 + 1
+    image.data = processed  # ty: ignore[invalid-assignment]
+    save_panel._layer_combo.setCurrentText(image.name)
+    save_panel._template_combo.setCurrentText(image.name)
+    assert save_panel._template_combo.currentData() is image
+    path = tmp_path / "image.zarr"
+    _save(save_panel, qtbot, path)
+
+    saved = load(path)
+    npt.assert_array_equal(saved.values, processed)
+    npt.assert_allclose(saved.vd.voxel_to_world, sample_voxeldata_3d.vd.voxel_to_world)
+
+
 def test_loaded_layers_are_saved_from_their_source_with_label_edits(
     viewer,
     save_panel,
