@@ -46,11 +46,19 @@ def _interpolate_non_finite(data: xr.DataArray, *, name: str) -> xr.DataArray:
             "ensure_finite=True cannot repair it."
         )
 
-    repaired = data.where(finite)
+    # xarray fills gaps with numbagg or bottleneck, which only take host arrays, so
+    # GPU data make a round trip through the host.
+    repaired = move_to_host(data.where(finite))
     repaired = repaired.interpolate_na(dim="time", method="linear")
     repaired = repaired.ffill("time").bfill("time")
 
-    return repaired
+    xp, _ = get_array_modules(data.data)
+    if xp is np:
+        return repaired
+    if hasattr(repaired.data, "map_blocks"):
+        meta = xp.empty((0,) * repaired.ndim, dtype=repaired.dtype)
+        return repaired.copy(data=repaired.data.map_blocks(xp.asarray, meta=meta))
+    return repaired.copy(data=xp.asarray(repaired.data))
 
 
 def _fill_interpolated_boundary_non_finite(

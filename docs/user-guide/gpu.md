@@ -56,11 +56,14 @@ Functions fall into three groups.
   [`regress_confounds`][confusius.signal.regress_confounds],
   [`compute_compcor_confounds`][confusius.signal.compute_compcor_confounds],
   [`censor_samples`][confusius.signal.censor_samples], and
-  [`clean`][confusius.signal.clean].
+  [`clean`][confusius.signal.clean]. With `ensure_finite=True`,
+  [`clean`][confusius.signal.clean] repairs non-finite samples on the host before
+  copying the signals back to the GPU.
 - Quality control maps: [`compute_tsnr`][confusius.qc.compute_tsnr] and
   [`compute_cv`][confusius.qc.compute_cv].
 - Spatial smoothing: [`smooth_volume`][confusius.spatial.smooth_volume].
-- Seed-based connectivity: [`SeedBasedMaps`][confusius.connectivity.SeedBasedMaps].
+- Seed-based connectivity: [`SeedBasedMaps`][confusius.connectivity.SeedBasedMaps],
+  except with `labels_reduction="median"` on lazy data (see below).
 - General linear models: [`FirstLevelModel`][confusius.glm.FirstLevelModel] and
   [`SecondLevelModel`][confusius.glm.SecondLevelModel]. Fitting and contrasts run on
   the GPU; only the conversion of statistics to *p*-values and *z*-scores, one value
@@ -77,6 +80,14 @@ Functions fall into three groups.
   [`.vd.extract_with_labels`][voxeldata.accessors.VoxelDataAccessor.extract_with_labels],
   and [`.vd.unmask`][voxeldata.accessors.VoxelDataAccessor.unmask], and intensity
   scaling with [`.fusi.scale`][confusius.xarray.FUSIScaleAccessor].
+
+!!! warning "Median reductions need eager GPU data"
+    Dask cannot compute a median over CuPy chunks, so `reduction="median"` in
+    [`.vd.extract_with_labels`][voxeldata.accessors.VoxelDataAccessor.extract_with_labels]
+    and `labels_reduction="median"` in
+    [`SeedBasedMaps`][confusius.connectivity.SeedBasedMaps] raise an error on lazy
+    GPU data. Call `.compute()` on the data first: the median of an eager CuPy array
+    runs on the GPU.
 
 **Accept GPU data, computed on the host:** these work on small inputs or rely on
 SciPy, scikit-learn, Matplotlib, or napari, which need host arrays. They copy what they
