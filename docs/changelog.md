@@ -6,9 +6,9 @@ icon: lucide/history
 
 # Changelog
 
-## 0.11.2.dev0
+## 0.11.2
 
-Current development version for the next ConfUSIus release.
+Released 2026-12-23.
 
 ### :wrench: Maintenance
 
