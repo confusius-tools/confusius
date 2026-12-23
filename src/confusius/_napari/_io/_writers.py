@@ -154,7 +154,7 @@ def _restore_edited_labels(
         the painted labels in the dtype of `source`, resampled onto its grid with
         nearest-neighbor interpolation when the displayed grid differs.
     """
-    from confusius.registration.resampling import resample_like
+    from confusius._utils.napari import map_labels_to_source
 
     painted = np.asarray(data)
     if painted.shape != display.shape:
@@ -165,19 +165,8 @@ def _restore_edited_labels(
     # which avoids a needless resampling round trip.
     if np.array_equal(painted, np.asarray(display.values).astype(painted.dtype)):
         return source
-    if display.xindexes["z"].equals(source.xindexes["z"]):
-        values = painted
-    else:
-        values = resample_like(
-            display.copy(data=painted),
-            source,
-            np.eye(4),
-            interpolation="nearest",
-            fill_value=0,
-        ).values
-    if source.dtype == bool:
-        return source.copy(data=values != 0)
-    return source.copy(data=values.astype(source.dtype))
+    mapped = map_labels_to_source(painted, display, source)
+    return mapped.astype(source.dtype, copy=False)
 
 
 def get_layer_voxeldata(

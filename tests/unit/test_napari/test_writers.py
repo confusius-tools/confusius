@@ -372,7 +372,7 @@ class TestWriteDrawnLabels:
         from napari import Viewer
         from napari.components import ViewerModel
 
-        from confusius.plotting import draw_napari_labels
+        from confusius.plotting import draw_napari_labels, extract_labels_from_layer
 
         background = request.getfixturevalue(background_name)
         if "time" not in background.dims:
@@ -408,6 +408,13 @@ class TestWriteDrawnLabels:
         npt.assert_array_equal(loaded.values, painted)
         npt.assert_allclose(loaded.vd.voxel_to_world, background.vd.voxel_to_world)
 
+        extracted = extract_labels_from_layer(labels_layer, background)
+        assert "slice_time" not in extracted.coords
+        assert "time" not in extracted.coords
+        # NIfTI stores the affine at single precision. Label IDs must match exactly.
+        npt.assert_array_equal(extracted.values, loaded.values)
+        npt.assert_allclose(extracted.vd.voxel_to_world, loaded.vd.voxel_to_world)
+
         recording = (
             background
             if "time" in background.dims
@@ -427,7 +434,7 @@ class TestWriteDrawnLabels:
         from napari import Viewer
         from napari.components import ViewerModel
 
-        from confusius.plotting import draw_napari_labels
+        from confusius.plotting import draw_napari_labels, extract_labels_from_layer
 
         background = rotated_labels.astype(np.float32)
         # A headless ViewerModel stands in for a Viewer, which needs OpenGL.
@@ -459,3 +466,6 @@ class TestWriteDrawnLabels:
         npt.assert_allclose(loaded.vd.voxel_to_world, source_grid)
         assert loaded.dtype == np.int32
         npt.assert_array_equal(loaded.values, expected)
+        xr.testing.assert_equal(
+            extract_labels_from_layer(labels_layer, background), loaded
+        )

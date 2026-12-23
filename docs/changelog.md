@@ -25,9 +25,14 @@ Current development version for the next ConfUSIus release.
   at the right frame ([#682](https://github.com/confusius-tools/confusius/pull/682)).
 - Saving a Labels layer created by
   [`draw_napari_labels`][confusius.plotting.draw_napari_labels] from the napari
-  UI writes the painted integer label map on the background's spatial grid. It wrote
-  the background image instead: as `float32` for a 3D background, and as the whole
-  time series for a `(time, k, j, i)` one
+  UI now writes the painted integer labels on the background's original grid,
+  even when the layer itself is selected under **Coordinates from**. The saved
+  map excludes the background image and its acquisition timing
+  ([#652](https://github.com/confusius-tools/confusius/pull/652)).
+- **Breaking change**. [`extract_labels_from_layer`][confusius.plotting.extract_labels_from_layer]
+  now returns a single integer label map matching the saved layer. The extra
+  `mask` dimension is gone. Replace `labels.sel(mask=2)` with
+  `labels.where(labels == 2, 0)` to isolate label 2
   ([#652](https://github.com/confusius-tools/confusius/pull/652)).
 - Closing the guided tour no longer risks crashing napari with PyQt6 6.12
   ([#696](https://github.com/confusius-tools/confusius/pull/696)).
