@@ -281,7 +281,7 @@ def plot_napari(
 
 
 def _get_label_grid(data: xr.DataArray) -> xr.DataArray:
-    """Remove acquisition timing from a reference grid.
+    """Remove acquisition timing and storage encoding from a reference grid.
 
     Parameters
     ----------
@@ -291,7 +291,7 @@ def _get_label_grid(data: xr.DataArray) -> xr.DataArray:
     Returns
     -------
     xarray.DataArray
-        VoxelData array without time or timing coordinates.
+        VoxelData array without time, timing coordinates, or storage encoding.
     """
     # Selecting a single frame leaves a scalar time and a slice_time coordinate
     # indexed only by the sweep dimension. Neither belongs on a label map.
@@ -304,7 +304,8 @@ def _get_label_grid(data: xr.DataArray) -> xr.DataArray:
     )
     if TIME_DIM in data.dims:
         data = data.isel({TIME_DIM: 0})
-    return data
+    # Labels must not be stored with the dtype, scale, or fill value of the background.
+    return data.drop_encoding()
 
 
 def _make_label_template(data: xr.DataArray, name: str) -> xr.DataArray:

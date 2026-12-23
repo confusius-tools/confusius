@@ -488,3 +488,35 @@ class TestWriteDrawnLabels:
         with pytest.raises(ValueError, match="shape does not match"):
             write_nifti_labels(str(path), cropped, {"metadata": labels_layer.metadata})
         assert not path.exists()
+
+    def test_labels_do_not_inherit_storage_encoding_of_zarr_background(
+        self, tmp_path: Path, sample_voxeldata_3d: xr.DataArray
+    ) -> None:
+        """Labels stay integers when their background was loaded from Zarr."""
+        from napari import Viewer
+        from napari.components import ViewerModel
+
+        from confusius.io import save
+        from confusius.plotting import draw_napari_labels, extract_labels_from_layer
+
+        save(sample_voxeldata_3d.astype(np.float32), tmp_path / "background.zarr")
+        background = load(tmp_path / "background.zarr")
+        # A headless ViewerModel stands in for a Viewer, which needs OpenGL.
+        viewer = cast("Viewer", ViewerModel())
+        _, labels_layer = draw_napari_labels(background, viewer=viewer)
+
+        # An unpainted layer is saved from its template.
+        unpainted_path = tmp_path / "unpainted.zarr"
+        write_zarr_labels(
+            str(unpainted_path),
+            labels_layer.data,
+            {"metadata": labels_layer.metadata},
+        )
+        assert load(unpainted_path).dtype == np.int32
+
+        np.asarray(labels_layer.data)[0, :2, :2] = 300
+        extracted = extract_labels_from_layer(labels_layer, background)
+        save(extracted, tmp_path / "extracted.zarr")
+        loaded = load(tmp_path / "extracted.zarr")
+        assert loaded.dtype == np.int32
+        npt.assert_array_equal(loaded.values, labels_layer.data)
