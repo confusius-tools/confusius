@@ -164,4 +164,8 @@ filterwarnings = [
     # napari uses deprecated pydantic json_encoders internally; suppress
     # until napari migrates to the new serialization API.
     "ignore:`json_encoders` is deprecated:pydantic.warnings.PydanticDeprecatedSince20",
+    # loky warns when an idle worker hits joblib's idle timeout just as a new
+    # parallel call submits jobs. Turning it into an error kills loky's executor
+    # manager thread and hangs the parallel call, so suppress it.
+    "ignore:A worker stopped while some jobs were given to the executor:UserWarning",
 ]
