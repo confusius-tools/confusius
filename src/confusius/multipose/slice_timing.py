@@ -85,8 +85,9 @@ def correct_slice_timings(
     -------
     xarray.DataArray
         New VoxelData array with the same dims as the input, resampled so every sweep
-        position appears simultaneous. For already-consolidated input, `time` is
-        unchanged and `slice_time` is dropped (avoiding accidental
+        position appears simultaneous. Floating-point data keep their dtype; any other
+        dtype is promoted to at least `float64`. For already-consolidated input, `time`
+        is unchanged and `slice_time` is dropped (avoiding accidental
         double-correction). For pose-dependent input, `time` becomes a genuine 1D
         coordinate (see [stack_poses][confusius.multipose.stack_poses] for what it
         was before correction).
@@ -161,7 +162,12 @@ def correct_slice_timings(
         input_core_dims=[["time"], ["time"]],
         output_core_dims=[["time"]],
         dask="parallelized",
-        output_dtypes=[da.dtype],
+        # interpolate_timeseries returns floats, so integer input becomes float64.
+        output_dtypes=[
+            da.dtype
+            if np.issubdtype(da.dtype, np.floating)
+            else np.result_type(da.dtype, np.float64)
+        ],
         kwargs={
             "target_times": target_times,
             "method": method,

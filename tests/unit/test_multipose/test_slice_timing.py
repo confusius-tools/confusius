@@ -368,6 +368,19 @@ class TestCorrectSliceTiming:
         assert hasattr(lazy_result.data, "dask"), "Output should be dask-backed."
         np.testing.assert_allclose(lazy_result.values, eager_result.values, atol=1e-12)
 
+    def test_integer_input_is_interpolated_in_float(
+        self, consolidated_scan_4d: xr.DataArray
+    ) -> None:
+        """Integer data give float64 values, declared as such before computing."""
+        integers = (consolidated_scan_4d * 1000).astype(np.int16)
+        expected = correct_slice_timings(integers.astype(np.float64))
+
+        lazy_result = correct_slice_timings(integers.chunk({"k": 1}))
+
+        assert lazy_result.dtype == np.float64
+        assert lazy_result.compute().dtype == lazy_result.dtype
+        np.testing.assert_allclose(lazy_result.values, expected.values, atol=1e-9)
+
     # ------------------------------------------------------------------
     # Method fallback
     # ------------------------------------------------------------------
