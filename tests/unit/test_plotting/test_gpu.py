@@ -38,6 +38,10 @@ def _render(figure) -> np.ndarray:
     [
         pytest.param(lambda volume, labels: plot_volume(volume).figure, id="volume"),
         pytest.param(
+            lambda volume, labels: plot_volume(volume, alpha=volume).figure,
+            id="volume-alpha",
+        ),
+        pytest.param(
             lambda volume, labels: plot_stat_map(volume - volume.mean()).figure,
             id="stat_map",
         ),
