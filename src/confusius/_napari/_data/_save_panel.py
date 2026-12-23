@@ -27,8 +27,8 @@ from qtpy.QtWidgets import (
 from confusius._napari._io._writers import (
     _convert_layer_to_voxeldata,
     get_layer_voxeldata,
-    resample_layer_values,
 )
+from confusius._utils.napari import map_layer_to_source
 
 if TYPE_CHECKING:
     import napari
@@ -257,13 +257,12 @@ class SavePanel(QWidget):
             display = display.isel(leading, drop=True)
             source = source.isel(leading, drop=True)
             is_labels = isinstance(layer, Labels)
-            values = resample_layer_values(
+            saved = map_layer_to_source(
                 layer.data,
                 display,
                 source,
                 interpolation="nearest" if is_labels else "linear",
-            )
-            saved = source.copy(data=values).rename(layer_name)
+            ).rename(layer_name)
             if is_labels:
                 # Labels are not described by the template image's attributes.
                 saved = saved.astype(layer.data.dtype)

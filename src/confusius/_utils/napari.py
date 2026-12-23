@@ -2,6 +2,7 @@
 
 import warnings
 from collections import defaultdict
+from collections.abc import Hashable
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -403,25 +404,36 @@ def build_napari_layer_data(
     return layers
 
 
-def map_labels_to_source(
-    data: npt.ArrayLike, display: xr.DataArray, source: xr.DataArray
+def map_layer_to_source(
+    data: Any,
+    display: xr.DataArray,
+    source: xr.DataArray,
+    interpolation: Literal["linear", "nearest"],
 ) -> xr.DataArray:
-    """Return a snapshot of painted labels on the source voxel grid.
+    """Return napari layer data on the grid of the array the layer was created from.
+
+    Displaying an array sorts its coordinates and resamples oblique geometry onto an
+    axis-aligned grid. This undoes both: values are put back in the order of `source`,
+    and resampled only when its grid still differs.
 
     Parameters
     ----------
     data : array-like
-        Integer labels painted on the display grid.
+        Layer data, on the grid of `display`.
     display : xarray.DataArray
         VoxelData array describing the grid of the napari layer.
     source : xarray.DataArray
         VoxelData array defining the output grid and metadata.
+    interpolation : {"linear", "nearest"}
+        Interpolation used when the grids differ: `"nearest"` keeps label IDs intact,
+        `"linear"` suits intensities.
 
     Returns
     -------
     xarray.DataArray
-        VoxelData array with the painted IDs on the source grid. Voxels outside
-        the display grid are background (zero).
+        Copy of `source` holding `data`. Voxels outside the display grid are zero. Data
+        that needs no resampling is not loaded when lazy, nor copied when already in
+        the order of `source`.
 
     Raises
     ------
@@ -430,18 +442,40 @@ def map_labels_to_source(
     """
     from confusius.registration.resampling import resample_like
 
-    values = np.asarray(data)
-    if values.shape != display.shape:
+    if np.shape(data) != display.shape:
         raise ValueError("labels_layer shape does not match its voxel grid.")
-    # Equal shapes can hide a physical offset. On identical grids, detach the
-    # snapshot from napari's mutable paint buffer without resampling.
-    if display.xindexes["z"].equals(source.xindexes["z"]):
-        return source.copy(data=values.copy())
+    layer_data = display.copy(data=data)
+
+    # Positions in the sorted display of the entries of `source`. Comparing ranks rather
+    # than looking labels up supports repeated labels.
+    order: dict[Hashable, npt.NDArray[np.intp]] = {}
+    for dim in source.dims:
+        if dim not in display.dims:
+            continue
+        labels, displayed = source.get_index(dim), display.get_index(dim)
+        if labels.equals(displayed):
+            continue
+        ranks = np.argsort(labels, kind="stable")
+        if labels[ranks].equals(displayed):
+            order[dim] = np.argsort(ranks)
+    layer_data = layer_data.isel(
+        {dim: index for dim, index in order.items() if dim not in VOXEL_DIMS}
+    )
+
+    # Equal shapes can hide a physical offset, so compare the grids themselves.
+    reordered = layer_data.isel(
+        {dim: index for dim, index in order.items() if dim in VOXEL_DIMS}
+    )
+    if reordered.xindexes["z"].equals(source.xindexes["z"]):
+        return source.copy(data=reordered.data)
     mapped = resample_like(
-        display.copy(data=values),
-        source,
+        layer_data,
+        # The reference only provides the spatial grid.
+        source.isel(
+            {dim: 0 for dim in source.dims if dim not in VOXEL_DIMS}, drop=True
+        ),
         np.eye(4),
-        interpolation="nearest",
+        interpolation=interpolation,
         fill_value=0,
     )
     return source.copy(data=mapped.values)

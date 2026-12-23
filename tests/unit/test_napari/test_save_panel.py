@@ -387,3 +387,73 @@ def test_image_with_oblique_template_is_saved_on_its_grid(
     npt.assert_allclose(
         loaded.values[1:-1, 1:-1, 1:-1], volume.values[1:-1, 1:-1, 1:-1]
     )
+
+
+@pytest.mark.filterwarnings("ignore:.*non-uniform spacing")
+def test_image_with_unsorted_template_keeps_its_voxels(
+    viewer, save_panel, qtbot, tmp_path, notifications
+):
+    """Volumes and slices return to the template's order, not the sorted display."""
+    data = create_voxeldata(
+        np.arange(3.0 * 4 * 2 * 2).reshape(3, 4, 2, 2),
+        dims=("component", "k", "j", "i"),
+        extra_coords={"component": [0, 1, 2]},
+        voxel_to_world=np.diag([0.4, 0.1, 0.1, 1.0]),
+    ).isel(component=[2, 0, 1], k=[3, 1, 0])
+    _, [image] = plot_napari(data, viewer=viewer)
+    copy = viewer.add_image(np.asarray(image.data) + 100, name="copy")
+    save_panel._layer_combo.setCurrentText(copy.name)
+    save_panel._template_combo.setCurrentText(image.name)
+
+    _save(save_panel, qtbot, tmp_path / "copy.zarr")
+
+    assert notifications["error"] == []
+    loaded = load(tmp_path / "copy.zarr")
+    npt.assert_array_equal(loaded.values, data.values + 100)
+    npt.assert_array_equal(loaded.coords["component"], [2, 0, 1])
+    npt.assert_array_equal(loaded.coords["k"], [3, 1, 0])
+
+
+def test_image_with_oblique_template_keeps_extra_dimensions(
+    viewer, save_panel, qtbot, tmp_path, sample_voxeldata_3d_oblique, notifications
+):
+    """Every component is mapped onto an oblique template's own voxels."""
+    volume = sample_voxeldata_3d_oblique
+    data = create_voxeldata(
+        np.stack([volume.values] * 3),
+        dims=("component", "k", "j", "i"),
+        extra_coords={"component": [2, 0, 1]},
+        voxel_to_world=volume.vd.voxel_to_world,
+    )
+    _, [image] = plot_napari(data, viewer=viewer)
+    # Fill each displayed component with its own number.
+    component = image.metadata["displayed_xarray"].coords["component"].values
+    values = np.ones(image.data.shape) * component[:, None, None, None]
+    copy = viewer.add_image(values, name="copy")
+    save_panel._layer_combo.setCurrentText(copy.name)
+    save_panel._template_combo.setCurrentText(image.name)
+
+    _save(save_panel, qtbot, tmp_path / "copy.zarr")
+
+    assert notifications["error"] == []
+    loaded = load(tmp_path / "copy.zarr")
+    npt.assert_allclose(
+        loaded.values, np.ones(data.shape) * np.array([2, 0, 1])[:, None, None, None]
+    )
+    npt.assert_array_equal(loaded.coords["component"], [2, 0, 1])
+    npt.assert_allclose(loaded.vd.voxel_to_world, volume.vd.voxel_to_world)
+
+
+def test_lazy_image_with_template_is_not_loaded(
+    viewer, save_panel, sample_voxeldata_3dt
+):
+    """A Dask-backed recording is still written chunk by chunk."""
+    lazy = sample_voxeldata_3dt.chunk({"time": 1})
+    _, [image] = plot_napari(lazy, viewer=viewer)
+    save_panel._layer_combo.setCurrentText(image.name)
+    save_panel._template_combo.setCurrentText(image.name)
+
+    saved = save_panel._build_da()
+
+    assert saved.chunks is not None
+    npt.assert_array_equal(saved.values, sample_voxeldata_3dt.values)

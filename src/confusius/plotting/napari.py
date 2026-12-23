@@ -21,7 +21,7 @@ from confusius._utils.napari import (
     build_napari_layer_data,
     get_label_grid,
     get_napari_layer_geometry,
-    map_labels_to_source,
+    map_layer_to_source,
     share_image_contrast_limits,
 )
 from confusius.validation import canonicalize_voxeldata
@@ -475,7 +475,10 @@ def extract_labels_from_layer(
         if isinstance(metadata_data, xr.DataArray)
         else source
     )
-    label_map = map_labels_to_source(np.asarray(labels_layer.data), display, source)
+    # Copy so that the label map does not follow later strokes on the layer.
+    label_map = map_layer_to_source(
+        np.array(labels_layer.data), display, source, interpolation="nearest"
+    )
     unique_labels = np.unique(label_map.values)
     unique_labels = unique_labels[unique_labels != 0]
     if not unique_labels.size:
