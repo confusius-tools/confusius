@@ -429,7 +429,7 @@ def map_labels_to_source(
 
     values = np.asarray(data)
     if values.shape != display.shape:
-        raise ValueError("labels_layer shape does not match its voxel grid.")
+        raise ValueError("Labels layer shape does not match its voxel grid.")
     # Equal shapes can hide a physical offset. On identical grids, detach the
     # snapshot from napari's mutable paint buffer without resampling.
     if display.xindexes["z"].equals(source.xindexes["z"]):
