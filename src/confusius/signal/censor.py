@@ -8,7 +8,7 @@ from xarray.core.types import InterpOptions
 
 from confusius._utils.stack import find_stack_level
 from confusius._utils.timing import interpolate_timeseries
-from confusius.validation import ensure_time_aligned
+from confusius.validation import ensure_time_aligned, validate_time_series
 
 
 def _validate_sample_mask(
@@ -111,6 +111,8 @@ def interpolate_samples(
     ValueError
         If all samples are censored (cannot interpolate).
     ValueError
+        If the `time` coordinates of `signals` are not strictly increasing.
+    ValueError
         If `signals` is chunked along `time`.
 
     Warns
@@ -185,6 +187,15 @@ def interpolate_samples(
             stacklevel=find_stack_level(),
         )
         return signals
+
+    # The interpolators assume sorted timestamps and return NaN or wrong values
+    # otherwise.
+    validate_time_series(
+        signals,
+        "sample interpolation",
+        require_unchunked_time=False,
+        require_sorted_time=True,
+    )
 
     if signals.chunksizes.get("time", (0,))[1:]:
         raise ValueError(

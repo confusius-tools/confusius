@@ -94,7 +94,8 @@ def validate_sorted_time(data: xr.DataArray, operation_name: str) -> None:
     ValueError
         If `time` coordinates are not strictly increasing.
     """
-    if np.any(np.diff(data.coords[TIME_DIM].values) <= 0):
+    # Along `time` only: pose-dependent `(time, pose)` timestamps are sorted per pose.
+    if (data.coords[TIME_DIM].diff(TIME_DIM) <= 0).any():
         raise ValueError(
             f"time coordinates must be strictly increasing for {operation_name}."
         )
