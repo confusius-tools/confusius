@@ -40,6 +40,25 @@ def test_svd_filters_reject_empty_mask(
 
 
 @pytest.mark.parametrize(
+    "clutter_filter",
+    [
+        partial(clutter_filter_svd_from_indices, low_cutoff=1),
+        partial(clutter_filter_svd_from_energy, low_cutoff=1.0),
+        partial(clutter_filter_svd_from_cumulative_energy, low_cutoff=1.0),
+    ],
+)
+def test_svd_filters_reject_non_finite_block(
+    sample_voxeldata_iq_block_4d, clutter_filter
+):
+    """A NaN sample raises instead of yielding a NaN-filled block."""
+    block = sample_voxeldata_iq_block_4d.copy()
+    block[3, 0, 0, 0] = np.nan
+
+    with pytest.raises(ValueError, match="infs or NaNs"):
+        clutter_filter(block)
+
+
+@pytest.mark.parametrize(
     ("clutter_filter", "args"),
     [
         (clutter_filter_svd_from_indices, ()),
@@ -367,6 +386,15 @@ class TestClutterFilterButterworth:
 
 class TestComputeSvdCumulativeEnergyThreshold:
     """Tests for compute_svd_cumulative_energy_threshold."""
+
+    def test_non_finite_iq_raises(self, sample_voxeldata_iq_dataarray):
+        """A NaN sample raises on compute instead of yielding a NaN threshold."""
+        iq = sample_voxeldata_iq_dataarray.copy()
+        iq[3, 0, 0, 0] = np.nan
+
+        threshold = compute_svd_cumulative_energy_threshold(iq, 2, window_width=10)
+        with pytest.raises(ValueError, match="infs or NaNs"):
+            threshold.compute()
 
     def test_singular_value_index_zero_raises(self, sample_voxeldata_iq_dataarray):
         """singular_value_index=0 raises ValueError."""

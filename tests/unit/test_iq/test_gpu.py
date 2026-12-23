@@ -151,3 +151,18 @@ def test_eager_gpu_recording_is_not_copied(gpu_iq):
 
     assert result.chunks is not None
     assert pool.used_bytes() - used_before < gpu_iq.nbytes
+
+
+def test_non_finite_gpu_iq_raises(gpu_iq):
+    """A NaN sample on the GPU raises like on the CPU instead of yielding NaN output."""
+    gpu_iq.data[3, 0, 0, 0] = cp.nan
+
+    power_doppler = process_iq_to_power_doppler(
+        gpu_iq, low_cutoff=2, clutter_window_width=10, doppler_window_width=5
+    )
+    with pytest.raises(ValueError, match="infs or NaNs"):
+        power_doppler.compute()
+
+    threshold = compute_svd_cumulative_energy_threshold(gpu_iq, 2, window_width=10)
+    with pytest.raises(ValueError, match="infs or NaNs"):
+        threshold.compute()
