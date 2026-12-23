@@ -192,6 +192,22 @@ def test_clean_with_gpu_confounds_matches_cpu(
     )
 
 
+def test_clean_ensure_finite_matches_cpu(signals, gpu_backend):
+    """Non-finite samples of GPU signals are repaired as on the host."""
+    signals = signals.copy(deep=True)
+    # Leading, interior and trailing gaps exercise interpolation and both fills.
+    signals.data[0, 0, 0, 0] = np.nan
+    signals.data[40:43, 1, 2, 3] = np.inf
+    signals.data[-1, 0, 1, 1] = np.nan
+    expected = sig.clean(signals, ensure_finite=True, standardize_method=None)
+
+    result = sig.clean(
+        gpu_backend.to_device(signals), ensure_finite=True, standardize_method=None
+    )
+
+    assert_allclose(gpu_backend.to_host(result), expected.values, rtol=1e-10)
+
+
 def test_interpolate_makima_rejects_gpu_data(signals, gpu_backend):
     """CuPy has no modified Akima interpolator, so `"makima"` fails clearly."""
     mask = xr.DataArray(np.arange(120) % 10 != 0, coords={"time": signals.time})
