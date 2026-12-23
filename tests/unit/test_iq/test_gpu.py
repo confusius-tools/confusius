@@ -100,3 +100,58 @@ def test_cumulative_energy_threshold_matches_cpu(
 
     assert type(result).__module__.startswith("cupy")
     assert_allclose(float(result), float(np.asarray(expected)), rtol=1e-10)
+
+
+def test_eager_gpu_recording_is_not_copied(sample_voxeldata_iq_dataarray, gpu_backend):
+    """Chunking an in-memory CuPy recording does not duplicate it on the GPU."""
+    if gpu_backend.lazy:
+        pytest.skip("Only in-memory recordings can skip the Dask copy.")
+    import cupy as cp
+
+    gpu_iq = gpu_backend.to_device(sample_voxeldata_iq_dataarray)
+    pool = cp.get_default_memory_pool()
+    used_before = pool.used_bytes()
+
+    # Keeping the lazy result alive keeps any copy held by its graph allocated.
+    result = process_iq_to_bmode(gpu_iq, bmode_window_width=5)
+
+    assert result.chunks is not None
+    assert pool.used_bytes() - used_before < gpu_iq.nbytes
+
+
+def test_non_finite_gpu_iq_raises(sample_voxeldata_iq_dataarray, gpu_backend):
+    """A NaN sample on the GPU raises like on the CPU instead of yielding NaN output."""
+    iq = sample_voxeldata_iq_dataarray.copy(deep=True)
+    iq.data[3, 0, 0, 0] = np.nan
+    gpu_iq = gpu_backend.to_device(iq)
+
+    power_doppler = process_iq_to_power_doppler(
+        gpu_iq, low_cutoff=2, clutter_window_width=10, doppler_window_width=5
+    )
+    with pytest.raises(ValueError, match="infs or NaNs"):
+        power_doppler.compute()
+
+    threshold = compute_svd_cumulative_energy_threshold(gpu_iq, 2, window_width=10)
+    with pytest.raises(ValueError, match="infs or NaNs"):
+        threshold.compute()
+
+
+def test_power_doppler_accepts_gpu_clutter_mask(
+    sample_voxeldata_iq_dataarray, gpu_backend
+):
+    """A CuPy-backed clutter mask gives the same result as its NumPy counterpart."""
+    kwargs: dict[str, Any] = {
+        "low_cutoff": 2,
+        "clutter_window_width": 10,
+        "doppler_window_width": 5,
+    }
+    gpu_iq = gpu_backend.to_device(sample_voxeldata_iq_dataarray)
+    mask = sample_voxeldata_iq_dataarray.isel(time=0, drop=True).real > 0.3
+    gpu_mask = gpu_iq.isel(time=0, drop=True).real > 0.3
+
+    expected = process_iq_to_power_doppler(
+        sample_voxeldata_iq_dataarray, clutter_mask=mask, **kwargs
+    )
+    result = process_iq_to_power_doppler(gpu_iq, clutter_mask=gpu_mask, **kwargs)
+
+    assert_allclose(gpu_backend.to_host(result), expected.values, rtol=1e-10)

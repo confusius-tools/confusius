@@ -75,6 +75,43 @@ def _validate_block_and_clutter_mask(
     return signals, masked_signals
 
 
+def _decompose_gram_matrix(
+    gram_matrix: npt.NDArray, *, eigvals_only: bool = False
+) -> npt.NDArray | tuple[npt.NDArray, npt.NDArray]:
+    """Eigendecompose a Hermitian Gram matrix, rejecting non-finite values.
+
+    Parameters
+    ----------
+    gram_matrix : (time, time) numpy.ndarray or cupy.ndarray
+        Hermitian Gram matrix of the IQ signals.
+    eigvals_only : bool, default: False
+        Whether to compute the eigenvalues only.
+
+    Returns
+    -------
+    eigenvalues : (time,) numpy.ndarray or cupy.ndarray
+        Eigenvalues in ascending order.
+    eigenvectors : (time, time) numpy.ndarray or cupy.ndarray
+        Matching eigenvectors as columns. Not returned if `eigvals_only` is `True`.
+
+    Raises
+    ------
+    ValueError
+        If `gram_matrix` contains NaN or infinite values.
+    """
+    xp, xp_scipy = get_array_modules(gram_matrix)
+    if xp is np:
+        # Unlike numpy.linalg, SciPy raises ValueError for non-finite input.
+        return xp_scipy.linalg.eigh(gram_matrix, eigvals_only=eigvals_only)
+    # CuPy has no finiteness check and would return NaN eigenpairs. Non-finite IQ
+    # samples propagate to the Gram matrix, which is much smaller than the window.
+    if not xp.isfinite(gram_matrix).all():
+        raise ValueError("IQ data must not contain infs or NaNs.")
+    if eigvals_only:
+        return xp.linalg.eigvalsh(gram_matrix)
+    return xp.linalg.eigh(gram_matrix)
+
+
 def _compute_gram_eigendecomposition(
     signals: npt.NDArray,
     ascending: bool = False,
@@ -121,11 +158,10 @@ def _compute_gram_eigendecomposition(
         forming the temporal Gram matrix. Add logic to choose the optimal approach
         based on the data dimensions.
     """
-    xp, _ = get_array_modules(signals)
     gram_matrix = signals @ signals.conj().T
 
     # eigh returns eigenvalues in ascending order.
-    eigenvalues, eigenvectors = xp.linalg.eigh(gram_matrix)
+    eigenvalues, eigenvectors = _decompose_gram_matrix(gram_matrix)
 
     if not ascending:
         # Reverse to descending order for index-based filtering (highest energy first).
@@ -716,7 +752,7 @@ def compute_svd_cumulative_energy_threshold(
         # just below the top singular_value_index components, so that components with
         # cumsum strictly greater than this threshold are exactly those top components.
         gram_matrix = signals @ signals.conj().T
-        eigenvalues = xp.linalg.eigvalsh(gram_matrix)
+        eigenvalues = _decompose_gram_matrix(gram_matrix, eigvals_only=True)
         # A length-1 slice keeps the value on the block's device.
         index = len(eigenvalues) - singular_value_index - 1
         return xp.cumsum(eigenvalues)[index : index + 1].real
