@@ -132,13 +132,20 @@ def _yule_walker_2d(
     try:
         rho = xp.linalg.solve(R, r.T[..., np.newaxis])[..., 0].T  # (order, n_voxels)
     except np.linalg.LinAlgError:
+        rho = xp.full(r.shape, np.nan)
+
+    # CuPy does not raise for singular blocks but returns non-finite coefficients, so
+    # the fallback keys on those rather than on the exception. Voxels with non-finite
+    # signals are left alone: their coefficients are undefined, not singular.
+    singular = ~xp.isfinite(rho).all(axis=0) & xp.isfinite(autocorr_norm).all(axis=0)
+    if singular.any():
         warnings.warn(
             "Yule-Walker system singular for some voxels; using pseudoinverse.",
             stacklevel=find_stack_level(),
         )
-        rho = np.stack(
-            [xp.linalg.pinv(R[v]) @ r[:, v] for v in range(n_voxels)], axis=1
-        )
+        rho[:, singular] = (
+            xp.linalg.pinv(R[singular]) @ r.T[singular][..., np.newaxis]
+        )[..., 0].T
 
     # Actual (unnormalized) residual variance.
     sigma_sq = autocorr[0] - np.sum(autocorr[1:] * rho, axis=0)

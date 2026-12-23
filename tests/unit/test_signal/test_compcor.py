@@ -399,6 +399,28 @@ def test_compute_compcor_randomized_svd_matches_reference_and_is_reproducible(
     xr.testing.assert_identical(first, second)
 
 
+@pytest.mark.parametrize("chunks", [None, {"space": 2}], ids=["eager", "dask"])
+def test_compute_compcor_component_with_tied_peaks(chunks):
+    """A component whose largest entries tie with opposite signs is not zeroed."""
+    n_time = 8
+    wave = np.tile([-1.0, 1.0], n_time // 2)
+    signals = xr.DataArray(
+        wave[:, None] * np.array([1.0, -2.0, 3.0, 0.5]),
+        dims=["time", "space"],
+        coords={"time": np.arange(n_time) * 0.1, "space": np.arange(4)},
+    )
+    mask = xr.DataArray(np.ones(4, dtype=bool), coords={"space": signals.space})
+    if chunks is not None:
+        signals = signals.chunk(chunks)
+
+    components = compute_compcor_confounds(
+        signals, noise_mask=mask, n_components=1, detrend=False
+    )
+
+    # The first of the tied entries is made positive.
+    assert_allclose(components.values[:, 0], -wave / np.sqrt(n_time), atol=1e-12)
+
+
 def test_compute_compcor_explained_variance_ratio():
     """Test explained variance ratio against known ground truth.
 

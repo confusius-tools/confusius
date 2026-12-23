@@ -124,6 +124,10 @@ Current development version for the next ConfUSIus release.
   signals to hold `time` in one chunk, like the other temporal filters, and raises
   otherwise; rechunk with `signals.chunk(time=-1)`
   ([#661](https://github.com/confusius-tools/confusius/pull/661)).
+- [`correct_slice_timings`][confusius.multipose.correct_slice_timings] returns
+  `float64` values for integer data instead of casting the interpolated values back to
+  the input dtype
+  ([#661](https://github.com/confusius-tools/confusius/pull/661)).
 
 ### :sparkles: Enhancements
 

@@ -77,6 +77,43 @@ def _validate_block_and_clutter_mask(
     return signals, masked_signals
 
 
+def _decompose_gram_matrix(
+    gram_matrix: npt.NDArray, *, eigvals_only: bool = False
+) -> npt.NDArray | tuple[npt.NDArray, npt.NDArray]:
+    """Eigendecompose a Hermitian Gram matrix, rejecting non-finite values.
+
+    Parameters
+    ----------
+    gram_matrix : (time, time) numpy.ndarray or cupy.ndarray
+        Hermitian Gram matrix of the IQ signals.
+    eigvals_only : bool, default: False
+        Whether to compute the eigenvalues only.
+
+    Returns
+    -------
+    eigenvalues : (time,) numpy.ndarray or cupy.ndarray
+        Eigenvalues in ascending order.
+    eigenvectors : (time, time) numpy.ndarray or cupy.ndarray
+        Matching eigenvectors as columns. Not returned if `eigvals_only` is `True`.
+
+    Raises
+    ------
+    ValueError
+        If `gram_matrix` contains NaN or infinite values.
+    """
+    xp, xp_scipy = get_array_modules(gram_matrix)
+    if xp is np:
+        # Unlike numpy.linalg, SciPy raises ValueError for non-finite input.
+        return xp_scipy.linalg.eigh(gram_matrix, eigvals_only=eigvals_only)
+    # CuPy has no finiteness check and would return NaN eigenpairs. Non-finite IQ
+    # samples propagate to the Gram matrix, which is much smaller than the window.
+    if not xp.isfinite(gram_matrix).all():
+        raise ValueError("IQ data must not contain infs or NaNs.")
+    if eigvals_only:
+        return xp.linalg.eigvalsh(gram_matrix)
+    return xp.linalg.eigh(gram_matrix)
+
+
 def _compute_temporal_basis(
     signals: npt.NDArray,
     svd_solver: SVDSolver,
@@ -129,6 +166,10 @@ def _compute_temporal_basis(
             if isinstance(r_factor, tuple):
                 r_factor = r_factor[0]
             data = r_factor[:n_frames].conj().T
+        # scipy.linalg rejects non-finite input, but CuPy would return NaN. Here
+        # `data` is at most (frames, frames), and non-finite samples survive the QR.
+        if xp is not np and not xp.isfinite(data).all():
+            raise ValueError("IQ data must not contain infs or NaNs.")
         if compute_vectors:
             vectors, singular_values, _ = linalg.svd(data, full_matrices=False)
         else:
@@ -143,10 +184,11 @@ def _compute_temporal_basis(
     data = signals.astype(np.complex64 if single else np.complex128, copy=False)
     gram_matrix = (data @ data.conj().T).astype(np.complex128, copy=False)
     if compute_vectors:
-        eigenvalues, vectors = xp.linalg.eigh(gram_matrix)
+        eigenvalues, vectors = _decompose_gram_matrix(gram_matrix)
         vectors = vectors[:, ::-1]
     else:
-        eigenvalues, vectors = xp.linalg.eigvalsh(gram_matrix), None
+        eigenvalues = _decompose_gram_matrix(gram_matrix, eigvals_only=True)
+        vectors = None
     # Roundoff makes the weakest eigenvalues of the Gram matrix slightly negative, mostly
     # in single precision. Energies are non-negative: negative ones would fall below a
     # zero energy cutoff and bias cumulative energies.

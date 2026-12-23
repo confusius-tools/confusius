@@ -27,6 +27,7 @@ from voxeldata.coordinates import (
 )
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
+from confusius._utils.backends import move_to_host
 from confusius._utils.deprecation import (
     rename_legacy_transforms,
     strip_legacy_transform_prefix,
@@ -2802,6 +2803,8 @@ def save_nifti(
     >>> da = da.vd.assign_transforms(template=np.eye(4))
     >>> cf.io.save_nifti(da, "output.nii.gz", sform="template")
     """
+    # nibabel writes host arrays, and CuPy never converts to NumPy implicitly.
+    data_array = move_to_host(data_array)
     path = Path(path)
     chunk_template = "{chunk}" in str(path)
     if chunk_template and (

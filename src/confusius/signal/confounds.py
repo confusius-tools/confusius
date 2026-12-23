@@ -472,9 +472,13 @@ def _extract_compcor_components(
     # Singular vectors have arbitrary signs, which LAPACK and cuSOLVER pick
     # differently. As scikit-learn's svd_flip, make each component's largest-magnitude
     # entry positive, so results agree across backends.
-    magnitudes = abs(components)
-    peaks = (components * (magnitudes == magnitudes.max(axis=0))).sum(axis=0)
-    components = components * np.sign(peaks)
+    # Only the first such entry sets the sign: summing all entries tied for the largest
+    # magnitude cancelled out for components such as a square wave, zeroing them.
+    xp, _ = get_array_modules(components)
+    rows = xp.arange(components.shape[0])[:, None]
+    peaks = (components * (rows == abs(components).argmax(axis=0))).sum(axis=0)
+    # Not `sign`, which would zero a component whose peak is zero.
+    components = components * (1 - 2 * (peaks < 0))
     # A coordinate, so it lives on the host whatever the backend of the components.
     explained_variance_ratio = to_numpy((s**2) / total_variance)
 
@@ -668,7 +672,7 @@ def compute_compcor_confounds(
         noise_mask = validate_spatial_or_feature_mask(
             signals, noise_mask, "noise_mask", require_exact_dims=True
         )
-        noise_mask_flat = noise_mask.values.flatten()
+        noise_mask_flat = to_numpy(noise_mask.data).flatten()
 
         if noise_mask_flat.shape[0] != n_voxels:
             raise ValueError(

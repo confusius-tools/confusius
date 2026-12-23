@@ -7,6 +7,7 @@ import pandas as pd
 import xarray as xr
 from xarray.core.types import InterpOptions
 
+from confusius._utils.backends import get_array_modules, move_to_host, to_numpy
 from confusius._utils.filtering import make_cosine_drift_regressors
 from confusius.multipose.timing import consolidate_time_coordinate
 from confusius.signal.censor import censor_samples, interpolate_samples
@@ -70,7 +71,7 @@ def _fill_interpolated_boundary_non_finite(
         Signals with any non-finite values left on censored boundaries replaced by the
         nearest kept sample.
     """
-    boolean_mask = np.asarray(sample_mask.values)
+    boolean_mask = to_numpy(sample_mask.data)
     first_kept = int(np.argmax(boolean_mask))
     last_kept = len(boolean_mask) - int(np.argmax(boolean_mask[::-1])) - 1
     n_time = signals.sizes["time"]
@@ -79,9 +80,11 @@ def _fill_interpolated_boundary_non_finite(
     # neither sit on the (time,) boundary masks nor survive the broadcasting below.
     result = signals.drop_vars("time")
     finite = xr.apply_ufunc(np.isfinite, result, dask="allowed")
+    # On the backend of the signals, since CuPy rejects NumPy operands.
+    xp, _ = get_array_modules(signals.data)
     for boundary, kept in (
-        (np.arange(n_time) < first_kept, first_kept),
-        (np.arange(n_time) > last_kept, last_kept),
+        (xp.arange(n_time) < first_kept, first_kept),
+        (xp.arange(n_time) > last_kept, last_kept),
     ):
         if boundary.any():
             missing = xr.DataArray(boundary, dims=["time"]) & ~finite
@@ -150,7 +153,7 @@ def _append_cosine_drift_confounds(
 
     if confounds.ndim == 1:
         existing_confounds = xr.DataArray(
-            confounds.values[:, None],
+            to_numpy(confounds.data)[:, None],
             dims=["time", "confound"],
             coords={
                 "time": confounds.coords["time"],
@@ -321,12 +324,18 @@ def clean(
     """
     validate_time_series(signals, operation_name="clean", require_unchunked_time=False)
 
+    # The sample mask and the confounds are small and consumed on the host, where they
+    # are moved once so that the steps below never mix them with GPU signals.
     if sample_mask is not None:
-        sample_mask = ensure_time_aligned(
-            signals, sample_mask, "sample_mask", ndim=1, allow_dataframe=False
+        sample_mask = move_to_host(
+            ensure_time_aligned(
+                signals, sample_mask, "sample_mask", ndim=1, allow_dataframe=False
+            )
         )
     if confounds is not None:
-        confounds = ensure_time_aligned(signals, confounds, "confounds", ndim=2)
+        confounds = move_to_host(
+            ensure_time_aligned(signals, confounds, "confounds", ndim=2)
+        )
 
     if filter_kwargs is not None and not isinstance(filter_kwargs, dict):
         raise TypeError("filter_kwargs must be a dict or None")

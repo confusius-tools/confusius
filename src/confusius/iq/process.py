@@ -585,6 +585,10 @@ def process_iq_block_with_clutter_filter(
         processed volume. `process_block_func` may accept additional arguments
         provided via `kwargs`, but must ignore any extra keyword arguments. Note that
         `fs` will be passed to `process_block_func`.
+        The array it receives is a view of the clutter-filtered block, which is
+        `block` itself when the filter is a no-op, and overlaps the next window's
+        view when `window_stride` is smaller than `window_width`.
+        `process_block_func` must therefore not modify it in place.
     clutter_mask : (k, j, i) numpy.ndarray, optional
         Boolean mask to define clutter regions. Only used by SVD-based clutter filters
         to compute clutter vectors from masked voxels. If not provided, all voxels are

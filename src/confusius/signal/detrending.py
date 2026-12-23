@@ -13,7 +13,9 @@ def _polynomial_detrend_wrapper(data, axis, order):
         data = xp.moveaxis(data, axis, 0)
 
     n_timepoints = data.shape[0]
-    time_vals = xp.arange(n_timepoints)
+    # Float, since the integer powers of the Vandermonde matrix overflow int64 on long
+    # series (order 5 above about 6200 timepoints).
+    time_vals = xp.arange(n_timepoints, dtype=xp.float64)
 
     data_2d = data.reshape(n_timepoints, -1)
     poly_coeffs = xp.polyfit(time_vals, data_2d, order)

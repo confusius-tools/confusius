@@ -213,6 +213,19 @@ def test_interpolate_missing_time_coords(make_sample_timeseries):
         interpolate_samples(signals, sample_mask)
 
 
+def test_interpolate_rejects_unsorted_time(make_sample_timeseries):
+    """Signals whose `time` coordinate is not increasing are rejected."""
+    signals = make_sample_timeseries(n_time=20).isel(time=slice(None, None, -1))
+    mask = np.ones(20, dtype=bool)
+    mask[5] = False
+
+    with (
+        pytest.warns(UserWarning, match="cannot be verified"),
+        pytest.raises(ValueError, match="must be strictly increasing"),
+    ):
+        interpolate_samples(signals, mask)
+
+
 def test_interpolate_pose_dependent_time_matches_per_pose(sample_voxeldata_3dt_pose):
     """Test `(time, pose)` signals are interpolated pose by pose on their own
     timestamps and keep the pose-dependent coordinate."""

@@ -75,6 +75,15 @@ def test_detrend_matches_reference(make_sample_timeseries, order):
     xr.testing.assert_identical(result.coords.to_dataset(), signals.coords.to_dataset())
 
 
+def test_detrend_high_order_long_series_matches_reference(make_sample_timeseries):
+    """A fifth-order trend is removed from a series long enough to overflow int64."""
+    signals = _add_polynomial_trend(make_sample_timeseries(n_time=8000, n_voxels=3), 5)
+
+    result = detrend(signals, order=5)
+
+    assert_allclose(result.values, _reference_detrend(signals.values, 5), atol=1e-6)
+
+
 def test_detrend_defaults_to_linear(make_sample_timeseries):
     """Without an order, detrending is linear."""
     signals = _add_polynomial_trend(make_sample_timeseries(n_time=100), 2)

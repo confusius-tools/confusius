@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+import xarray as xr
 from numpy.testing import assert_allclose
 
 from confusius.glm import FirstLevelModel, SecondLevelModel
@@ -58,6 +59,31 @@ def test_first_level_contrasts_match_cpu(
             atol=1e-12,
             err_msg=output_type,
         )
+
+
+def test_first_level_with_gpu_confounds_matches_cpu(
+    activated_data, events, gpu_backend
+):
+    """Confounds living on the GPU give the contrast of their host copy."""
+    confounds = xr.DataArray(
+        np.random.default_rng(0).standard_normal((activated_data.sizes["time"], 2)),
+        dims=("time", "confound"),
+        coords={"time": activated_data.time},
+    )
+    expected = FirstLevelModel().fit(activated_data, events=events, confounds=confounds)
+
+    result = FirstLevelModel().fit(
+        gpu_backend.to_device(activated_data),
+        events=events,
+        confounds=gpu_backend.to_device(confounds),
+    )
+
+    assert_allclose(
+        gpu_backend.to_host(result.compute_contrast("A - B"), keeps_laziness=False),
+        expected.compute_contrast("A - B").values,
+        rtol=1e-8,
+        atol=1e-12,
+    )
 
 
 def test_first_level_multiple_runs_match_cpu(activated_data, events, gpu_backend):
