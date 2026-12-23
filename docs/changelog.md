@@ -17,6 +17,9 @@ Current development version for the next ConfUSIus release.
   ([#675](https://github.com/confusius-tools/confusius/pull/675)).
 - Parallel tests no longer hang when an idle loky worker times out during a run
   ([#679](https://github.com/confusius-tools/confusius/pull/679)).
+- The oldest supported version of each direct dependency is now tested on every pull
+  request. ConfUSIus now requires scikit-learn 1.7.2 and nibabel 5.2.0 or later
+  ([#698](https://github.com/confusius-tools/confusius/pull/698)).
 
 ### :frame_photo: Napari plugin
 
