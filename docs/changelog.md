@@ -6,7 +6,7 @@ icon: lucide/history
 
 # Changelog
 
-## 0.11.2.dev0
+## 0.12.0.dev0
 
 Current development version for the next ConfUSIus release.
 
