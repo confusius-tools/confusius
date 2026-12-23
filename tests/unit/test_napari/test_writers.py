@@ -375,6 +375,19 @@ class TestWriteDrawnLabels:
         from confusius.plotting import draw_napari_labels
 
         background = request.getfixturevalue(background_name)
+        if "time" not in background.dims:
+            # A single frame can still carry absolute acquisition times per slice.
+            background = background.assign_coords(
+                slice_time=xr.DataArray(
+                    np.arange(background.sizes["k"]) * 0.1,
+                    dims="k",
+                    attrs={
+                        "units": "s",
+                        "volume_acquisition_reference": "start",
+                        "volume_acquisition_duration": 0.05,
+                    },
+                )
+            )
         # A headless ViewerModel stands in for a Viewer, which needs OpenGL.
         viewer = cast("Viewer", ViewerModel())
         _, labels_layer = draw_napari_labels(background, viewer=viewer)
@@ -389,6 +402,8 @@ class TestWriteDrawnLabels:
 
         loaded = load(path).compute()
         assert loaded.dims == ("k", "j", "i")
+        assert "time" not in loaded.coords
+        assert "slice_time" not in loaded.coords
         assert np.issubdtype(loaded.dtype, np.integer)
         npt.assert_array_equal(loaded.values, painted)
         npt.assert_allclose(loaded.vd.voxel_to_world, background.vd.voxel_to_world)

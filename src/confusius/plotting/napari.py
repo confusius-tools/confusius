@@ -296,13 +296,13 @@ def _make_label_template(data: xr.DataArray, name: str) -> xr.DataArray:
     xarray.DataArray
         All-zero label map, without the time dimension or attributes of `data`.
     """
-    # Timing coordinates, such as a scalar `time` or `slice_time`, are meaningless on
-    # a label map.
+    # Selecting a single frame leaves a scalar time and a slice_time coordinate
+    # indexed only by the sweep dimension. Neither belongs on a label map.
     data = data.drop_vars(
         [
             coord_name
             for coord_name, coord in data.coords.items()
-            if TIME_DIM in (coord_name, *coord.dims)
+            if coord_name in (TIME_DIM, "slice_time") or TIME_DIM in coord.dims
         ]
     )
     if TIME_DIM in data.dims:
