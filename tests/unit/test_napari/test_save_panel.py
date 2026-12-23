@@ -17,7 +17,7 @@ import confusius._napari._data._save_panel as save_module
 from confusius._napari._data._save_panel import SavePanel
 from confusius._napari._signals._panel import SignalPanel
 from confusius.io import load
-from confusius.plotting.napari import plot_napari
+from confusius.plotting.napari import draw_napari_labels, plot_napari
 
 
 @pytest.fixture
@@ -153,6 +153,24 @@ def test_drawn_labels_are_saved_on_the_image_grid(
         # Only a template carries DataArray attributes.
         assert ("long_name" in loaded.attrs) is (template is not None)
     assert notifications["error"] == []
+
+
+def test_drawn_labels_as_own_template_keep_source_grid(
+    viewer, save_panel, qtbot, tmp_path, sample_voxeldata_3d_oblique
+):
+    """Selecting the labels themselves must not save the resampled display grid."""
+    background = sample_voxeldata_3d_oblique
+    _, labels = draw_napari_labels(background, viewer=viewer)
+    np.asarray(labels.data)[...] = 7
+    save_panel._layer_combo.setCurrentText(labels.name)
+    save_panel._template_combo.setCurrentText(labels.name)
+    assert save_panel._template_combo.currentData() is labels
+    path = tmp_path / "labels.nii.gz"
+    _save(save_panel, qtbot, path)
+
+    saved = load(path)
+    npt.assert_array_equal(saved.values, np.full(background.shape, 7, dtype=np.int32))
+    npt.assert_allclose(saved.vd.voxel_to_world, background.vd.voxel_to_world)
 
 
 def test_loaded_layers_are_saved_from_their_source_with_label_edits(
