@@ -157,8 +157,6 @@ def _restore_edited_labels(
     from confusius._utils.napari import map_labels_to_source
 
     painted = np.asarray(data)
-    if painted.shape != display.shape:
-        return source
     # Boolean masks are displayed as an integer copy, and oblique label maps as a
     # resampled one, so edits never reach the stored DataArrays: compare the layer
     # with what it was created from. Unedited layers keep their source untouched,

@@ -469,3 +469,22 @@ class TestWriteDrawnLabels:
         xr.testing.assert_equal(
             extract_labels_from_layer(labels_layer, background), loaded
         )
+
+    def test_replaced_data_with_another_shape_raises(
+        self, tmp_path: Path, sample_voxeldata_3d: xr.DataArray
+    ) -> None:
+        """A cropped layer is rejected rather than saved as an empty label map."""
+        from napari import Viewer
+        from napari.components import ViewerModel
+
+        from confusius.plotting import draw_napari_labels
+
+        # A headless ViewerModel stands in for a Viewer, which needs OpenGL.
+        viewer = cast("Viewer", ViewerModel())
+        _, labels_layer = draw_napari_labels(sample_voxeldata_3d, viewer=viewer)
+        cropped = np.ones_like(labels_layer.data)[..., :-1]
+
+        path = tmp_path / "labels.nii.gz"
+        with pytest.raises(ValueError, match="shape does not match"):
+            write_nifti_labels(str(path), cropped, {"metadata": labels_layer.metadata})
+        assert not path.exists()
