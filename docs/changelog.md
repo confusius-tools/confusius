@@ -6,38 +6,38 @@ icon: lucide/history
 
 # Changelog
 
-## 0.11.2.dev0
+## 0.12.0.dev0
 
 Current development version for the next ConfUSIus release.
 
-### :wrench: Maintenance
-
-- The test checking that wheel scrolling over a combo box scrolls the napari sidebar
-  no longer fails intermittently when the machine is under load
-  ([#675](https://github.com/confusius-tools/confusius/pull/675)).
-
 ### :frame_photo: Napari plugin
 
-- The video panel reads videos itself and works alongside napari-video 0.3. ConfUSIus
-  no longer installs napari-video or OpenCV, and variable frame rate videos are decoded
-  at the right frame ([#682](https://github.com/confusius-tools/confusius/pull/682)).
+- Saving a Labels layer created by
+  [`draw_napari_labels`][confusius.plotting.draw_napari_labels] from the napari
+  UI now writes the painted integer labels on the background's original grid,
+  even when the layer itself is selected under **Coordinates from**. The saved
+  map excludes the background image and its acquisition timing
+  ([#652](https://github.com/confusius-tools/confusius/pull/652)).
+- **Breaking change**. [`extract_labels_from_layer`][confusius.plotting.extract_labels_from_layer]
+  now returns a single integer label map matching the saved layer. The extra
+  `mask` dimension is gone. Replace `labels.sel(mask=2)` with
+  `labels.where(labels == 2, 0)` to isolate label 2
+  ([#652](https://github.com/confusius-tools/confusius/pull/652)).
 - **Breaking:** napari layers created by ConfUSIus keep the DataArray they display in
   `layer.metadata["displayed_xarray"]` instead of `layer.metadata["xarray"]`. Scripts
   reading `layer.metadata["xarray"]` must be updated. `layer.metadata["source_xarray"]`,
   the DataArray the layer was created from, is unchanged
   ([#655](https://github.com/confusius-tools/confusius/pull/655)).
-- Saving a Labels layer created by
-  [`draw_napari_labels`][confusius.plotting.draw_napari_labels] from the napari
-  UI writes the painted integer label map on the background's spatial grid. It wrote
-  the background image instead: as `float32` for a 3D background, and as the whole
-  time series for a `(time, k, j, i)` one
-  ([#652](https://github.com/confusius-tools/confusius/pull/652)).
 - Labels drawn over an oblique image are saved on the image's own grid instead of the
   axis-aligned grid it is displayed on. This applies to Labels layers added from the
   Signals panel and to layers saved from the Data I/O Save panel with a "Coordinates
   from" template, which are mapped back onto the template's grid (nearest-neighbor
   for labels, linear for images). Labels saved with a template no longer inherit the
   template image's attributes
+  ([#655](https://github.com/confusius-tools/confusius/pull/655)).
+- Labels drawn over an image are saved and extracted on the right volumes and slices
+  when its coordinates are not sorted, and over oblique images with an extra dimension
+  such as `component`
   ([#655](https://github.com/confusius-tools/confusius/pull/655)).
 - The QC panel computes DVARS, tSNR, CV and the carpet plot of an oblique recording
   on its own grid. It used the copy resampled for display, so metrics mixed
@@ -53,6 +53,31 @@ Current development version for the next ConfUSIus release.
 - The Registration panel reports an error when a registration mask selects no voxel
   of its image. The run used to return the initial transform as a completed
   registration ([#674](https://github.com/confusius-tools/confusius/pull/674)).
+
+## 0.11.2
+
+Released 2026-12-23.
+
+### :wrench: Maintenance
+
+- The test checking that wheel scrolling over a combo box scrolls the napari sidebar
+  no longer fails intermittently when the machine is under load
+  ([#675](https://github.com/confusius-tools/confusius/pull/675)).
+- Parallel tests no longer hang when an idle loky worker times out during a run
+  ([#679](https://github.com/confusius-tools/confusius/pull/679)).
+- The oldest supported version of each direct dependency is now tested on every pull
+  request. ConfUSIus now requires scikit-learn 1.7.2 and nibabel 5.2.0 or later
+  ([#698](https://github.com/confusius-tools/confusius/pull/698)).
+
+### :frame_photo: Napari plugin
+
+- The video panel reads videos itself and works alongside napari-video 0.3. ConfUSIus
+  no longer installs napari-video or OpenCV, and variable frame rate videos are decoded
+  at the right frame ([#682](https://github.com/confusius-tools/confusius/pull/682)).
+- Closing the guided tour no longer risks crashing napari with PyQt6 6.12
+  ([#696](https://github.com/confusius-tools/confusius/pull/696)).
+- The test checking the layout of the video canvas is skipped on macOS, where it
+  failed intermittently ([#697](https://github.com/confusius-tools/confusius/pull/697)).
 
 ## 0.11.1
 

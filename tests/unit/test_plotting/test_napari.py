@@ -832,7 +832,6 @@ class TestDrawNapariLabels:
         painted = np.asarray(labels_layer.data)
         painted[:] = np.where(np.indices(painted.shape)[2] % 2, 7, 3)
         label_map = extract_labels_from_layer(labels_layer, sample_voxeldata_3d_oblique)
-        assert label_map.shape[1:] == sample_voxeldata_3d_oblique.shape
         assert has_voxel_to_world_index(label_map)
         display = labels_layer.metadata["displayed_xarray"]
         voxel_points = np.stack(
@@ -856,10 +855,7 @@ class TestDrawNapariLabels:
         expected = np.zeros(voxel_points.shape[1], dtype=np.int32)
         expected[valid] = painted[tuple(nearest[:, valid])]
         expected = expected.reshape(sample_voxeldata_3d_oblique.shape)
-        for label in (3, 7):
-            npt.assert_array_equal(
-                label_map.sel(mask=label), np.where(expected == label, label, 0)
-            )
+        npt.assert_array_equal(label_map, expected)
         npt.assert_allclose(
             label_map.vd.voxel_to_world,
             sample_voxeldata_3d_oblique.vd.voxel_to_world,
@@ -910,10 +906,7 @@ class TestExtractLabelsFromLayer:
             expected[:, :, :-1] = painted[:, :, 1:]
         else:
             expected[:] = painted
-        for label in (3, 7):
-            npt.assert_array_equal(
-                result.sel(mask=label), np.where(expected == label, label, 0)
-            )
+        npt.assert_array_equal(result, expected)
         npt.assert_allclose(result.vd.voxel_to_world, reference.vd.voxel_to_world)
         npt.assert_array_equal(result.coords["i"], reference.coords["i"])
 
@@ -954,10 +947,10 @@ class TestExtractLabelsFromLayer:
             extract_labels_from_layer(labels_layer, sample_voxeldata_3d)
         viewer.close()
 
-    def test_multiple_labels_stack_as_sorted_disjoint_slices(
+    def test_multiple_labels_keep_their_ids_in_one_map(
         self, sample_roi_labels, make_napari_viewer
     ) -> None:
-        """Each unique non-zero label becomes its own mask slice, sorted ascending."""
+        """A snapshot keeps all label IDs even after the layer is repainted."""
         viewer = make_napari_viewer()
         _, [labels_layer] = plot_napari(
             sample_roi_labels,
@@ -969,13 +962,10 @@ class TestExtractLabelsFromLayer:
         assert isinstance(labels_layer, Labels)
         result = extract_labels_from_layer(labels_layer, sample_roi_labels)
 
-        # np.unique sorts ascending: motor=3, somatosensory=7, visual=42.
-        npt.assert_array_equal(result.coords["mask"].values, [3, 7, 42])
-        for label in (3, 7, 42):
-            npt.assert_array_equal(
-                result.sel(mask=label).values,
-                np.where(sample_roi_labels.values == label, label, 0).astype(np.int32),
-            )
+        np.asarray(labels_layer.data)[...] = 0
+        assert result.dims == ("k", "j", "i")
+        assert "time" not in result.coords
+        npt.assert_array_equal(result.values, sample_roi_labels.values)
         viewer.close()
 
     def test_preserves_spatial_coordinates(
@@ -1017,7 +1007,13 @@ class TestExtractLabelsFromLayer:
         assert isinstance(labels_layer, Labels)
         result = extract_labels_from_layer(labels_layer, sample_voxeldata_3dt)
 
-        assert result.dims == ("mask", "k", "j", "i")
+        assert result.dims == ("k", "j", "i")
+        assert "time" not in result.coords
+        signals = sample_voxeldata_3dt.vd.extract_with_labels(result)
+        npt.assert_array_equal(signals.region, [3, 7, 42])
+        for label in (3, 7, 42):
+            expected = sample_voxeldata_3dt.values[:, sample_roi_labels.values == label]
+            npt.assert_allclose(signals.sel(region=label), expected.mean(axis=1))
         viewer.close()
 
     def test_attrs_round_trip_label_metadata(

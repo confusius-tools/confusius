@@ -17,7 +17,11 @@ import confusius._napari._data._save_panel as save_module
 from confusius._napari._data._save_panel import SavePanel
 from confusius._napari._signals._panel import SignalPanel
 from confusius.io import load
-from confusius.plotting.napari import extract_labels_from_layer, plot_napari
+from confusius.plotting.napari import (
+    draw_napari_labels,
+    extract_labels_from_layer,
+    plot_napari,
+)
 from confusius.xarray import create_voxeldata
 
 
@@ -178,6 +182,42 @@ def test_drawn_labels_are_saved_on_the_image_grid(
     assert notifications["error"] == []
 
 
+def test_drawn_labels_as_own_template_keep_source_grid(
+    viewer, save_panel, qtbot, tmp_path, sample_voxeldata_3d_oblique
+):
+    """Selecting the labels themselves must not save the resampled display grid."""
+    background = sample_voxeldata_3d_oblique
+    _, labels = draw_napari_labels(background, viewer=viewer)
+    np.asarray(labels.data)[...] = 7
+    save_panel._layer_combo.setCurrentText(labels.name)
+    save_panel._template_combo.setCurrentText(labels.name)
+    assert save_panel._template_combo.currentData() is labels
+    path = tmp_path / "labels.nii.gz"
+    _save(save_panel, qtbot, path)
+
+    saved = load(path)
+    npt.assert_array_equal(saved.values, np.full(background.shape, 7, dtype=np.int32))
+    npt.assert_allclose(saved.vd.voxel_to_world, background.vd.voxel_to_world)
+
+
+def test_image_as_own_template_saves_replaced_data(
+    viewer, save_panel, qtbot, tmp_path, sample_voxeldata_3d
+):
+    """An image processed in the viewer is saved, not the array it was opened from."""
+    _, [image] = plot_napari(sample_voxeldata_3d, viewer=viewer)
+    processed = np.asarray(sample_voxeldata_3d) * 2 + 1
+    image.data = processed  # ty: ignore[invalid-assignment]
+    save_panel._layer_combo.setCurrentText(image.name)
+    save_panel._template_combo.setCurrentText(image.name)
+    assert save_panel._template_combo.currentData() is image
+    path = tmp_path / "image.zarr"
+    _save(save_panel, qtbot, path)
+
+    saved = load(path)
+    npt.assert_array_equal(saved.values, processed)
+    npt.assert_allclose(saved.vd.voxel_to_world, sample_voxeldata_3d.vd.voxel_to_world)
+
+
 def test_loaded_layers_are_saved_from_their_source_with_label_edits(
     viewer,
     save_panel,
@@ -262,6 +302,27 @@ def test_invalid_saves_report_an_error_and_unlock_the_panel(
     assert save_panel._save_btn.isEnabled()
 
 
+def test_labels_with_another_shape_report_an_error(
+    viewer, save_panel, tmp_path, sample_voxeldata_3d, notifications
+):
+    """A cropped labels layer is reported by the panel, not raised from its slot."""
+    _, labels = draw_napari_labels(sample_voxeldata_3d, viewer=viewer)
+    cropped = np.ones(labels.data.shape, dtype=np.int32)[..., :-1]
+    labels.data = cropped  # ty: ignore[invalid-assignment]
+    save_panel._layer_combo.setCurrentText(labels.name)
+    save_panel._template_combo.setCurrentIndex(-1)
+    path = tmp_path / "labels.nii.gz"
+    save_panel._path_edit.setText(str(path))
+    save_panel._save_btn.click()
+
+    assert notifications["error"] == [
+        "Labels layer shape does not match its voxel grid."
+    ]
+    assert notifications["info"] == []
+    assert not path.exists()
+    assert save_panel._save_btn.isEnabled()
+
+
 @pytest.mark.parametrize("source", ["signals_panel", "template_3d", "template_4d"])
 def test_labels_drawn_over_oblique_image_are_saved_on_its_grid(
     viewer, save_panel, qtbot, tmp_path, oblique_recording, source, notifications
@@ -300,7 +361,7 @@ def test_labels_drawn_over_oblique_image_are_saved_on_its_grid(
         dict.fromkeys(displayed.dims[:-3], 0)
     )
     expected = extract_labels_from_layer(labels, volume)
-    npt.assert_array_equal(loaded.values, expected.sum("mask").values)
+    npt.assert_array_equal(loaded.values, expected.values)
     assert set(np.unique(loaded.values)) == {0, 3}
 
 
@@ -326,3 +387,73 @@ def test_image_with_oblique_template_is_saved_on_its_grid(
     npt.assert_allclose(
         loaded.values[1:-1, 1:-1, 1:-1], volume.values[1:-1, 1:-1, 1:-1]
     )
+
+
+@pytest.mark.filterwarnings("ignore:.*non-uniform spacing")
+def test_image_with_unsorted_template_keeps_its_voxels(
+    viewer, save_panel, qtbot, tmp_path, notifications
+):
+    """Volumes and slices return to the template's order, not the sorted display."""
+    data = create_voxeldata(
+        np.arange(3.0 * 4 * 2 * 2).reshape(3, 4, 2, 2),
+        dims=("component", "k", "j", "i"),
+        extra_coords={"component": [0, 1, 2]},
+        voxel_to_world=np.diag([0.4, 0.1, 0.1, 1.0]),
+    ).isel(component=[2, 0, 1], k=[3, 1, 0])
+    _, [image] = plot_napari(data, viewer=viewer)
+    copy = viewer.add_image(np.asarray(image.data) + 100, name="copy")
+    save_panel._layer_combo.setCurrentText(copy.name)
+    save_panel._template_combo.setCurrentText(image.name)
+
+    _save(save_panel, qtbot, tmp_path / "copy.zarr")
+
+    assert notifications["error"] == []
+    loaded = load(tmp_path / "copy.zarr")
+    npt.assert_array_equal(loaded.values, data.values + 100)
+    npt.assert_array_equal(loaded.coords["component"], [2, 0, 1])
+    npt.assert_array_equal(loaded.coords["k"], [3, 1, 0])
+
+
+def test_image_with_oblique_template_keeps_extra_dimensions(
+    viewer, save_panel, qtbot, tmp_path, sample_voxeldata_3d_oblique, notifications
+):
+    """Every component is mapped onto an oblique template's own voxels."""
+    volume = sample_voxeldata_3d_oblique
+    data = create_voxeldata(
+        np.stack([volume.values] * 3),
+        dims=("component", "k", "j", "i"),
+        extra_coords={"component": [2, 0, 1]},
+        voxel_to_world=volume.vd.voxel_to_world,
+    )
+    _, [image] = plot_napari(data, viewer=viewer)
+    # Fill each displayed component with its own number.
+    component = image.metadata["displayed_xarray"].coords["component"].values
+    values = np.ones(image.data.shape) * component[:, None, None, None]
+    copy = viewer.add_image(values, name="copy")
+    save_panel._layer_combo.setCurrentText(copy.name)
+    save_panel._template_combo.setCurrentText(image.name)
+
+    _save(save_panel, qtbot, tmp_path / "copy.zarr")
+
+    assert notifications["error"] == []
+    loaded = load(tmp_path / "copy.zarr")
+    npt.assert_allclose(
+        loaded.values, np.ones(data.shape) * np.array([2, 0, 1])[:, None, None, None]
+    )
+    npt.assert_array_equal(loaded.coords["component"], [2, 0, 1])
+    npt.assert_allclose(loaded.vd.voxel_to_world, volume.vd.voxel_to_world)
+
+
+def test_lazy_image_with_template_is_not_loaded(
+    viewer, save_panel, sample_voxeldata_3dt
+):
+    """A Dask-backed recording is still written chunk by chunk."""
+    lazy = sample_voxeldata_3dt.chunk({"time": 1})
+    _, [image] = plot_napari(lazy, viewer=viewer)
+    save_panel._layer_combo.setCurrentText(image.name)
+    save_panel._template_combo.setCurrentText(image.name)
+
+    saved = save_panel._build_da()
+
+    assert saved.chunks is not None
+    npt.assert_array_equal(saved.values, sample_voxeldata_3dt.values)

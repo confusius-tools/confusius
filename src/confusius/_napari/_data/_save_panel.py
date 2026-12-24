@@ -27,8 +27,8 @@ from qtpy.QtWidgets import (
 from confusius._napari._io._writers import (
     _convert_layer_to_voxeldata,
     get_layer_voxeldata,
-    resample_layer_values,
 )
+from confusius._utils.napari import map_layer_to_source
 
 if TYPE_CHECKING:
     import napari
@@ -228,7 +228,12 @@ class SavePanel(QWidget):
         layer_name = layer.name
         template_layer = self._template_combo.currentData()
 
-        if template_layer is not None:
+        # Label maps used as their own template already know their grid, and the writer
+        # also keeps their dtype and attributes, and leaves unedited ones untouched.
+        # Images do not qualify: the writer saves their source array, not data replaced
+        # since.
+        is_own_labels = template_layer is layer and isinstance(layer, Labels)
+        if template_layer is not None and not is_own_labels:
             # The layer data matches the template's displayed grid, which is
             # resampled when the template is oblique: map it back onto the grid
             # the template was created from.
@@ -252,13 +257,12 @@ class SavePanel(QWidget):
             display = display.isel(leading, drop=True)
             source = source.isel(leading, drop=True)
             is_labels = isinstance(layer, Labels)
-            values = resample_layer_values(
+            saved = map_layer_to_source(
                 layer.data,
                 display,
                 source,
                 interpolation="nearest" if is_labels else "linear",
-            )
-            saved = source.copy(data=values).rename(layer_name)
+            ).rename(layer_name)
             if is_labels:
                 # Labels are not described by the template image's attributes.
                 saved = saved.astype(layer.data.dtype)
@@ -331,7 +335,11 @@ class SavePanel(QWidget):
             )
             return
 
-        da = self._build_da()
+        try:
+            da = self._build_da()
+        except ValueError as exc:
+            show_error(str(exc))
+            return
         if da is None:
             return
 

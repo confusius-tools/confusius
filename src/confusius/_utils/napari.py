@@ -2,6 +2,7 @@
 
 import warnings
 from collections import defaultdict
+from collections.abc import Hashable
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -403,6 +404,83 @@ def build_napari_layer_data(
     return layers
 
 
+def map_layer_to_source(
+    data: Any,
+    display: xr.DataArray,
+    source: xr.DataArray,
+    interpolation: Literal["linear", "nearest"],
+) -> xr.DataArray:
+    """Return napari layer data on the grid of the array the layer was created from.
+
+    Displaying an array sorts its coordinates and resamples oblique geometry onto an
+    axis-aligned grid. This undoes both: values are put back in the order of `source`,
+    and resampled only when its grid still differs.
+
+    Parameters
+    ----------
+    data : array-like
+        Layer data, on the grid of `display`.
+    display : xarray.DataArray
+        VoxelData array describing the grid of the napari layer.
+    source : xarray.DataArray
+        VoxelData array defining the output grid and metadata.
+    interpolation : {"linear", "nearest"}
+        Interpolation used when the grids differ: `"nearest"` keeps label IDs intact,
+        `"linear"` suits intensities.
+
+    Returns
+    -------
+    xarray.DataArray
+        Copy of `source` holding `data`. Voxels outside the display grid are zero. Data
+        that needs no resampling is not loaded when lazy, nor copied when already in
+        the order of `source`.
+
+    Raises
+    ------
+    ValueError
+        If the layer shape does not match the display grid.
+    """
+    from confusius.registration.resampling import resample_like
+
+    if np.shape(data) != display.shape:
+        raise ValueError("Labels layer shape does not match its voxel grid.")
+    layer_data = display.copy(data=data)
+
+    # Positions in the sorted display of the entries of `source`. Comparing ranks rather
+    # than looking labels up supports repeated labels.
+    order: dict[Hashable, npt.NDArray[np.intp]] = {}
+    for dim in source.dims:
+        if dim not in display.dims:
+            continue
+        labels, displayed = source.get_index(dim), display.get_index(dim)
+        if labels.equals(displayed):
+            continue
+        ranks = np.argsort(labels, kind="stable")
+        if labels[ranks].equals(displayed):
+            order[dim] = np.argsort(ranks)
+    layer_data = layer_data.isel(
+        {dim: index for dim, index in order.items() if dim not in VOXEL_DIMS}
+    )
+
+    # Equal shapes can hide a physical offset, so compare the grids themselves.
+    reordered = layer_data.isel(
+        {dim: index for dim, index in order.items() if dim in VOXEL_DIMS}
+    )
+    if reordered.xindexes["z"].equals(source.xindexes["z"]):
+        return source.copy(data=reordered.data)
+    mapped = resample_like(
+        layer_data,
+        # The reference only provides the spatial grid.
+        source.isel(
+            {dim: 0 for dim in source.dims if dim not in VOXEL_DIMS}, drop=True
+        ),
+        np.eye(4),
+        interpolation=interpolation,
+        fill_value=0,
+    )
+    return source.copy(data=mapped.values)
+
+
 def build_labels_layer_metadata(
     metadata: dict[str, Any], name: str, shape: tuple[int, ...]
 ) -> dict[str, xr.DataArray]:
@@ -452,6 +530,34 @@ def build_labels_layer_metadata(
     return templates
 
 
+def get_label_grid(data: xr.DataArray) -> xr.DataArray:
+    """Remove acquisition timing and storage encoding from a reference grid.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        VoxelData array used as the painting background.
+
+    Returns
+    -------
+    xarray.DataArray
+        VoxelData array without time, timing coordinates, or storage encoding.
+    """
+    # Selecting a single frame leaves a scalar time and a slice_time coordinate
+    # indexed only by the sweep dimension. Neither belongs on a label map.
+    data = data.drop_vars(
+        [
+            coord_name
+            for coord_name, coord in data.coords.items()
+            if coord_name in (TIME_DIM, "slice_time") or TIME_DIM in coord.dims
+        ]
+    )
+    if TIME_DIM in data.dims:
+        data = data.isel({TIME_DIM: 0})
+    # Labels must not be stored with the dtype, scale, or fill value of the background.
+    return data.drop_encoding()
+
+
 def _make_label_template(data: xr.DataArray, name: str) -> xr.DataArray:
     """Return an all-zero int32 label map on the spatial grid of a VoxelData array.
 
@@ -467,13 +573,7 @@ def _make_label_template(data: xr.DataArray, name: str) -> xr.DataArray:
     xarray.DataArray
         All-zero label map, without the time dimension or attributes of `data`.
     """
-    # Timing coordinates, such as a scalar `time` or `slice_time`, are meaningless on
-    # a label map.
-    data = data.drop_vars(
-        [key for key, coord in data.coords.items() if TIME_DIM in (key, *coord.dims)]
-    )
-    if TIME_DIM in data.dims:
-        data = data.isel({TIME_DIM: 0})
+    data = get_label_grid(data)
     template = data.copy(data=np.zeros(data.shape, dtype=np.int32))
     template.attrs = {}
     return template.rename(name)
