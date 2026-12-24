@@ -10,19 +10,8 @@ icon: lucide/history
 
 Current development version for the next ConfUSIus release.
 
-### :wrench: Maintenance
-
-- The test checking that wheel scrolling over a combo box scrolls the napari sidebar
-  no longer fails intermittently when the machine is under load
-  ([#675](https://github.com/confusius-tools/confusius/pull/675)).
-- Parallel tests no longer hang when an idle loky worker times out during a run
-  ([#679](https://github.com/confusius-tools/confusius/pull/679)).
-
 ### :frame_photo: Napari plugin
 
-- The video panel reads videos itself and works alongside napari-video 0.3. ConfUSIus
-  no longer installs napari-video or OpenCV, and variable frame rate videos are decoded
-  at the right frame ([#682](https://github.com/confusius-tools/confusius/pull/682)).
 - Saving a Labels layer created by
   [`draw_napari_labels`][confusius.plotting.draw_napari_labels] from the napari
   UI now writes the painted integer labels on the background's original grid,
@@ -34,6 +23,27 @@ Current development version for the next ConfUSIus release.
   `mask` dimension is gone. Replace `labels.sel(mask=2)` with
   `labels.where(labels == 2, 0)` to isolate label 2
   ([#652](https://github.com/confusius-tools/confusius/pull/652)).
+
+## 0.11.2
+
+Released 2026-12-23.
+
+### :wrench: Maintenance
+
+- The test checking that wheel scrolling over a combo box scrolls the napari sidebar
+  no longer fails intermittently when the machine is under load
+  ([#675](https://github.com/confusius-tools/confusius/pull/675)).
+- Parallel tests no longer hang when an idle loky worker times out during a run
+  ([#679](https://github.com/confusius-tools/confusius/pull/679)).
+- The oldest supported version of each direct dependency is now tested on every pull
+  request. ConfUSIus now requires scikit-learn 1.7.2 and nibabel 5.2.0 or later
+  ([#698](https://github.com/confusius-tools/confusius/pull/698)).
+
+### :frame_photo: Napari plugin
+
+- The video panel reads videos itself and works alongside napari-video 0.3. ConfUSIus
+  no longer installs napari-video or OpenCV, and variable frame rate videos are decoded
+  at the right frame ([#682](https://github.com/confusius-tools/confusius/pull/682)).
 - Closing the guided tour no longer risks crashing napari with PyQt6 6.12
   ([#696](https://github.com/confusius-tools/confusius/pull/696)).
 - The test checking the layout of the video canvas is skipped on macOS, where it
