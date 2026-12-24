@@ -20,12 +20,14 @@ def test_deduplicate_assets_rewrites_references(tmp_path: Path) -> None:
     result = deduplicate_assets(tmp_path)
 
     assert result == (2, 2, 0)
-    shared_assets = list((tmp_path / "shared-assets").iterdir())
-    assert len(shared_assets) == 1
+    (shared,) = (tmp_path / "shared-assets").iterdir()
+    assert shared.read_bytes() == b"identical image"
     assert not first_asset.exists()
     assert not second_asset.exists()
-    assert shared_assets[0].name in first_page.read_text(encoding="utf-8")
-    assert shared_assets[0].name in second_page.read_text(encoding="utf-8")
+    for page in (first_page, second_page):
+        assert page.read_text(encoding="utf-8") == (
+            f'<img src="../shared-assets/{shared.name}">'
+        )
     assert deduplicate_assets(tmp_path) == (0, 0, 0)
 
 

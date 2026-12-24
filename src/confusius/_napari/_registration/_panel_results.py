@@ -150,6 +150,9 @@ def finalize_registration_layer(
         )
     layer.metadata.update(metadata)
     layer.metadata["xarray"] = registered
+    # A progress layer was created from the preview, and saving writes the array a
+    # layer was created from, so it must become the registered result too.
+    layer.metadata["source_xarray"] = registered
     panel.viewer.layers.selection.active = layer
     refresh_transform_controls(panel)
 

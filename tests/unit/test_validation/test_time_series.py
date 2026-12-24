@@ -5,6 +5,7 @@ import pytest
 import xarray as xr
 
 from confusius.validation.time_series import validate_time_series
+from confusius.xarray import create_voxeldata
 
 
 def test_validate_time_series_returns_time_axis_and_no_spacing_by_default():
@@ -95,3 +96,32 @@ def test_validate_time_series_raises_for_nonuniform_time_when_required():
 
     with pytest.raises(ValueError, match="Non-uniform 'time' coordinates"):
         validate_time_series(signals, "filtering", require_uniform_time=True)
+
+
+def test_validate_time_series_checks_uniform_spacing_for_every_pose():
+    """Pose-dependent time must be uniform, with one shared step, for every pose."""
+    n_time, n_pose = 5, 3
+
+    def make(time: np.ndarray) -> xr.DataArray:
+        return create_voxeldata(
+            np.zeros((n_time, n_pose, 2, 3, 4)),
+            dims=("time", "pose", "k", "j", "i"),
+            time=xr.DataArray(time, dims=("time", "pose")),
+            pose=np.arange(n_pose),
+            voxel_to_world=np.stack([np.eye(4)] * n_pose),
+        )
+
+    shared_step = np.stack(
+        [np.arange(n_time) * 2.4 + pose * 0.6 for pose in range(n_pose)], axis=1
+    )
+    _, spacing = validate_time_series(
+        make(shared_step), "testing", require_uniform_time=True
+    )
+    assert spacing == pytest.approx(2.4)
+
+    # Each pose is uniform on its own; only the last one has a different step.
+    differing_step = np.stack(
+        [np.arange(n_time) * step for step in (2.4, 2.4, 3.0)], axis=1
+    )
+    with pytest.raises(ValueError, match="Non-uniform 'time' coordinates"):
+        validate_time_series(make(differing_step), "testing", require_uniform_time=True)

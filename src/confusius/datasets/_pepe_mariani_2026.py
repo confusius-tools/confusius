@@ -58,7 +58,7 @@ def fetch_template_pepe_mariani_2026(
     Returns
     -------
     xarray.DataArray
-        Native-resolution template in scanner space, with `world_to_sform` mapping
+        Native-resolution template in scanner space, with `sform` mapping
         its world coordinates into Allen Mouse Brain atlas space.
 
     References

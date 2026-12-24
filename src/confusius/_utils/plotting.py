@@ -9,14 +9,9 @@ import xarray as xr
 from numpy.typing import NDArray
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
-from confusius._utils.geometry import (
-    get_voxel_to_world_index_spacing,
-    has_axis_aligned_voxel_to_world_index,
-    has_voxel_to_world_index,
-    require_scalar_pose_affine,
-)
+from confusius._utils.geometry import has_voxel_to_world_index, require_single_geometry
 from confusius._utils.stack import find_stack_level
-from confusius.validation import ensure_voxeldata
+from confusius.validation import canonicalize_voxeldata
 
 
 def scale_min_max(arr: NDArray[np.floating]) -> NDArray[np.floating]:
@@ -156,7 +151,7 @@ def compute_oblique_axis_aligned_grid_geometry(
     data : xarray.DataArray
         Oblique (non-axis-aligned) VoxelData array. May have a spatial dim already
         squeezed to a scalar coordinate (e.g. a single-slice panel with `k` isel'd
-        away) -- `ensure_voxeldata` restores it, affine and all, before computing
+        away) -- `canonicalize_voxeldata` restores it, affine and all, before computing
         geometry, so the result doesn't depend on whether the caller's dim was
         literal or scalar (see Notes).
     world_dims : collections.abc.Sequence of str
@@ -189,29 +184,30 @@ def compute_oblique_axis_aligned_grid_geometry(
     per-row "look at the raw affine row and pick the largest-magnitude voxel
     column" heuristic, which had a real bug: a spatial dim already squeezed to a
     scalar coordinate was silently dropped from consideration (its column removed
-    from the linear block, per `get_voxel_to_world_affine`'s docstring, rather than
+    from the linear block, per `.vd.voxel_to_world`'s docstring, rather than
     the whole 3-column matrix always being used regardless of array shape), so a
     single-slice panel's predicted resample shape depended on whether the caller
-    happened to squeeze it before or after handing it here. `ensure_voxeldata`
+    happened to squeeze it before or after handing it here. `canonicalize_voxeldata`
     below removes that dependency by always restoring the full, un-folded affine
     first, then QR decomposes it as a whole -- so the result is the same either
     way.
     """
-    data = ensure_voxeldata(data)
+    data = canonicalize_voxeldata(data)
     # QR only needs the affine, not the data's own per-voxel-dim coordinate
     # spacing -- but `resample_volume` (the eventual consumer of this geometry)
     # builds a regular-grid SimpleITK image from *all 3* native voxel dims
     # regardless of which one QR picks as dominant for a given world axis, so an
     # irregularly spaced dim anywhere still breaks it downstream with an opaque
     # error. Check all 3 up front for a clear message instead.
-    for voxel_dim, voxel_spacing in get_voxel_to_world_index_spacing(data).items():
+    for voxel_dim, voxel_spacing in data.vd.spacing.items():
         if voxel_spacing is None:
             raise ValueError(
                 f"Cannot resample onto an axis-aligned world grid: voxel "
                 f"dimension {voxel_dim!r} has no well-defined spacing "
                 "(irregularly spaced coordinates)."
             )
-    affine = require_scalar_pose_affine(data, "Computing axis-aligned grid geometry")
+    require_single_geometry(data, "Computing axis-aligned grid geometry")
+    affine = data.vd.voxel_to_world
     linear = affine[:3, :3]
     row_to_axis, axis_spacing = qr_axis_spacing(linear)
 
@@ -242,7 +238,6 @@ def compute_oblique_axis_aligned_grid_geometry(
 def resample_to_axis_aligned_world_grid(
     data: xr.DataArray,
     *,
-    reference: xr.DataArray | None = None,
     interpolation: Literal["linear", "nearest", "bspline"] = "linear",
     fill_value: float | None = None,
 ) -> xr.DataArray:
@@ -253,10 +248,6 @@ def resample_to_axis_aligned_world_grid(
     data : xarray.DataArray
         Three-dimensional or three-dimensional-plus-time DataArray. VoxelData
         arrays are resampled using their voxel-to-world index.
-    reference : xarray.DataArray, optional
-        Axis-aligned world-grid DataArray to reuse as the resampling target.
-        If not provided, a new plotting grid is synthesized from `data`'s world
-        bounds and per-axis world spacing.
     interpolation : {"linear", "nearest", "bspline"}, default: "linear"
         Interpolation method used during resampling. Use `"nearest"` for label/mask
         data, where blending distinct integer labels together is never meaningful.
@@ -271,91 +262,46 @@ def resample_to_axis_aligned_world_grid(
         Axis-aligned world-grid VoxelData array when `data` has
         voxel-to-world geometry; otherwise the original input.
     """
-    if not has_voxel_to_world_index(data) or has_axis_aligned_voxel_to_world_index(
-        data
-    ):
+    if not has_voxel_to_world_index(data) or data.vd.is_axis_aligned:
         return data
 
-    from confusius.registration import resample_like, resample_volume
+    from confusius.registration import resample_volume
 
     world_dims = WORLD_DIMS
-    if reference is not None:
-        if not has_voxel_to_world_index(reference):
-            from confusius.xarray import create_voxeldata
+    # `data` is oblique here (axis-aligned data already returned above), so
+    # `data.coords[dim]` for a world dim is (k, j, i)-shaped, not 1D -- a
+    # representative per-axis spacing therefore can't come from
+    # `np.diff(values)` (which would default to differencing along the last
+    # voxel axis, regardless of which world axis `dim` actually corresponds
+    # to). require_single_geometry is still called for its validation side
+    # effect: rejecting pose-stacked data before attempting to resample it onto
+    # one axis-aligned grid.
+    require_single_geometry(
+        data, "Resampling to an axis-aligned world grid for display"
+    )
 
-            # `reference` is a plain, caller-supplied DataArray here (not one of
-            # ConfUSIus's own VoxelData arrays), so its spatial dims may be named
-            # z/y/x rather than the native voxel names create_voxeldata now
-            # requires; remap them, leaving any other dim name (time, pose, extras)
-            # unchanged.
-            spatial_to_voxel = dict(zip(WORLD_DIMS, VOXEL_DIMS, strict=True))
-            reference_dims = tuple(
-                spatial_to_voxel.get(str(dim), str(dim)) for dim in reference.dims
-            )
-            spacing = []
-            origin = []
-            for dim in ("z", "y", "x"):
-                if dim in reference.coords:
-                    values = np.asarray(reference.coords[dim].values, dtype=np.float64)
-                    origin.append(float(values[0]))
-                    spacing.append(
-                        float(np.median(np.diff(values))) if values.size > 1 else 1.0
-                    )
-                else:
-                    origin.append(0.0)
-                    spacing.append(1.0)
-            reference = create_voxeldata(
-                reference.data,
-                dims=reference_dims,
-                time=reference.coords.get("time"),
-                pose=reference.coords.get("pose"),
-                spacing=tuple(spacing),
-                origin=tuple(origin),
-                attrs=reference.attrs,
-                name=str(reference.name) if reference.name is not None else None,
-            )
-        result = resample_like(
-            data,
-            reference,
-            np.eye(len(world_dims) + 1, dtype=np.float64),
-            interpolation=interpolation,
-            fill_value=fill_value,
-        )
-    else:
-        # `data` is oblique here (axis-aligned data already returned above), so
-        # `data.coords[dim]` for a world dim is (k, j, i)-shaped, not 1D -- a
-        # representative per-axis spacing therefore can't come from
-        # `np.diff(values)` (which would default to differencing along the last
-        # voxel axis, regardless of which world axis `dim` actually corresponds
-        # to). require_scalar_pose_affine is still called for its validation side
-        # effect: rejecting pose-stacked data before attempting to resample it onto
-        # one axis-aligned grid.
-        require_scalar_pose_affine(
-            data, "Resampling to an axis-aligned world grid for display"
-        )
+    # A voxel dim's own spacing is only a valid proxy for a world axis's
+    # resolution when the affine is close to diagonal. For a rotated/permuted
+    # affine (see design/multipose-voxel-to-world-index.md's "monomial
+    # affines" deferred item -- e.g. a probe swept along what is nominally the
+    # `k` voxel axis but physically lands mostly along world `x`), the world
+    # axis that needs fine spacing is fed by whichever voxel dim actually
+    # dominates that row of the affine, not the positionally-matching one.
+    # Pick that dominant voxel dim's spacing for each output world axis.
+    shape, spacing, origin = compute_oblique_axis_aligned_grid_geometry(
+        data, world_dims
+    )
 
-        # A voxel dim's own spacing is only a valid proxy for a world axis's
-        # resolution when the affine is close to diagonal. For a rotated/permuted
-        # affine (see design/multipose-voxel-to-world-index.md's "monomial
-        # affines" deferred item -- e.g. a probe swept along what is nominally the
-        # `k` voxel axis but physically lands mostly along world `x`), the world
-        # axis that needs fine spacing is fed by whichever voxel dim actually
-        # dominates that row of the affine, not the positionally-matching one.
-        # Pick that dominant voxel dim's spacing for each output world axis.
-        shape, spacing, origin = compute_oblique_axis_aligned_grid_geometry(
-            data, world_dims
-        )
-
-        result = resample_volume(
-            data,
-            np.eye(len(world_dims) + 1, dtype=np.float64),
-            output_sizes=dict(zip(VOXEL_DIMS, shape, strict=True)),
-            output_spacing=dict(zip(VOXEL_DIMS, spacing, strict=True)),
-            output_origin=dict(zip(WORLD_DIMS, origin, strict=True)),
-            output_direction=np.eye(len(world_dims), dtype=np.float64),
-            interpolation=interpolation,
-            fill_value=fill_value,
-        )
+    result = resample_volume(
+        data,
+        np.eye(len(world_dims) + 1, dtype=np.float64),
+        output_sizes=dict(zip(VOXEL_DIMS, shape, strict=True)),
+        output_spacing=dict(zip(VOXEL_DIMS, spacing, strict=True)),
+        output_origin=dict(zip(WORLD_DIMS, origin, strict=True)),
+        output_direction=np.eye(len(world_dims), dtype=np.float64),
+        interpolation=interpolation,
+        fill_value=fill_value,
+    )
 
     return result
 

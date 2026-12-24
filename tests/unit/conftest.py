@@ -12,16 +12,10 @@ import numpy.typing as npt
 import pytest
 import xarray as xr
 from brainglobe_atlasapi.structure_class import StructuresDict
+from voxeldata import assign_index
 
-from confusius._utils.geometry import (
-    attach_voxel_to_world_index,
-    get_voxel_to_world_affine,
-    get_voxel_to_world_units,
-)
 from confusius.io.scan import load_scan
 from confusius.xarray import create_voxeldata
-
-_SCAN_RNG = np.random.default_rng(42)
 
 _SCAN_SIZE_X = 8
 _SCAN_SIZE_Y = 1
@@ -222,7 +216,7 @@ def scan_2d_path(tmp_path: Path) -> Path:
     time_data = _scan_end_referenced_times(_SCAN_T, _SCAN_FRAME_DURATION).reshape(
         1, _SCAN_T
     )
-    data = _SCAN_RNG.random(
+    data = np.random.default_rng(42).random(
         (_SCAN_T, _SCAN_SIZE_Z, _SCAN_SIZE_Y, _SCAN_SIZE_X), dtype=np.float64
     )
     with h5py.File(path, "w") as f:
@@ -250,7 +244,7 @@ def scan_2d_transposed_time_path(tmp_path: Path) -> Path:
     time_data = _scan_end_referenced_times(_SCAN_T, _SCAN_FRAME_DURATION).reshape(
         _SCAN_T, 1
     )
-    data = _SCAN_RNG.random(
+    data = np.random.default_rng(42).random(
         (_SCAN_T, _SCAN_SIZE_Z, _SCAN_SIZE_Y, _SCAN_SIZE_X), dtype=np.float64
     )
     with h5py.File(path, "w") as f:
@@ -278,7 +272,7 @@ def scan_3d_path(tmp_path: Path) -> Path:
     time_data = _scan_end_referenced_times(_SCAN_NPOSE, _SCAN_POSE_DURATION).reshape(
         _SCAN_NPOSE, 1
     )
-    data = _SCAN_RNG.random(
+    data = np.random.default_rng(42).random(
         (_SCAN_NPOSE, 1, _SCAN_SIZE_Z, _SCAN_SIZE_Y, _SCAN_SIZE_X),
         dtype=np.float64,
     )
@@ -307,7 +301,7 @@ def scan_4d_path(tmp_path: Path) -> Path:
     time_flat = _scan_end_referenced_times(
         _SCAN_T * _SCAN_NPOSE, _SCAN_POSE_DURATION
     ).reshape(_SCAN_T * _SCAN_NPOSE, 1)
-    data = _SCAN_RNG.random(
+    data = np.random.default_rng(42).random(
         (_SCAN_T, _SCAN_NPOSE, 1, _SCAN_SIZE_Z, _SCAN_SIZE_Y, _SCAN_SIZE_X),
         dtype=np.float64,
     )
@@ -340,7 +334,7 @@ def scan_4d_offset_path(tmp_path: Path) -> Path:
         )
         * 0.6
     )
-    data = _SCAN_RNG.random(
+    data = np.random.default_rng(42).random(
         (_SCAN_T, _SCAN_NPOSE, 1, _SCAN_SIZE_Z, _SCAN_SIZE_Y, _SCAN_SIZE_X),
         dtype=np.float64,
     )
@@ -372,7 +366,7 @@ def scan_4d_multiblock_path(tmp_path: Path) -> Path:
     time_flat = _scan_end_referenced_times(
         n_time * _SCAN_NPOSE, _SCAN_POSE_DURATION
     ).reshape(n_time * _SCAN_NPOSE, 1)
-    data = _SCAN_RNG.random(
+    data = np.random.default_rng(42).random(
         (
             nscan_repeat,
             _SCAN_NPOSE,
@@ -408,7 +402,7 @@ def scan_2d_rotated_path(tmp_path: Path) -> Path:
     time_data = _scan_end_referenced_times(_SCAN_T, _SCAN_FRAME_DURATION).reshape(
         1, _SCAN_T
     )
-    data = _SCAN_RNG.random(
+    data = np.random.default_rng(42).random(
         (_SCAN_T, _SCAN_SIZE_Z, _SCAN_SIZE_Y, _SCAN_SIZE_X), dtype=np.float64
     )
     with h5py.File(path, "w") as f:
@@ -437,7 +431,7 @@ def scan_3d_matrix_path(tmp_path: Path) -> Path:
     time_data = _scan_end_referenced_times(_SCAN_NPOSE, _SCAN_POSE_DURATION).reshape(
         _SCAN_NPOSE, 1
     )
-    data = _SCAN_RNG.random(
+    data = np.random.default_rng(42).random(
         (_SCAN_NPOSE, 1, _SCAN_SIZE_Z, size_y_matrix, _SCAN_SIZE_X),
         dtype=np.float64,
     )
@@ -466,7 +460,7 @@ def scan_3d_irregular_path(tmp_path: Path) -> Path:
     time_data = _scan_end_referenced_times(_SCAN_NPOSE, _SCAN_POSE_DURATION).reshape(
         _SCAN_NPOSE, 1
     )
-    data = _SCAN_RNG.random(
+    data = np.random.default_rng(42).random(
         (_SCAN_NPOSE, 1, _SCAN_SIZE_Z, _SCAN_SIZE_Y, _SCAN_SIZE_X),
         dtype=np.float64,
     )
@@ -495,7 +489,7 @@ def scan_3d_varying_rotation_path(tmp_path: Path) -> Path:
     time_data = _scan_end_referenced_times(_SCAN_NPOSE, _SCAN_POSE_DURATION).reshape(
         _SCAN_NPOSE, 1
     )
-    data = _SCAN_RNG.random(
+    data = np.random.default_rng(42).random(
         (_SCAN_NPOSE, 1, _SCAN_SIZE_Z, _SCAN_SIZE_Y, _SCAN_SIZE_X),
         dtype=np.float64,
     )
@@ -525,7 +519,7 @@ def scan_3d_2d_sweep_path(tmp_path: Path) -> Path:
     time_data = _scan_end_referenced_times(_SCAN_NPOSE, _SCAN_POSE_DURATION).reshape(
         _SCAN_NPOSE, 1
     )
-    data = _SCAN_RNG.random(
+    data = np.random.default_rng(42).random(
         (_SCAN_NPOSE, 1, _SCAN_SIZE_Z, size_y_matrix, _SCAN_SIZE_X),
         dtype=np.float64,
     )
@@ -584,12 +578,6 @@ def scan_2d_rotated(scan_2d_rotated_path: Path) -> xr.DataArray:
 def scan_3d(scan_3d_path: Path) -> xr.DataArray:
     """Load a synthetic 3Dscan DataArray."""
     return load_scan(scan_3d_path)
-
-
-@pytest.fixture
-def scan_3d_matrix(scan_3d_matrix_path: Path) -> xr.DataArray:
-    """Load a synthetic 3Dscan DataArray with a matrix probe."""
-    return load_scan(scan_3d_matrix_path)
 
 
 @pytest.fixture
@@ -676,7 +664,7 @@ def sample_voxeldata_3dt_pose(sample_voxeldata_3dt):
     poses -- the real shape for multi-pose recordings per the VoxelData model, see
     docs/user-guide/multipose.md.
     """
-    base_affine = get_voxel_to_world_affine(sample_voxeldata_3dt)
+    base_affine = sample_voxeldata_3dt.vd.voxel_to_world
     pose_affine = base_affine.copy()
     pose_affine[:3, 3] += [0.4, 0.0, 0.0]
     base_time = sample_voxeldata_3dt.coords["time"].values
@@ -736,27 +724,7 @@ def sample_voxeldata_3d_irregular_voxels():
         dims=("k", "j", "i"),
         coords={"k": [0, 2], "j": [0, 1, 3], "i": [0, 2, 3, 7]},
     )
-    return attach_voxel_to_world_index(data, np.diag([10.0, 2.0, 3.0, 1.0]))
-
-
-@pytest.fixture
-def sample_voxeldata_3d_nonmonotonic_voxels():
-    """Small axis-aligned (k, j, i) volume with a non-monotonic `j` voxel coordinate.
-
-    `k`/`i` are regular, consecutive voxel indices; only `j` is non-monotonic
-    (`[0, 3, 1]`), isolating that trait from irregular spacing (see
-    `sample_voxeldata_3d_irregular_voxels`). Reverse world-to-voxel lookup on a
-    non-monotonic axis can't use interpolation and falls back to exact-match
-    lookup -- for tests exercising that fallback in `VoxelToWorldIndex.sel`.
-
-    Shape: (2, 3, 4) -- deliberately small, independent of sample_voxeldata_3d's own shape.
-    """
-    data = xr.DataArray(
-        np.arange(2 * 3 * 4).reshape(2, 3, 4),
-        dims=("k", "j", "i"),
-        coords={"k": [0, 1], "j": [0, 3, 1], "i": [0, 1, 2, 3]},
-    )
-    return attach_voxel_to_world_index(data, np.diag([10.0, 2.0, 3.0, 1.0]))
+    return assign_index(data, np.diag([10.0, 2.0, 3.0, 1.0]))
 
 
 @pytest.fixture
@@ -827,13 +795,15 @@ def make_iconeus_raw_files(tmp_path: Path):
             f.create_dataset("F7", data=_encrypt_hraw([[-10.0], [0.0], [10.0]], 7))
             f.create_dataset(
                 "F8",
-                data=_encrypt_hraw([[lateral_spacing], [elevation_spacing], [axial_spacing]], 8),
+                data=_encrypt_hraw(
+                    [[lateral_spacing], [elevation_spacing], [axial_spacing]], 8
+                ),
             )
             f.create_dataset(
                 "F9",
-                data=_encrypt_hraw([size_x, size_y, size_z, n_compound, n_frames], 9).reshape(
-                    -1, 1
-                ),
+                data=_encrypt_hraw(
+                    [size_x, size_y, size_z, n_compound, n_frames], 9
+                ).reshape(-1, 1),
             )
             f.create_dataset("F10", data=_encrypt_hraw([[float(compound)]], 10))
             f.create_dataset("F11", data=_encrypt_hraw([[float(n_blocks)]], 11))
@@ -937,10 +907,10 @@ def make_sample_voxeldata_mask(sample_voxeldata_3dt):
                 if "time" not in coord.dims
             },
         )
-        return attach_voxel_to_world_index(
+        return assign_index(
             mask,
-            get_voxel_to_world_affine(sample_voxeldata_3dt),
-            units=get_voxel_to_world_units(sample_voxeldata_3dt),
+            sample_voxeldata_3dt.vd.voxel_to_world,
+            units=sample_voxeldata_3dt.vd.world_units,
         )
 
     return _make

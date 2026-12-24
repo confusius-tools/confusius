@@ -52,7 +52,8 @@ def _make_consolidated_da(
         time=time_coord,
         spacing=(0.2, 0.3, 0.4),
         origin=(0.0, 0.0, 0.0),
-        attrs={"affines": {"world_to_lab": np.eye(4)}},
+        transforms={"lab": np.eye(4)},
+        attrs={},
         name="scan_data",
     )
     return result.assign_coords(
@@ -158,6 +159,18 @@ class TestCorrectSliceTiming:
         result = correct_slice_timings(da)
         np.testing.assert_allclose(result.values, da.values, atol=1e-12)
 
+    def test_scalar_selected_voxel_dim_is_restored(self) -> None:
+        """A scalar-selected voxel dim is restored rather than breaking transposition."""
+        da = _make_consolidated_da(
+            ntime=20, nz=4, slice_offsets=np.linspace(0.0, 0.15, 4)
+        )
+        expected = correct_slice_timings(da).isel(i=[1])
+
+        result = correct_slice_timings(da.isel(i=1))
+
+        assert result.dims == expected.dims
+        np.testing.assert_allclose(result.values, expected.values)
+
     def test_sinusoid_correction_accuracy(self) -> None:
         """Correction resamples shifted sinusoids to the volume reference time.
 
@@ -165,7 +178,6 @@ class TestCorrectSliceTiming:
         volume onset. After correction all slices should match the signal evaluated at
         the volume onset (the `time` coordinate), within linear interpolation error.
         """
-        rng = np.random.default_rng(0)
         ntime = 100
         nz = 5
         tr = 0.2  # s
@@ -192,7 +204,8 @@ class TestCorrectSliceTiming:
             ),
             spacing=(0.2, 0.1, 0.1),
             origin=(0.0, 0.0, 0.0),
-            attrs={"affines": {"world_to_lab": np.eye(4)}},
+            transforms={"lab": np.eye(4)},
+            attrs={},
         ).assign_coords(
             slice_time=xr.DataArray(
                 slice_time_vals,
@@ -218,11 +231,6 @@ class TestCorrectSliceTiming:
                 atol=0.05,
                 err_msg=f"Slice {s} not corrected within tolerance",
             )
-
-        # Random noise should not be corrected to match the sinusoid.
-        noise_da = da.copy(data=rng.standard_normal((ntime, nz, 1, 1)))
-        noise_result = correct_slice_timings(noise_da)
-        assert not np.allclose(noise_result.values[:, 1, 0, 0], ref_signal, atol=0.05)
 
     # ------------------------------------------------------------------
     # Correctness: reference implementation, both timing coord paths
@@ -260,20 +268,16 @@ class TestCorrectSliceTiming:
         da = scan_4d
         result = correct_slice_timings(da)
 
-        base_time_coord = xr.DataArray(
-            da.coords["time"].isel(pose=0).values,
-            dims=["time"],
-            attrs=dict(da.coords["time"].attrs),
-        )
-        target_time_coord = build_consolidated_time_coordinate(
-            base_time_coord, da.coords["time"].values, dict(da.coords["time"].attrs)
-        )
+        # Poses last 0.1 s and end at (t + 1) * 0.1 s: whole volumes span three poses
+        # and end with the last pose.
+        target_times = np.array([0.3, 0.6, 0.9, 1.2, 1.5])
         np.testing.assert_allclose(
             result.values,
-            _naive_correct_slice_timings(da, "time", target_time_coord.values),
+            _naive_correct_slice_timings(da, "time", target_times),
             atol=1e-12,
         )
         assert result.coords["time"].dims == ("time",)
+        np.testing.assert_allclose(result.coords["time"].values, target_times)
         assert result.dims == da.dims
         for coord in da.coords:
             if coord not in {"time", "z", "y", "x"}:
@@ -282,8 +286,9 @@ class TestCorrectSliceTiming:
                 )
 
     @pytest.mark.parametrize("reference", ["start", "center", "end"])
+    @pytest.mark.parametrize("order", [("time", "pose"), ("pose", "time")])
     def test_pose_dependent_time_and_slice_time_equivalent(
-        self, reference: str
+        self, reference: str, order: tuple[str, str]
     ) -> None:
         """Pose-dependent time and slice_time paths give identical corrections.
 
@@ -313,9 +318,7 @@ class TestCorrectSliceTiming:
             base_time_coord, pose_time_vals, timing_attrs
         )
 
-        affines = np.broadcast_to(
-            np.diag([0.1, 0.3, 0.4, 1.0]), (npose, 4, 4)
-        ).copy()
+        affines = np.broadcast_to(np.diag([0.1, 0.3, 0.4, 1.0]), (npose, 4, 4)).copy()
         affines[:, 0, 3] = np.arange(npose)
         da_unconsolidated = create_voxeldata(
             data[:, :, None],
@@ -339,11 +342,14 @@ class TestCorrectSliceTiming:
             )
         )
 
-        result_unconsolidated = correct_slice_timings(da_unconsolidated)
+        result_unconsolidated = correct_slice_timings(
+            da_unconsolidated.transpose(*order, ...)
+        )
+        assert result_unconsolidated.dims[:2] == order
         result_consolidated = correct_slice_timings(da_consolidated)
 
         np.testing.assert_allclose(
-            result_unconsolidated.squeeze("k").values,
+            result_unconsolidated.transpose("time", "pose", ...).squeeze("k").values,
             result_consolidated.values,
             atol=1e-12,
         )

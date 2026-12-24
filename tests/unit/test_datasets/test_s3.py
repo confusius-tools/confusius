@@ -43,23 +43,23 @@ def test_download_and_offline_cache(
     assert calls == []
 
 
+@pytest.mark.parametrize("fetcher,name", _DATASETS)
 def test_refresh_isolates_versions_and_preserves_previous_files(
-    tmp_path, release_server, publish_release
+    tmp_path, release_server, publish_release, fetcher, name
 ):
     cache = tmp_path / "cache"
-    publish_release("datasets", _NAME, "1.0.0", {"README.md": b"first"})
-    old = datasets.fetch_pereira_2025(data_dir=cache, print_citation=False)
-    publish_release("datasets", _NAME, "2.0.0", {"README.md": b"second"})
-    assert datasets.fetch_pereira_2025(data_dir=cache, print_citation=False) == old
-    new = datasets.fetch_pereira_2025(
-        data_dir=cache, refresh=True, print_citation=False
-    )
-    assert new == cache / _NAME / "2.0.0"
+    fetch = getattr(datasets, fetcher)
+    publish_release("datasets", name, "1.0.0", {"README.md": b"first"})
+    old = fetch(data_dir=cache, print_citation=False)
+    publish_release("datasets", name, "2.0.0", {"README.md": b"second"})
+    assert fetch(data_dir=cache, print_citation=False) == old
+    new = fetch(data_dir=cache, refresh=True, print_citation=False)
+    assert new == cache / name / "2.0.0"
     assert (new / "README.md").read_bytes() == b"second"
     assert (old / "README.md").read_bytes() == b"first"
     _, calls = release_server
     calls.clear()
-    assert datasets.fetch_pereira_2025(data_dir=cache, print_citation=False) == new
+    assert fetch(data_dir=cache, print_citation=False) == new
     assert calls == []
 
 
@@ -92,11 +92,14 @@ def test_cached_files_are_trusted_until_deleted(
             lambda *args, **kwargs: pytest.fail("Cached file was rehashed"),
         )
         for refresh in (False, True):
-            assert datasets.fetch_pereira_2025(
-                data_dir=tmp_path / "cache",
-                refresh=refresh,
-                print_citation=False,
-            ) == root
+            assert (
+                datasets.fetch_pereira_2025(
+                    data_dir=tmp_path / "cache",
+                    refresh=refresh,
+                    print_citation=False,
+                )
+                == root
+            )
         assert (root / "README.md").read_bytes() == b"modified"
     assert calls == ["/last_versions.conf", f"/datasets/{_NAME}/1.0.0/manifest.json"]
     (root / "README.md").unlink()
@@ -104,14 +107,18 @@ def test_cached_files_are_trusted_until_deleted(
     assert (root / "README.md").read_bytes() == b"verified"
 
 
-def test_refresh_redownloads_changed_upstream_hash(tmp_path, publish_release):
+@pytest.mark.parametrize("fetcher,name", _DATASETS)
+def test_refresh_redownloads_changed_upstream_hash(
+    tmp_path, publish_release, fetcher, name
+):
     cache = tmp_path / "cache"
-    publish_release("datasets", _NAME, "1.0.0", {"README.md": b"first"})
-    root = datasets.fetch_pereira_2025(data_dir=cache, print_citation=False)
-    publish_release("datasets", _NAME, "1.0.0", {"README.md": b"second"})
-    datasets.fetch_pereira_2025(data_dir=cache, print_citation=False)
+    fetch = getattr(datasets, fetcher)
+    publish_release("datasets", name, "1.0.0", {"README.md": b"first"})
+    root = fetch(data_dir=cache, print_citation=False)
+    publish_release("datasets", name, "1.0.0", {"README.md": b"second"})
+    fetch(data_dir=cache, print_citation=False)
     assert (root / "README.md").read_bytes() == b"first"
-    datasets.fetch_pereira_2025(data_dir=cache, refresh=True, print_citation=False)
+    fetch(data_dir=cache, refresh=True, print_citation=False)
     assert (root / "README.md").read_bytes() == b"second"
 
 

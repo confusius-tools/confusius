@@ -157,7 +157,6 @@ class SignalPlotter(QWidget):
         self._labels_debounce.timeout.connect(self._update_plot_from_labels)
 
         # Time cursor blitting state.
-        self._show_cursor: bool = False
         self._vline = None
         self._bg = None  # Saved pixel buffer (without vline).
         self._cursor_world: float = 0.0
@@ -433,21 +432,6 @@ class SignalPlotter(QWidget):
         self._zscore = enabled
         self._refresh_plot()
 
-    def set_show_cursor(self, enabled: bool) -> None:
-        """Enable or disable the x-axis cursor.
-
-        Parameters
-        ----------
-        enabled : bool
-            Whether to show the x-axis cursor.
-        """
-        if self._show_cursor == enabled:
-            return
-        self._show_cursor = enabled
-        self._vline = None
-        self._bg = None
-        self._refresh_plot()
-
     def set_xaxis_dim(self, dim: str | None) -> None:
         """Set the dimension to use for the plot's x-axis.
 
@@ -532,16 +516,6 @@ class SignalPlotter(QWidget):
         layer_world[xaxis_idx] = world_value
         data_point = layer.world_to_data(layer_world)
         return int(np.round(data_point[xaxis_idx]))
-
-    def _x_to_frame(self, x_val: float) -> float:
-        """Convert an x-axis value back to a frame index (inverse of `_frame_to_x`)."""
-        if self._xaxis_coords is not None:
-            try:
-                coords = np.asarray(self._xaxis_coords, dtype=float)
-                return float(np.argmin(np.abs(coords - x_val)))
-            except (ValueError, TypeError):
-                pass
-        return x_val
 
     def _on_click(self, event) -> None:
         """Handle left-click on the axes: emit `frame_clicked` for viewer navigation."""
@@ -1732,8 +1706,26 @@ class SignalPlotter(QWidget):
         self._show_message(text)
 
     def _write_current_plot_delimited(self, path: Path, delimiter: str) -> None:
-        """Write the currently plotted signals to a delimited text file."""
-        write_delimited_signals(path, self._export_signals, delimiter=delimiter)
+        """Write the currently plotted signals to a delimited text file.
+
+        The first column is named after the plot's x-axis dimension.
+
+        Parameters
+        ----------
+        path : pathlib.Path
+            Output file path.
+        delimiter : str
+            Column delimiter.
+        """
+        # The first column was always named "time", even when the x-axis was
+        # another dimension such as `component`.
+        xaxis_dim = self._xaxis_dim or TIME_DIM
+        layer = self._current_layer
+        if layer is not None and layer.metadata.get("xarray") is not None:
+            xaxis_dim = str(layer.metadata["xarray"].dims[self._xaxis_dim_index(layer)])
+        write_delimited_signals(
+            path, self._export_signals, delimiter=delimiter, time_header=xaxis_dim
+        )
 
     def _save_current_plot(self) -> None:
         """Open a save dialog and export the current plot as CSV or TSV."""
@@ -1830,7 +1822,7 @@ class SignalPlotter(QWidget):
                 facecolor=colors["bg"],
                 edgecolor=colors["fg"],
             )
-        if self._show_cursor and show_cursor:
+        if show_cursor:
             self._vline = self._axes.axvline(
                 cast(float, self._world_to_xaxis(self._cursor_world)),
                 color=colors["accent"],

@@ -170,7 +170,7 @@ Group them by conventional commit prefix, omitting empty sections:
 | `fix`                      | Bug fixes         |
 | `docs`                     | Documentation     |
 | `refactor`, `perf`         | Improvements      |
-| `test`, `chore`, `style`   | Other             |
+| `test`, `ci`, `chore`, `style` | Other         |
 
 Strip the prefix from each bullet in the generated summary.
 
@@ -226,12 +226,14 @@ Do not create a new commit in this mode unless the user explicitly asks for one.
 
 ### Step 6 — Release notes and announcement
 
-Generate for the user:
+Follow `announcements.md`, next to this file. It has the templates and rules for:
 
-1. A GitHub release body in Markdown.
-2. A short Discord announcement.
+1. The release brief, which the user approves before anything else is written.
+2. The GitHub release notes.
+3. The announcement for Discord and LinkedIn.
+4. The Bluesky post.
 
-Use the grouped commit summary. Omit `Other` unless it contains notable user-facing work.
+Write them from the released section of `docs/changelog.md`, not from the commit summary.
 
 ---
 

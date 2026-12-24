@@ -4,58 +4,54 @@ icon: lucide/app-window
 
 # Using the Plugin
 
-The ConfUSIus sidebar contains six collapsible panels. Each panel operates
-independently and can be expanded or collapsed by clicking its header. For an in-app
-introduction, click **Take a Tour** in the sidebar header.
+The ConfUSIus sidebar has six panels, each expanded or collapsed by clicking its
+header. For an in-app introduction, click **Take a Tour** in the sidebar header.
 
-- [**Data I/O**](#data-io-panel) — load and save fUSI files (NIfTI, Zarr, Iconeus SCAN,
+- [**Data I/O**](#data-io-panel): load and save fUSI files (NIfTI, Zarr, Iconeus SCAN,
   Iconeus RAW) and load behavioral videos.
-- [**Atlas**](#atlas-panel) — load brain atlases and fUSI templates, browse
-  the structure tree, and get ROI masks.
-- [**Signals**](#signals-panel) — plot voxel, point, or label-region signals in a bottom dock.
-- [**Events**](#events-panel) — annotate periods of time (BIDS events) and shade them on
+- [**Atlas**](#atlas-panel): load brain atlases and fUSI templates, browse the structure
+  tree, and get ROI masks.
+- [**Signals**](#signals-panel): plot voxel, point, or label-region signals in a bottom
+  dock.
+- [**Events**](#events-panel): annotate periods of time (BIDS events) and shade them on
   the signal plot.
-- [**QC**](#qc-panel) — compute DVARS, carpet, CV, tSNR for a selected layer.
-- [**Registration**](#registration-panel) — run between-scan or within-scan
-  registration, inspect progress, and save/apply transforms.
+- [**QC**](#qc-panel): compute DVARS, carpet plots, CV, and tSNR for a selected layer.
+- [**Registration**](#registration-panel): align layers or correct motion, inspect
+  progress, and save or apply transforms.
 
 ## Data I/O Panel
 
-The Data I/O Panel handles loading and saving fUSI files and loading behavioral videos
-without leaving the viewer.
+The Data I/O Panel loads and saves fUSI files, and loads behavioral videos.
 
 ![ConfUSIus Data I/O panel](../images/gui/plugin-data-io.png)
 
 ### Loading data
 
-Use **Load Data** for both fUSI files and behavioral videos. When loading fUSI files,
-enable **Load lazily** beforehand to keep large fUSI arrays Dask-backed. This option is
-disabled for video paths, since videos already decode frames on demand.
+**Load Data** opens both fUSI files and behavioral videos. Enable **Load lazily** before
+loading large fUSI files to keep them Dask-backed; the option is disabled for videos,
+which already decode frames on demand. Zarr stores
+holding several variables, such as atlases, open as one layer per variable, and
+[multi-pose recordings](overview.md#multi-pose-recordings) open as one layer per pose.
 
 !!! info "Time overlay"
-    When a loaded scan contains a time dimension, the current time coordinate is
-    displayed as a text overlay in the bottom-left corner of the canvas. The value and
-    units are read from the scan's coordinate metadata and update automatically as you
-    scrub the time slider.
-
-    When multiple scans are open, the overlay reflects the currently selected layer. If
-    zero or more than one layer is selected, it keeps following the previously selected
-    one.
+    When a recording has a time dimension, the bottom-left corner of the canvas shows
+    the current time, with its units, and updates as you scrub the time slider. With
+    several recordings open, it follows the selected layer, or the last selected one
+    when none or several are selected.
 
 ### Loading a video
 
-Videos are opened (`.mp4`, `.mov`, `.avi`) in a second napari viewer shown between the
+Videos (`.mp4`, `.mov`, `.avi`) open in a second napari viewer shown between the
 main canvas and the ConfUSIus sidebar. Drag the handle between the two canvases to
 resize the video viewer; the sidebar keeps its width. The video viewer has its own
 layers, axes and camera, so a video never changes how your fUSI layers are displayed.
-The two viewers share only time: moving the time slider of one moves the other to the
-same time. They also share time playback: while one viewer plays, pressing the time
-slider's play button in the other stops it.
+The two viewers share only time: moving one viewer's time slider moves the other's, and
+while one viewer plays, pressing the play button in the other stops it.
 
 !!! tip "Launch with a video from the CLI"
     Pass `--video` to open a video at launch, with or without data files:
     ```bash
-    confusius path/to/scan.nii.gz --video path/to/camera.mp4
+    confusius path/to/recording.nii.gz --video path/to/camera.mp4
     confusius --video path/to/camera.mp4
     ```
 
@@ -67,13 +63,13 @@ whose time coordinate starts at the first video frame.
     Synchronization assumes regularly sampled fUSI data and videos. Napari approximates
     irregular fUSI timestamps using the median sample interval; videos are timed from
     frame indices and the reported frame rate, not individual frame timestamps.
-    Irregular fUSI or video sampling can therefore misalign the displayed frames. Do not
-    rely on frame-accurate synchronization in these cases.
+    Irregular sampling can therefore misalign the displayed frames, so don't rely on
+    frame-accurate synchronization.
 
 ![ConfUSIus playing a video in sync with a fUSI recording](../images/gui/plugin-video.gif)
 
-The video layers are listed in a **video layer list** dock under napari's own layer
-list, so they behave like any other napari layers. Available controls are:
+Video layers are listed in a **video layer list** dock under napari's own layer list,
+and behave like any other napari layer. The dock's controls are:
 
 | Control | Description |
 |---------|-------------|
@@ -86,34 +82,33 @@ napari's **Home** button and ++ctrl+r++ reset the view of both viewers. Removing
 last video hides the video viewer.
 
 !!! tip "Napari playback performance"
-    Napari handles animations quite smoothly up to around 30 to 50 FPS (even higher
-    depending on user hardware and operating system). Use **Frame step** to reduce the
-    effective frame rate if playback is choppy or buffering.
+    Napari plays animations smoothly up to about 30 to 50 FPS, more on some hardware and
+    operating systems. If playback is choppy or buffering, use **Frame step** to lower
+    the effective frame rate.
 
 ### Exporting data
 
 1. Select the layer to save from the **Save layer** dropdown.
 2. Optionally select a layer in the **Coordinates from** dropdown to borrow its physical
-   coordinates and attributes. This is useful when saving a labels layer drawn on top of
-   a fUSI image: selecting the image layer as the template preserves the full physical
-   coordinate system. If the labels layer has fewer dimensions than the template (e.g. a
-   3D labels layer against a 4D image), the trailing spatial dimensions are used
-   automatically.
+   coordinates and attributes. This helps when saving a labels layer drawn over a fUSI
+   image: picking the image as the template keeps its full coordinate system. If the
+   labels layer has fewer dimensions than the template (e.g. a 3D labels layer against
+   a 4D image), the template's trailing spatial dimensions are used.
 3. Type an output path or click **Browse**. The format is inferred from the extension:
    `.nii` / `.nii.gz` for NIfTI and `.zarr` for Zarr.
 4. Click **Save**. A notification confirms success.
 
-!!! warning "Multi-pose data"
-    Saving multi-pose data from the plugin is not yet supported. Use the Python API to
-    consolidate poses first or select a single pose before saving.
+!!! info "Multi-pose recordings"
+    Each [pose layer](overview.md#multi-pose-recordings) is saved on its own, as a
+    single-pose file. To write every pose to one file, use the Python API.
 
-Three save modes are applied automatically depending on what is available:
+The panel picks one of three save modes:
 
 | Mode | When applied |
 |------|-------------|
-| **Direct** | The layer was loaded via ConfUSIus (DataArray in metadata). Saved verbatim, all coordinates and attributes preserved. |
-| **Template** | A template layer is selected. Coordinates are borrowed from the template DataArray. |
-| **Reconstruct** | No template and no DataArray in metadata (e.g. a freshly drawn labels layer). Coordinates are reconstructed from the napari layer state (`scale`, `translate`, `axis_labels`). |
+| **Direct** | The layer was loaded via ConfUSIus (DataArray in metadata). That DataArray is saved with its coordinates and attributes, including edits painted on a Labels layer. Oblique data keeps its own grid, even though it is displayed resampled. |
+| **Template** | A template layer is selected. Coordinates and attributes are borrowed from the template DataArray. |
+| **Reconstruct** | No template and no DataArray in metadata (e.g. a freshly drawn labels layer). Coordinates are reconstructed from the napari layer state (`scale`, `translate`, `axis_labels`, `units`). |
 
 ## Atlas Panel
 
@@ -212,8 +207,8 @@ slice from disk.
 ## Signals Panel
 
 The Signals Panel plots signals extracted from image layers along any non-spatial
-dimension (time, lag, feature, etc.). The plot appears in a bottom dock that is created
-the first time you click **Show Signal Plot**.
+dimension, such as time, lag, or feature. Click **Show Signal Plot** to open the plot in
+a bottom dock.
 
 ### Choosing a data source
 
@@ -235,8 +230,8 @@ Pick one of three source modes in the **Source** group:
 **Labels**
 : Select a Labels layer from the dropdown (or click **+** to create one). The mean
   signal is extracted for each distinct non-zero label and plotted as a separate line,
-  colored by the label's color in the napari colormap. This is useful for quickly
-  comparing region-averaged signals after painting ROIs with napari's brush tool.
+  colored by the label's color in the napari colormap. Paint ROIs with napari's brush
+  tool to compare their average signals.
 
 ![ConfUSIus Signals panel — labels mode](../images/gui/plugin-signals-labels.png)
 
@@ -257,7 +252,6 @@ separate line (distinguished by line style).
 | Option | Description |
 |--------|-------------|
 | **Show grid** | Show or hide the background grid. |
-| **Show x-axis cursor** | Draw a vertical line on the plot that follows the napari dimension slider for the selected *x*-axis dimension. |
 | **Z-score signal** | Normalize each signal to zero mean and unit variance before plotting. The *y*-axis label changes from "Intensity" to "Z-score". |
 
 !!! tip "Click to navigate"
@@ -288,11 +282,11 @@ signals (from the current source mode) and imported signals:
 
 **Export**
 : Click the **Export** button in the plot toolbar to export all currently plotted
-  signals—both live and imported—to a CSV or TSV file.
+  signals, live and imported, to a CSV or TSV file.
 
 ## Events Panel
 
-The Events Panel allows annotating *periods of time*—not individual frames—following the
+The Events Panel annotates *periods of time*, not individual frames, following the
 [BIDS
 events](https://bids-specification.readthedocs.io/en/stable/modality-agnostic-files/events.html)
 convention (`onset`, `duration`, and an optional `trial_type`). Annotated events shade
@@ -321,16 +315,16 @@ out as a BIDS events `.tsv`.
 
 !!! tip "Straight into analysis"
     An events `.tsv` saved here is a standard BIDS events table, so it can be read back
-    with [load_events][confusius.bids.load_events] and fed directly to either
-    [make_first_level_design_matrix][confusius.glm.make_first_level_design_matrix] or
-    the `fit` method of a [FirstLevelModel][confusius.glm.first_level.FirstLevelModel]:
+    with [`load_events`][confusius.bids.load_events] and passed to either
+    [`make_first_level_design_matrix`][confusius.glm.make_first_level_design_matrix] or
+    the `fit` method of a [`FirstLevelModel`][confusius.glm.first_level.FirstLevelModel]:
 
     ```python
     from confusius.bids import load_events
     from confusius.glm import FirstLevelModel
 
     events = load_events("sub-01_task-rest_events.tsv")
-    model = FirstLevelModel(hrf_model="glover").fit(fusi_scan, events=events)
+    model = FirstLevelModel(hrf_model="glover").fit(pwd, events=events)
     ```
 
 ### Display options
@@ -351,18 +345,16 @@ Select a layer from the **Layer** dropdown, check the metrics you want, and clic
 
 === "Temporal metrics"
 
-    Temporal metrics are rendered as plots in the bottom dock (the same dock used by the
-    Signals Panel, in separate tabs). Computed plots are cached and survive dock
-    closure: closing and reopening the bottom dock restores the last computed result.
-
     **DVARS**
-    : Plots the standardized temporal derivative of variance over time. A vertical cursor
-      follows the napari time slider. See [DVARS](../user-guide/quality-control.md#dvars)
-      for interpretation.
+    : Adds the relative DVARS trace to the [signal plot](#signals-panel) as
+      `DVARS (<layer>)`, where it behaves like any other signal. See
+      [DVARS](../user-guide/quality-control.md#dvars) for interpretation.
 
     **Carpet plot**
-    : Displays the full voxel time series as a 2D raster (time × voxels). See [Carpet
-      Plot](../user-guide/quality-control.md#carpet-plot) for interpretation.
+    : Displays the full voxel time series as a 2D raster (time × voxels) in the bottom
+      dock. The plot is cached: closing and reopening the dock restores the last
+      computed result. See [Carpet Plot](../user-guide/quality-control.md#carpet-plot)
+      for interpretation.
 
     !!! tip "Click to navigate"
         Left-click anywhere on a temporal metric plot (DVARS or carpet) to jump the
@@ -387,25 +379,27 @@ Select a layer from the **Layer** dropdown, check the metrics you want, and clic
 
 ## Registration Panel
 
-The Registration Panel runs the ConfUSIus registration workflows directly from napari.
-Use **Between scans** for registering different recordings, or **Within-scan** for
-volume-wise motion correction within a single recording. The panel supports modifying
-registration parameters, live preview, and saving/loading/applying computed transforms.
+The Registration Panel runs ConfUSIus registration from napari: **Align layers**
+registers one layer onto another, and **Correct motion** corrects motion volume by
+volume within one recording. You can adjust the registration parameters, watch a live
+preview, and save, load, and reapply the computed transforms.
 
-!!! warning "Multi-pose data"
-    Registration of multi-pose data from the plugin is not yet supported. Use the
-    Python API to consolidate poses first or select a single pose before registering.
+!!! info "Multi-pose recordings"
+    [Multi-pose recordings](overview.md#multi-pose-recordings) open as one layer per
+    pose; register the pose layers individually.
 
-### Between scans
+### Align Layers
 
-Use **Between scans** when you want to register one layer onto another, for example two
+Use **Align layers** to register one layer onto another, for example two
 recordings from different animals or a functional recording onto an angiography.
 
-1. Select the **Moving layer** and **Fixed layer**.
+1. Select the **Moving layer** and **Fixed layer**. Both must use the same world
+   units.
 2. Choose a transform model.
-3. Optionally choose a **Scale** for to compress the intensity dynamics.
-3. Optionally choose an **Initialization** transform if layers are very misaligned.
-4. Click **Run registration**.
+3. Optionally set **Fixed** and **Moving intensity scaling** to compress the intensity
+   range.
+4. Optionally choose an **Initialization** transform if layers are very misaligned.
+5. Click **Run registration**.
 
 Available transform models are:
 
@@ -423,6 +417,7 @@ large-scale and local deformation at once.
 
 | Parameter | What it does | When it is useful |
 |---|---|---|
+| **Moving mask** / **Fixed mask** | Restricts the similarity metric to the nonzero voxels of a Labels layer. Click **+** to create one aligned to the layer. | Exclude regions that should not drive the alignment, such as the skull or areas outside the brain. |
 | **Transform** | Chooses the motion model being optimized. | Start with `translation` or `rigid` for simple alignment; use `affine` for global scale/shear differences; use `bspline` only after a good global initialization. |
 | **Mesh size** | Sets the B-spline control-grid density. | Increase it only when `bspline` needs to capture finer local mismatches; too fine a grid can lead to unrealistic warping. |
 | **Metric** | Chooses the similarity criterion (`correlation` or `mattes_mi`). | `correlation` is a good default for power Doppler data; `mattes_mi` is more robust when intensity distributions differ. |
@@ -443,21 +438,20 @@ large-scale and local deformation at once.
 | **Smoothing sigmas** | Gaussian smoothing at each resolution level. | Helps emphasize global structure before fine alignment. |
 | **Resample interp.** | Interpolation used for the registered output and previews. | `linear` is the usual default; `bspline` can give smoother resampled images. |
 | **Fill value** | Value written outside the moving field of view after resampling. | Useful for controlling the appearance of padded background. |
-| **ITK Threads** | Number of SimpleITK threads used for between-scan registration. | Reduce it when you are running several heavy jobs at once; `-1` uses all CPUs. |
+| **ITK Threads** | Number of SimpleITK threads used when aligning layers. | Reduce it when you are running several heavy jobs at once; `-1` uses all CPUs. |
 | **Optimizer weights** | Applies per-parameter optimizer weights. | Use it to freeze or down-weight specific affine parameters; not available for B-spline transforms. |
 
 The animation below uses between-session angiography volumes from the same animal across
-different days. ConfUSIus keeps the original layers untouched, adds dedicated preview
-layers for inspection, and stores the final registered result as a new layer when the
-run completes.
+different days. The original layers stay untouched: preview layers show the run's
+progress, and the registered result is added as a new layer when the run completes.
 
 ![ConfUSIus Registration panel — rigid between-session angiography run](../images/gui/plugin-registration.gif)
 
-### Within-scan
+### Correct Motion
 
-Use **Within-scan** for motion correction inside a single time series.
+Use **Correct motion** for motion correction inside a single time series.
 
-1. Switch **Mode** to **Within-scan**.
+1. Switch **Mode** to **Correct motion**.
 2. Select the time-series **Moving layer**.
 3. Pick the registration target: either **Reference time**, a time index of the moving
    layer, or **Fixed layer**, another layer on the same grid without a time dimension
@@ -475,7 +469,7 @@ Use **Within-scan** for motion correction inside a single time series.
 | **Metric** | Chooses the volume-to-reference similarity criterion. | `correlation` is usually a good default for within-recording motion correction. |
 | **Fixed / Moving intensity scaling** | Applies optional intensity scaling (`decibel`, `square root`, or `none`) to the fixed layer and to every frame, only for the optimizer. The fixed scaling is only active with **Fixed layer** selected; the reference frame uses the moving scaling. | Useful when an intensity transform makes anatomy more stable across time for the optimizer, or when the fixed layer is on a different intensity scale than the recording. |
 | **Initialization** | Sets the initial volume-wise centering transform. | Most runs can use no initialization. |
-| **Learning rate** | Sets the optimizer step size for each frame. | Within-scan uses a fixed value here; the default is `0.01`. Reduce it if updates look unstable; increase it if frames are already close and convergence is too slow. |
+| **Learning rate** | Sets the optimizer step size for each frame. | Motion correction uses a fixed value here; the default is `0.01`. Reduce it if updates look unstable; increase it if frames are already close and convergence is too slow. |
 | **Iterations** | Maximum optimizer steps per frame. | Increase it for harder motion or more flexible transforms. |
 
 #### Advanced parameters
@@ -497,4 +491,22 @@ This workflow returns a `Motion corrected` layer and updates the progress bar as
 finish. The animation below uses a short open-field recording chunk and shows the result
 filling in progressively.
 
-![ConfUSIus Registration panel — within-scan motion correction](../images/gui/plugin-registration-volumewise.gif)
+![ConfUSIus Registration panel — motion correction](../images/gui/plugin-registration-volumewise.gif)
+
+### Transforms
+
+Switch the panel from **Register** to **Transforms** to save, load, and reapply
+transforms. The **Transform** dropdown lists registration results, loaded transforms,
+and manual napari layer transforms.
+
+| Control | Description |
+|---------|-------------|
+| **Apply to** | Layer to resample with the selected transform. |
+| **Save** | Write the selected transform to disk: `.json` for affine transforms, `.nii.gz` for B-spline transforms. |
+| **Load** | Read a transform from a `.json`, `.nii`, `.nii.gz`, or `.zarr` file. |
+| **Forward** | Apply the transform onto its target grid. |
+| **Inverse** | Apply the inverse transform onto its source grid. For B-spline transforms the inverse is approximate: the transform is sampled on the source grid and the resulting displacement field is inverted. |
+
+B-spline transforms saved by earlier ConfUSIus versions still load with their affine
+initialization, with a `FutureWarning`: ConfUSIus 0.12.0 will ignore it. Run the
+registration again to save a current file.

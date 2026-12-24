@@ -6,22 +6,25 @@ set windows-shell := ["pwsh.exe", "-c"]
     just --list
 
 # Build the examples gallery from docs/examples/*.py.
-gallery:
-    uv run python tools/prefetch_doc_datasets.py
-    uv run python tools/build_gallery.py
+[arg("no_run", long="no-run", value="--no-run", help="Take the examples from the cache, without running any")]
+gallery no_run="":
+    {{ if no_run == "" { "uv run python tools/prefetch_doc_datasets.py" } else { "" } }}
+    uv run zallery {{ no_run }}
 
 # Remove generated gallery artifacts and the gallery cache.
 [unix]
 clean-gallery:
-    rm -rf docs/examples/_built docs/examples/index.md .gallery-cache
+    rm -rf docs/examples/_built docs/examples/index.md .zallery-cache
 
 # Remove generated gallery artifacts and the gallery cache.
 [windows]
 clean-gallery:
-    foreach ($p in 'docs/examples/_built', 'docs/examples/index.md', '.gallery-cache') { if (Test-Path $p) { Remove-Item -Recurse -Force $p } }
+    foreach ($p in 'docs/examples/_built', 'docs/examples/index.md', '.zallery-cache') { if (Test-Path $p) { Remove-Item -Recurse -Force $p } }
 
-# Build documentation.
-docs: gallery
+# Build documentation, with the examples taken from the gallery cache.
+[arg("no_run", long="run-zallery", value="", help="Run the examples instead")]
+docs no_run="--no-run": (gallery no_run)
+    @{{ if no_run == "" { "" } else { "echo 'Zallery is not run by default. To run the examples, use: just docs --run-zallery'" } }}
     uv run zensical build --strict
 
 # Serve documentation locally for development.

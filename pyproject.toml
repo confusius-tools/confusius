@@ -1,6 +1,6 @@
 [project]
 name = "confusius"
-version = "0.11.0.dev0"
+version = "0.12.0.dev0"
 description = "Python package for analysis and visualization of functional ultrasound imaging data."
 readme = "README.md"
 license = "BSD-3-Clause AND Apache-2.0 AND BSD-2-Clause"
@@ -24,6 +24,7 @@ classifiers = [
 dependencies = [
     "boto3>=1.40",
     "brainglobe-atlasapi>=3.0.3",
+    "daio>=1.3.1",
     "dask[complete]>=2025.9.0",
     "flox>=0.11.1",
     "fsspec[http]>=2025.9.0",
@@ -32,16 +33,15 @@ dependencies = [
     "joblib>=1.5.2",
     "joblib-progress>=1.0.6",
     "matplotlib>=3.11.0",
-    "napari-video>=0.2.13",
     "napari[all]>=0.9.0",
-    "nibabel>=5.0.0",
+    "nibabel>=5.2.0",
     "numpy>=2.3.4",
     "pooch>=1.9.0",
     "pyyaml>=6.0",
     "remotezip>=0.12.3",
     "requests>=2.32.5",
     "rich>=14.2.0",
-    "scikit-learn>=1.5.0",
+    "scikit-learn>=1.7.2",
     "scipy>=1.16.3",
     "simpleitk>=2.5.3",
     # On Python 3.14, macOS Intel cannot satisfy both xarray[accel]'s numba
@@ -53,6 +53,7 @@ dependencies = [
     "llvmlite>=0.46; python_version >= '3.14' and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
     "yarl>=1.18.0",
     "zarr>=3.1.3",
+    "voxeldata[all]>=0.0.20",
 ]
 
 [project.scripts]
@@ -62,29 +63,37 @@ confusius = "confusius._cli:main"
 confusius = "confusius._napari:napari.yaml"
 
 [build-system]
-requires = ["uv-build>=0.9.5,<0.12.0"]
+requires = ["uv-build>=0.9.5,<0.15.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
     "codespell>=2.3.0",
-    "ipykernel>=6.29.0",
-    "jupytext>=1.16.0",
-    "nbclient>=0.10.0",
-    "nbformat>=5.10.0",
     "numpydoc>=1.11.0rc0",
     "prek>=0.4.8",
     "pytest>=9.1.1",
     "pytest-cov>=6.0.0",
     "pytest-mpl>=0.19.0",
     "ruff>=0.17.4",
-    "ty>=0.0.100,<0.1.0",
+    "ty>=1.5.0",
     "mike @ git+https://github.com/squidfunk/mike.git",
     "zensical>=0.0.67",
     "mkdocstrings[python]>=1.0.4",
     "pytest-qt>=4.5.0",
     "nilearn>=0.14.1",
+    "zallery>=0.0.9",
 ]
+
+[tool.zallery]
+# Examples gallery in `docs/examples`, built by the zallery package with
+# `uv run zallery`.
+binder_repo = "confusius-tools/confusius"
+# What ConfUSIus adds to the default look of the figures.
+integrations = ["tools.gallery:Figures"]
+# Each example page lists the ConfUSIus objects it uses, linked to the API reference.
+# The template that lists those examples back under each object is written to
+# `.zallery-cache/mkdocstrings`, which `zensical.toml` names as `custom_templates`.
+api_references = true
 
 [tool.numpydoc_validation]
 exclude = [
@@ -155,4 +164,8 @@ filterwarnings = [
     # napari uses deprecated pydantic json_encoders internally; suppress
     # until napari migrates to the new serialization API.
     "ignore:`json_encoders` is deprecated:pydantic.warnings.PydanticDeprecatedSince20",
+    # loky warns when an idle worker hits joblib's idle timeout just as a new
+    # parallel call submits jobs. Turning it into an error kills loky's executor
+    # manager thread and hangs the parallel call, so suppress it.
+    "ignore:A worker stopped while some jobs were given to the executor:UserWarning",
 ]

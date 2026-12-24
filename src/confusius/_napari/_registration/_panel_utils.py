@@ -11,9 +11,10 @@ import xarray as xr
 from qtpy.QtCore import QRegularExpression
 from qtpy.QtGui import QValidator
 from qtpy.QtWidgets import QDoubleSpinBox, QSizePolicy, QWidget
+from voxeldata import assign_index, reindex_voxels_like
 
 from confusius._dims import TIME_DIM, VOXEL_DIMS, WORLD_DIMS
-from confusius._utils.geometry import attach_voxel_to_world_index
+from confusius._utils.napari import format_napari_unit
 
 if TYPE_CHECKING:
     import napari
@@ -150,7 +151,7 @@ def _reconstruct_layer_dataarray(layer: Layer) -> xr.DataArray:
         for v in _normalize_layer_sequence(getattr(layer, "translate", None), ndim, 0.0)
     ]
     raw_units = _normalize_layer_sequence(getattr(layer, "units", None), ndim, None)
-    units = [None if u is None or str(u) == "pixel" else str(u) for u in raw_units]
+    units = [format_napari_unit(unit) for unit in raw_units]
 
     n_spatial = min(ndim, len(VOXEL_DIMS))
     n_leading = ndim - n_spatial
@@ -191,12 +192,45 @@ def _reconstruct_layer_dataarray(layer: Layer) -> xr.DataArray:
     # napari layers can carry per-axis units, but ConfUSIus's world space has a
     # single shared unit; use the first one a voxel axis declares.
     world_units = next((unit for unit in padded_units if unit is not None), "mm")
-    return attach_voxel_to_world_index(da, voxel_to_world, units=world_units)
+    return assign_index(da, voxel_to_world, units=world_units)
+
+
+def _get_mask_dataarray(layer: Layer, reference: xr.DataArray) -> xr.DataArray:
+    """Read the current registration mask on its image's voxel grid.
+
+    Parameters
+    ----------
+    layer : napari.layers.Layer
+        Labels layer containing the mask.
+    reference : xarray.DataArray
+        Fixed or moving VoxelData array to which the mask applies.
+
+    Returns
+    -------
+    xarray.DataArray
+        Boolean VoxelData array with the voxel labels of `reference`. Positive
+        labels in the layer select voxels for registration.
+
+    Raises
+    ------
+    ValueError
+        If the mask and image occupy different grids.
+    """
+    # Layer metadata and cached reconstructions can miss painting or replaced data.
+    mask = _reconstruct_layer_dataarray(layer) > 0
+    try:
+        # Scale and translate alone cannot recover cropped or strided voxel labels.
+        return reindex_voxels_like(mask, reference)
+    except ValueError as error:
+        raise ValueError(
+            f"Mask layer {layer.name!r} does not match the grid of its image: {error}"
+        ) from error
 
 
 def _is_registration_source_layer(layer: Layer) -> bool:
     """Return whether `layer` can be converted to a registration source.
 
+    Only Image layers are registration sources; Labels layers serve as masks.
     ConfUSIus-managed layers carry the original `xarray.DataArray` in metadata. For
     plain napari image layers we can reconstruct one from eager NumPy data. Lazy
     non-NumPy layers (for example the video viewer's frame-on-demand array) are
@@ -213,6 +247,10 @@ def _is_registration_source_layer(layer: Layer) -> bool:
     bool
         Whether `layer` can be converted into a registration source.
     """
+    # Labels layers opened from a file carry their DataArray in metadata too, which
+    # listed label maps as moving and fixed images.
+    if layer._type_string != "image":
+        return False
     if layer.metadata.get("xarray") is not None:
         return True
     if layer.metadata.get("confusius_cached_registration_xarray") is not None:

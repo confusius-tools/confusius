@@ -5,6 +5,8 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -21,11 +23,11 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture
 def request_environment(tmp_path: Path) -> dict[str, str]:
+    """Describe an open, labelled PR whose latest Docs build is ready to deploy."""
     return {
         **os.environ,
         "GH_REPO": "confusius-tools/confusius",
         "PR_NUMBER": "581",
-        "EVENT_NAME": "pull_request_target",
         "BUILD_SHA": SHA,
         "GITHUB_OUTPUT": str(tmp_path / "output"),
         "COMMENT_LOG": str(tmp_path / "comments"),
@@ -82,12 +84,10 @@ def run_request(environment: dict[str, str]) -> subprocess.CompletedProcess[str]
     )
 
 
-@pytest.mark.parametrize("event", ["pull_request_target", "workflow_run"])
 def test_preview_selects_labeled_pr_build(
-    request_environment: dict[str, str], event: str
+    request_environment: dict[str, str],
 ) -> None:
-    request_environment["EVENT_NAME"] = event
-
+    """A labelled open PR with a successful build and live artifact is deployed."""
     result = run_request(request_environment)
 
     assert result.returncode == 0, result.stderr
@@ -96,11 +96,8 @@ def test_preview_selects_labeled_pr_build(
     )
 
 
-@pytest.mark.parametrize("event", ["pull_request_target", "workflow_run"])
-def test_preview_requires_label(
-    request_environment: dict[str, str], event: str
-) -> None:
-    request_environment["EVENT_NAME"] = event
+def test_preview_requires_label(request_environment: dict[str, str]) -> None:
+    """Without the `docs-preview` label nothing is selected."""
     pr = json.loads(request_environment["MOCK_PR"])
     pr["labels"] = []
     request_environment["MOCK_PR"] = json.dumps(pr)
@@ -158,7 +155,7 @@ def test_preview_silently_waits_for_missing_or_expired_artifacts(
 def test_preview_finds_fork_pr_without_run_metadata(
     request_environment: dict[str, str],
 ) -> None:
-    request_environment["EVENT_NAME"] = "workflow_run"
+    """A fork's build event names no PR, so the PR is found from the head commit."""
     request_environment["PR_NUMBER"] = ""
     pr = json.loads(request_environment["MOCK_PR"])
     pr["number"] = 581
@@ -173,19 +170,6 @@ def test_preview_finds_fork_pr_without_run_metadata(
     assert Path(request_environment["GITHUB_OUTPUT"]).read_text() == (
         f"ready=true\npr_number=581\nhead_sha={SHA}\nrun_id=101\nartifact=site-{SHA}\n"
     )
-
-
-def test_preview_does_not_spam_comments_on_build_completion(
-    request_environment: dict[str, str],
-) -> None:
-    request_environment["EVENT_NAME"] = "workflow_run"
-    request_environment["MOCK_ARTIFACTS"] = json.dumps({"artifacts": []})
-
-    result = run_request(request_environment)
-
-    assert result.returncode == 0, result.stderr
-    assert not Path(request_environment["GITHUB_OUTPUT"]).exists()
-    assert not Path(request_environment["COMMENT_LOG"]).exists()
 
 
 @pytest.mark.parametrize("change", ["new_commit", "label_removed", "closed"])
@@ -221,24 +205,6 @@ def test_deployment_rechecks_pr_before_using_deploy_credentials(
     assert not Path(request_environment["COMMENT_LOG"]).exists()
 
 
-def test_cleanup_uses_trusted_code_for_all_closed_prs() -> None:
-    path = WORKFLOW.with_name("docs-cleanup-preview.yml")
-    workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-
-    assert workflow["on"] == {"pull_request_target": {"types": ["closed", "unlabeled"]}}
-    cleanup = workflow["jobs"]["cleanup"]
-    assert cleanup["if"] == (
-        "github.event.action == 'closed' || github.event.label.name == 'docs-preview'"
-    )
-    checkout = cleanup["steps"][0]
-    assert checkout["uses"].startswith("actions/checkout@")
-    assert checkout["with"] == {
-        "ref": "${{ github.event.repository.default_branch }}",
-        "persist-credentials": "false",
-    }
-    assert "python ../tools/deduplicate_docs_assets.py ." in cleanup["steps"][1]["run"]
-
-
 @pytest.mark.parametrize(
     "filename, job",
     [
@@ -258,30 +224,53 @@ def test_all_docs_publishers_queue_without_replacing_pending_jobs(
     }
 
 
-@pytest.mark.parametrize(
-    "state, labels, remove",
-    [
-        ("closed", ["docs-preview"], True),
-        ("open", [], True),
-        ("open", ["docs-preview"], False),
-    ],
-)
-def test_cleanup_removes_only_unwanted_previews_and_unused_assets(
-    tmp_path: Path, state: str, labels: list[str], remove: bool
-) -> None:
+def test_preview_request_step_runs() -> None:
+    workflow = yaml.safe_load(
+        WORKFLOW.with_name("docs-preview-request.yml").read_text(encoding="utf-8")
+    )
+    job = workflow["jobs"]["request"]
+    assert job["if"] == "github.event.label.name == 'docs-preview'"
+    script = job["steps"][0]["run"].replace("${{ github.event.number }}", "581")
+
+    result = subprocess.run(
+        ["bash", "-e", "-c", script], capture_output=True, text=True, check=False
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "Docs preview requested for PR #581.\n"
+
+
+def git_output(remote: Path, *arguments: str) -> str:
+    """Run a read-only git command against the fake docs remote."""
+    return subprocess.run(
+        ["git", "--git-dir", str(remote), *arguments],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+@pytest.fixture
+def docs_remote(tmp_path: Path) -> Path:
+    """Publish a docs site with an active, an unlabeled and a closed PR preview."""
     remote = tmp_path / "remote.git"
     seed = tmp_path / "seed"
-    seed.mkdir()
-    preview = seed / "pr-preview" / "pr-581"
-    preview.mkdir(parents=True)
-    (preview / "index.html").write_text('<img src="../../shared-assets/unused.png">')
-    versions = [{"version": "pr-581", "title": "PR #581 Preview", "aliases": []}]
-    (seed / "pr-preview" / "versions.json").write_text(json.dumps(versions))
     shared = seed / "shared-assets"
-    shared.mkdir()
-    (shared / "unused.png").write_bytes(b"preview image")
-    (shared / "live.png").write_bytes(b"released image")
-    (seed / "index.html").write_text('<img src="shared-assets/live.png">')
+    shared.mkdir(parents=True)
+    for number in (1, 2, 3):
+        preview = seed / "pr-preview" / f"pr-{number}"
+        preview.mkdir(parents=True)
+        (preview / "index.html").write_text(
+            f'<img src="../../shared-assets/pr-{number}.png">'
+        )
+        (shared / f"pr-{number}.png").write_bytes(f"preview {number}".encode())
+    versions = [
+        {"version": f"pr-{number}", "title": f"PR #{number} Preview", "aliases": []}
+        for number in (1, 2, 3)
+    ]
+    (seed / "pr-preview" / "versions.json").write_text(json.dumps(versions))
+    (shared / "release.png").write_bytes(b"released image")
+    (seed / "index.html").write_text('<img src="shared-assets/release.png">')
     for arguments in [
         ["init", "--bare", "-b", "main", str(remote)],
         ["init", "-b", "main", str(seed)],
@@ -292,8 +281,45 @@ def test_cleanup_removes_only_unwanted_previews_and_unused_assets(
         ["-C", str(seed), "push", str(remote), "main"],
     ]:
         subprocess.run(["git", *arguments], check=True, capture_output=True)
-    sandbox = tmp_path / "sandbox"
-    (sandbox / "tools").mkdir(parents=True)
+    return remote
+
+
+PULL_REQUESTS = {
+    "1": {"state": "open", "labels": [{"name": "docs-preview"}]},
+    "2": {"state": "open", "labels": []},
+    "3": {"state": "closed", "labels": [{"name": "docs-preview"}]},
+}
+COMMENTS = {
+    "1": [],
+    "2": [
+        {
+            "id": 21,
+            "user": {"login": "github-actions[bot]"},
+            "body": "Preview\n<!-- Sticky Pull Request Comment -->",
+        },
+        {"id": 22, "user": {"login": "github-actions[bot]"}, "body": "Other bot note"},
+        {
+            "id": 23,
+            "user": {"login": "someone"},
+            "body": "Quoting <!-- Sticky Pull Request Comment -->",
+        },
+    ],
+    "3": [
+        {
+            "id": 31,
+            "user": {"login": "github-actions[bot]"},
+            "body": "Preview\n<!-- Sticky Pull Request Comment -->",
+        }
+    ],
+}
+
+
+def run_cleanup(
+    tmp_path: Path, remote: Path, pull_requests: Mapping[str, object]
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run the actual cleanup step with fake GitHub and docs-repo access."""
+    sandbox = Path(tempfile.mkdtemp(dir=tmp_path))
+    (sandbox / "tools").mkdir()
     shutil.copyfile(
         WORKFLOW.parents[2] / "tools" / "deduplicate_docs_assets.py",
         sandbox / "tools" / "deduplicate_docs_assets.py",
@@ -302,10 +328,19 @@ def test_cleanup_removes_only_unwanted_previews_and_unused_assets(
         WORKFLOW.with_name("docs-cleanup-preview.yml").read_text(encoding="utf-8")
     )
     script = workflow["jobs"]["cleanup"]["steps"][1]["run"]
-    script = script.replace("${{ secrets.DOCS_DEPLOY_TOKEN }}", "test-token")
-    script = script.replace("${{ github.event.number }}", "581")
+    # `gh api --paginate URL --jq FILTER` lists comments; `gh api --method DELETE URL`
+    # deletes one; any other call looks up a PR, failing for unknown numbers.
     fake_commands = r"""
-    gh() { printf '%s' "$MOCK_PR"; }
+    gh() {
+      if [ "$2" = --method ]; then
+        printf '%s\n' "$4" >> "$GH_LOG"
+      elif [ "$2" = --paginate ]; then
+        NUMBER=${3#*/issues/}
+        jq --arg n "${NUMBER%%/*}" '.[$n]' <<< "$MOCK_COMMENTS" | jq -r "${@: -1}"
+      else
+        jq -e --arg n "${2##*/}" '.[$n]' <<< "$MOCK_PRS"
+      fi
+    }
     git() {
       if [ "$1" = clone ]; then
         command git clone "$MOCK_REMOTE" docs-repo
@@ -314,7 +349,7 @@ def test_cleanup_removes_only_unwanted_previews_and_unused_assets(
       fi
     }
     """
-    output = tmp_path / "output"
+    gh_log = sandbox / "gh.log"
     result = subprocess.run(
         ["bash", "-c", fake_commands + script],
         cwd=sandbox,
@@ -322,35 +357,69 @@ def test_cleanup_removes_only_unwanted_previews_and_unused_assets(
             **os.environ,
             "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
             "GH_REPO": "confusius-tools/confusius",
-            "PR_NUMBER": "581",
-            "GITHUB_OUTPUT": str(output),
+            "DOCS_DEPLOY_TOKEN": "test-token",
+            "GH_LOG": str(gh_log),
             "MOCK_REMOTE": str(remote),
-            "MOCK_PR": json.dumps(
-                {"state": state, "labels": [{"name": label} for label in labels]}
-            ),
+            "MOCK_PRS": json.dumps(pull_requests),
+            "MOCK_COMMENTS": json.dumps(COMMENTS),
         },
         capture_output=True,
         text=True,
         check=False,
     )
+    deleted = gh_log.read_text().splitlines() if gh_log.exists() else []
+    return result, deleted
+
+
+def test_cleanup_removes_only_unwanted_previews_and_unused_assets(
+    tmp_path: Path, docs_remote: Path
+) -> None:
+    result, deleted = run_cleanup(tmp_path, docs_remote, PULL_REQUESTS)
+
     assert result.returncode == 0, result.stderr
-    assert output.read_text() == f"removed={str(remove).lower()}\n"
-    paths = subprocess.run(
-        ["git", "--git-dir", str(remote), "ls-tree", "-r", "--name-only", "main"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.splitlines()
-    assert ("pr-preview/pr-581/index.html" not in paths) == remove
-    assert ("shared-assets/unused.png" not in paths) == remove
-    assert "shared-assets/live.png" in paths
-    published_versions = subprocess.run(
-        ["git", "--git-dir", str(remote), "show", "main:pr-preview/versions.json"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    assert json.loads(published_versions) == ([] if remove else versions)
+    paths = git_output(docs_remote, "ls-tree", "-r", "--name-only", "main").split()
+    assert sorted(paths) == [
+        "index.html",
+        "pr-preview/pr-1/index.html",
+        "pr-preview/versions.json",
+        "shared-assets/pr-1.png",
+        "shared-assets/release.png",
+    ]
+    versions = json.loads(
+        git_output(docs_remote, "show", "main:pr-preview/versions.json")
+    )
+    assert [version["version"] for version in versions] == ["pr-1"]
+    assert git_output(docs_remote, "log", "-1", "--format=%s", "main") == (
+        "docs: remove stale previews for PR #2 #3\n"
+    )
+    assert deleted == [
+        "repos/confusius-tools/confusius/issues/comments/21",
+        "repos/confusius-tools/confusius/issues/comments/31",
+    ]
+
+
+def test_cleanup_second_run_changes_nothing(tmp_path: Path, docs_remote: Path) -> None:
+    run_cleanup(tmp_path, docs_remote, PULL_REQUESTS)
+    head = git_output(docs_remote, "rev-parse", "main")
+
+    result, deleted = run_cleanup(tmp_path, docs_remote, PULL_REQUESTS)
+
+    assert result.returncode == 0, result.stderr
+    assert git_output(docs_remote, "rev-parse", "main") == head
+    assert deleted == []
+
+
+def test_cleanup_publishes_nothing_when_a_lookup_fails(
+    tmp_path: Path, docs_remote: Path
+) -> None:
+    head = git_output(docs_remote, "rev-parse", "main")
+    pull_requests = {key: value for key, value in PULL_REQUESTS.items() if key != "1"}
+
+    result, deleted = run_cleanup(tmp_path, docs_remote, pull_requests)
+
+    assert result.returncode != 0
+    assert git_output(docs_remote, "rev-parse", "main") == head
+    assert deleted == []
 
 
 def test_preview_rejects_closed_pr(request_environment: dict[str, str]) -> None:

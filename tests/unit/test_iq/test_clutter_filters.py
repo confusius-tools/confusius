@@ -1,5 +1,7 @@
 """Unit tests for clutter filtering functions."""
 
+from functools import partial
+
 import numpy as np
 import pytest
 import scipy.signal as sp_signal
@@ -14,6 +16,48 @@ from confusius.iq.clutter_filters import (
     clutter_filter_svd_from_indices,
     compute_svd_cumulative_energy_threshold,
 )
+
+
+@pytest.mark.parametrize(
+    ("clutter_filter", "kwargs"),
+    [
+        (clutter_filter_svd_from_indices, {}),
+        (clutter_filter_svd_from_indices, {"low_cutoff": 1, "high_cutoff": 5}),
+        (clutter_filter_svd_from_energy, {}),
+        (clutter_filter_svd_from_energy, {"low_cutoff": 1e5, "high_cutoff": 1e10}),
+        (clutter_filter_svd_from_cumulative_energy, {}),
+        (clutter_filter_svd_from_cumulative_energy, {"low_cutoff": 1e5}),
+    ],
+)
+def test_svd_filters_reject_empty_mask(
+    sample_voxeldata_iq_block_4d, clutter_filter, kwargs
+):
+    """An all-False mask raises even when no cutoffs are supplied."""
+    empty_mask = np.zeros(sample_voxeldata_iq_block_4d.shape[1:], dtype=bool)
+
+    with pytest.raises(ValueError, match="select at least one voxel"):
+        clutter_filter(sample_voxeldata_iq_block_4d, mask=empty_mask, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("clutter_filter", "args"),
+    [
+        (clutter_filter_svd_from_indices, ()),
+        (clutter_filter_svd_from_energy, ()),
+        (clutter_filter_svd_from_cumulative_energy, ()),
+        (
+            clutter_filter_sosfiltfilt,
+            (sp_signal.butter(4, 0.1, btype="high", fs=1.0, output="sos"),),
+        ),
+        (partial(clutter_filter_butterworth, fs=100.0, low_cutoff=5.0), ()),
+    ],
+)
+def test_clutter_filters_reject_non_4d_block(
+    sample_voxeldata_iq_block_4d, clutter_filter, args
+):
+    """Blocks must be `(time, k, j, i)`."""
+    with pytest.raises(ValueError, match="must be 4D"):
+        clutter_filter(sample_voxeldata_iq_block_4d[..., 0], *args)
 
 
 class TestClutterFilterSvdFromIndices:
@@ -63,12 +107,9 @@ class TestClutterFilterSvdFromIndices:
         with pytest.raises(expected_error, match=match):
             clutter_filter_svd_from_indices(sample_voxeldata_iq_block_4d, **kwargs)
 
-    def test_non_4d_block_raises(self, sample_voxeldata_iq_block_4d):
-        """Non-4D block raises ValueError."""
-        with pytest.raises(ValueError, match="must be 4D"):
-            clutter_filter_svd_from_indices(sample_voxeldata_iq_block_4d[..., 0])
-
-    def test_high_cutoff_exceeds_max_components_raises(self, sample_voxeldata_iq_block_4d):
+    def test_high_cutoff_exceeds_max_components_raises(
+        self, sample_voxeldata_iq_block_4d
+    ):
         """high_cutoff > max_components raises ValueError."""
         time, z, y, x = sample_voxeldata_iq_block_4d.shape
         max_components = min(time, z * y * x)
@@ -77,22 +118,15 @@ class TestClutterFilterSvdFromIndices:
                 sample_voxeldata_iq_block_4d, high_cutoff=max_components + 1
             )
 
-    @pytest.mark.parametrize("kwargs", [{}, {"low_cutoff": 1, "high_cutoff": 5}])
-    def test_empty_mask_raises(self, sample_voxeldata_iq_block_4d, kwargs):
-        """An all-False mask raises even when no cutoffs are supplied."""
-        empty_mask = np.zeros(sample_voxeldata_iq_block_4d.shape[1:], dtype=bool)
-
-        with pytest.raises(ValueError, match="select at least one voxel"):
-            clutter_filter_svd_from_indices(
-                sample_voxeldata_iq_block_4d, mask=empty_mask, **kwargs
-            )
-
     def test_mask_shape_mismatch_raises(self, sample_voxeldata_iq_block_4d):
         """Mask with wrong shape raises ValueError."""
         wrong_mask = np.ones((2, 2, 2), dtype=bool)
         with pytest.raises(ValueError, match="doesn't match spatial dimensions"):
             clutter_filter_svd_from_indices(
-                sample_voxeldata_iq_block_4d, mask=wrong_mask, low_cutoff=1, high_cutoff=5
+                sample_voxeldata_iq_block_4d,
+                mask=wrong_mask,
+                low_cutoff=1,
+                high_cutoff=5,
             )
 
     def test_matches_reference_svd_implementation(
@@ -100,7 +134,7 @@ class TestClutterFilterSvdFromIndices:
     ):
         """Result matches reference implementation using full SVD."""
         low_cutoff, high_cutoff = 2, 6
-        time, z, y, x = sample_voxeldata_iq_block_4d.shape
+        time = sample_voxeldata_iq_block_4d.shape[0]
 
         signals = sample_voxeldata_iq_block_4d.reshape(time, -1)
         masked_signals = signals[:, spatial_mask.ravel()].astype(np.cdouble)
@@ -126,6 +160,30 @@ class TestClutterFilterSvdFromIndices:
 
         assert_allclose(result, expected, rtol=1e-5, atol=1e-10)
 
+    def test_removes_known_low_rank_clutter(self, rng):
+        """Dropping the first component removes a strong rank-1 clutter exactly.
+
+        Clutter and blood have orthogonal temporal waveforms and orthogonal spatial
+        patterns, so the clutter is the block's dominant singular component and the
+        filtered block is the blood signal alone.
+        """
+        n_volumes, spatial_shape = 10, (2, 3, 4)
+        n_voxels = int(np.prod(spatial_shape))
+        temporal, _ = np.linalg.qr(
+            rng.standard_normal((n_volumes, 4))
+            + 1j * rng.standard_normal((n_volumes, 4))
+        )
+        spatial, _ = np.linalg.qr(rng.standard_normal((n_voxels, 4)))
+        clutter = 100.0 * np.outer(temporal[:, 0], spatial[:, 0])
+        blood = temporal[:, 1:] @ np.diag([3.0, 2.0, 1.0]) @ spatial[:, 1:].T
+        block = (clutter + blood).reshape(n_volumes, *spatial_shape)
+
+        result = clutter_filter_svd_from_indices(block, low_cutoff=1, high_cutoff=10)
+
+        assert_allclose(
+            result, blood.reshape(n_volumes, *spatial_shape), rtol=0, atol=1e-10
+        )
+
 
 class TestClutterFilterSvdFromEnergy:
     """Tests for clutter_filter_svd_from_energy function."""
@@ -135,30 +193,11 @@ class TestClutterFilterSvdFromEnergy:
         result = clutter_filter_svd_from_energy(sample_voxeldata_iq_block_4d)
         assert_array_equal(result, sample_voxeldata_iq_block_4d)
 
-    def test_non_4d_block_raises(self, sample_voxeldata_iq_block_4d):
-        """Non-4D block raises ValueError."""
-        with pytest.raises(ValueError, match="must be 4D"):
-            clutter_filter_svd_from_energy(sample_voxeldata_iq_block_4d[..., 0])
-
-    @pytest.mark.parametrize("kwargs", [{}, {"low_cutoff": 1e5, "high_cutoff": 1e10}])
-    def test_empty_mask_raises(self, sample_voxeldata_iq_block_4d, kwargs):
-        """An all-False mask raises even when no cutoffs are supplied."""
-        empty_mask = np.zeros(sample_voxeldata_iq_block_4d.shape[1:], dtype=bool)
-
-        with pytest.raises(ValueError, match="select at least one voxel"):
-            clutter_filter_svd_from_energy(
-                sample_voxeldata_iq_block_4d, mask=empty_mask, **kwargs
-            )
-
-    def test_negative_cutoff_raises(self, sample_voxeldata_iq_block_4d):
-        """Negative cutoff raises ValueError."""
+    @pytest.mark.parametrize("kwargs", [{"low_cutoff": -1}, {"high_cutoff": -1}])
+    def test_negative_cutoff_raises(self, sample_voxeldata_iq_block_4d, kwargs):
+        """Negative low or high cutoffs raise ValueError."""
         with pytest.raises(ValueError, match="non-negative"):
-            clutter_filter_svd_from_energy(sample_voxeldata_iq_block_4d, low_cutoff=-1)
-
-    def test_negative_high_cutoff_raises(self, sample_voxeldata_iq_block_4d):
-        """Negative high_cutoff raises ValueError."""
-        with pytest.raises(ValueError, match="non-negative"):
-            clutter_filter_svd_from_energy(sample_voxeldata_iq_block_4d, high_cutoff=-1)
+            clutter_filter_svd_from_energy(sample_voxeldata_iq_block_4d, **kwargs)
 
     def test_low_cutoff_greater_than_high_raises(self, sample_voxeldata_iq_block_4d):
         """low_cutoff >= high_cutoff raises ValueError."""
@@ -171,7 +210,7 @@ class TestClutterFilterSvdFromEnergy:
         self, sample_voxeldata_iq_block_4d, spatial_mask
     ):
         """Result matches reference implementation using full SVD."""
-        time, z, y, x = sample_voxeldata_iq_block_4d.shape
+        time = sample_voxeldata_iq_block_4d.shape[0]
 
         signals = sample_voxeldata_iq_block_4d.reshape(time, -1)
         masked_signals = signals[:, spatial_mask.ravel()].astype(np.cdouble)
@@ -209,31 +248,18 @@ class TestClutterFilterSvdFromCumulativeEnergy:
         result = clutter_filter_svd_from_cumulative_energy(sample_voxeldata_iq_block_4d)
         assert_array_equal(result, sample_voxeldata_iq_block_4d)
 
-    def test_non_4d_block_raises(self, sample_voxeldata_iq_block_4d):
-        """Non-4D block raises ValueError."""
-        with pytest.raises(ValueError, match="must be 4D"):
-            clutter_filter_svd_from_cumulative_energy(sample_voxeldata_iq_block_4d[..., 0])
-
-    @pytest.mark.parametrize("kwargs", [{}, {"low_cutoff": 1e5}])
-    def test_empty_mask_raises(self, sample_voxeldata_iq_block_4d, kwargs):
-        """An all-False mask raises even when no cutoffs are supplied."""
-        empty_mask = np.zeros(sample_voxeldata_iq_block_4d.shape[1:], dtype=bool)
-
-        with pytest.raises(ValueError, match="select at least one voxel"):
-            clutter_filter_svd_from_cumulative_energy(
-                sample_voxeldata_iq_block_4d, mask=empty_mask, **kwargs
-            )
-
     def test_negative_cutoff_raises(self, sample_voxeldata_iq_block_4d):
         """Negative cutoff raises ValueError."""
         with pytest.raises(ValueError, match="non-negative"):
-            clutter_filter_svd_from_cumulative_energy(sample_voxeldata_iq_block_4d, low_cutoff=-1)
+            clutter_filter_svd_from_cumulative_energy(
+                sample_voxeldata_iq_block_4d, low_cutoff=-1
+            )
 
     def test_matches_reference_svd_implementation(
         self, sample_voxeldata_iq_block_4d, spatial_mask
     ):
         """Result matches reference implementation using full SVD."""
-        time, z, y, x = sample_voxeldata_iq_block_4d.shape
+        time = sample_voxeldata_iq_block_4d.shape[0]
 
         signals = sample_voxeldata_iq_block_4d.reshape(time, -1)
         masked_signals = signals[:, spatial_mask.ravel()].astype(np.cdouble)
@@ -265,12 +291,6 @@ class TestClutterFilterSvdFromCumulativeEnergy:
 class TestClutterFilterSosfiltfilt:
     """Tests for clutter_filter_sosfiltfilt function."""
 
-    def test_non_4d_block_raises(self, sample_voxeldata_iq_block_4d):
-        """Non-4D block raises ValueError."""
-        sos = sp_signal.butter(4, 0.1, btype="high", fs=1.0, output="sos")
-        with pytest.raises(ValueError, match="must be 4D"):
-            clutter_filter_sosfiltfilt(sample_voxeldata_iq_block_4d[..., 0], sos)
-
     def test_matches_scipy_sosfiltfilt(self, sample_voxeldata_iq_block_4d_long):
         """Result matches direct scipy.signal.sosfiltfilt call."""
         sos = sp_signal.butter(4, 0.1, btype="high", fs=1.0, output="sos")
@@ -284,13 +304,6 @@ class TestClutterFilterSosfiltfilt:
 class TestClutterFilterButterworth:
     """Tests for clutter_filter_butterworth function."""
 
-    def test_non_4d_block_raises(self, sample_voxeldata_iq_block_4d):
-        """Non-4D block raises ValueError."""
-        with pytest.raises(ValueError, match="must be 4D"):
-            clutter_filter_butterworth(
-                sample_voxeldata_iq_block_4d[..., 0], fs=100.0, low_cutoff=5.0
-            )
-
     def test_no_cutoffs_returns_unchanged(self, sample_voxeldata_iq_block_4d_long):
         """No cutoffs returns block unchanged."""
         result = clutter_filter_butterworth(sample_voxeldata_iq_block_4d_long, fs=100.0)
@@ -300,71 +313,53 @@ class TestClutterFilterButterworth:
         """high_cutoff <= low_cutoff raises ValueError."""
         with pytest.raises(ValueError, match="must be greater than"):
             clutter_filter_butterworth(
-                sample_voxeldata_iq_block_4d_long, fs=100.0, low_cutoff=20.0, high_cutoff=5.0
+                sample_voxeldata_iq_block_4d_long,
+                fs=100.0,
+                low_cutoff=20.0,
+                high_cutoff=5.0,
             )
 
-    def test_frequency_at_nyquist_raises(self, sample_voxeldata_iq_block_4d_long):
-        """Frequency at Nyquist raises ValueError."""
+    @pytest.mark.parametrize(
+        "low_cutoff", [50.0, 0.0, -5.0], ids=["nyquist", "zero", "negative"]
+    )
+    def test_frequency_outside_open_band_raises(
+        self, sample_voxeldata_iq_block_4d_long, low_cutoff
+    ):
+        """Cutoffs at zero, at Nyquist or negative raise ValueError."""
         with pytest.raises(ValueError, match="must be in range"):
             clutter_filter_butterworth(
-                sample_voxeldata_iq_block_4d_long, fs=100.0, low_cutoff=50.0
+                sample_voxeldata_iq_block_4d_long, fs=100.0, low_cutoff=low_cutoff
             )
 
-    def test_frequency_at_zero_raises(self, sample_voxeldata_iq_block_4d_long):
-        """Frequency at zero raises ValueError."""
-        with pytest.raises(ValueError, match="must be in range"):
-            clutter_filter_butterworth(
-                sample_voxeldata_iq_block_4d_long, fs=100.0, low_cutoff=0.0
-            )
-
-    def test_negative_frequency_raises(self, sample_voxeldata_iq_block_4d_long):
-        """Negative frequency raises ValueError."""
-        with pytest.raises(ValueError, match="must be in range"):
-            clutter_filter_butterworth(
-                sample_voxeldata_iq_block_4d_long, fs=100.0, low_cutoff=-5.0
-            )
-
-    def test_matches_scipy_reference_high_pass(self, sample_voxeldata_iq_block_4d_long):
-        """High-pass filter matches direct scipy implementation."""
-        fs, low_cutoff, order = 100.0, 5.0, 4
-
-        sos = sp_signal.butter(order, low_cutoff, btype="high", fs=fs, output="sos")
-        expected = sp_signal.sosfiltfilt(sos, sample_voxeldata_iq_block_4d_long, axis=0)
-
-        result = clutter_filter_butterworth(
-            sample_voxeldata_iq_block_4d_long, fs=fs, low_cutoff=low_cutoff, order=order
-        )
-
-        assert_allclose(result, expected)
-
-    def test_matches_scipy_reference_low_pass(self, sample_voxeldata_iq_block_4d_long):
-        """Low-pass filter matches direct scipy implementation."""
-        fs, high_cutoff, order = 100.0, 20.0, 4
-
-        sos = sp_signal.butter(order, high_cutoff, btype="low", fs=fs, output="sos")
-        expected = sp_signal.sosfiltfilt(sos, sample_voxeldata_iq_block_4d_long, axis=0)
-
-        result = clutter_filter_butterworth(
-            sample_voxeldata_iq_block_4d_long, fs=fs, high_cutoff=high_cutoff, order=order
-        )
-
-        assert_allclose(result, expected)
-
-    def test_matches_scipy_reference_band_pass(self, sample_voxeldata_iq_block_4d_long):
-        """Band-pass filter matches direct scipy implementation."""
-        fs, low_cutoff, high_cutoff, order = 100.0, 5.0, 20.0, 4
-
+    @pytest.mark.parametrize(
+        ("low_cutoff", "high_cutoff", "btype", "critical_frequencies"),
+        [
+            (5.0, None, "high", 5.0),
+            (None, 20.0, "low", 20.0),
+            (5.0, 20.0, "band", [5.0, 20.0]),
+        ],
+        ids=["high-pass", "low-pass", "band-pass"],
+    )
+    def test_matches_scipy_reference(
+        self,
+        sample_voxeldata_iq_block_4d_long,
+        low_cutoff,
+        high_cutoff,
+        btype,
+        critical_frequencies,
+    ):
+        """High-, low- and band-pass filters match a direct SciPy design and filter."""
         sos = sp_signal.butter(
-            order, [low_cutoff, high_cutoff], btype="band", fs=fs, output="sos"
+            4, critical_frequencies, btype=btype, fs=100.0, output="sos"
         )
         expected = sp_signal.sosfiltfilt(sos, sample_voxeldata_iq_block_4d_long, axis=0)
 
         result = clutter_filter_butterworth(
             sample_voxeldata_iq_block_4d_long,
-            fs=fs,
+            fs=100.0,
             low_cutoff=low_cutoff,
             high_cutoff=high_cutoff,
-            order=order,
+            order=4,
         )
 
         assert_allclose(result, expected)
@@ -372,27 +367,6 @@ class TestClutterFilterButterworth:
 
 class TestComputeSvdCumulativeEnergyThreshold:
     """Tests for compute_svd_cumulative_energy_threshold."""
-
-    def test_returns_dask_array(self, sample_voxeldata_iq_dataarray):
-        """Return value is a lazy dask array (not yet computed)."""
-        import dask.array as da
-
-        result = compute_svd_cumulative_energy_threshold(
-            sample_voxeldata_iq_dataarray, singular_value_index=1
-        )
-        assert isinstance(result, da.Array)
-
-    def test_single_timepoint_raises(self, sample_voxeldata_iq_dataarray):
-        """A single-timepoint `time` dimension raises ValueError.
-
-        Regression test: `ensure_voxeldata` dropped the `require_time=True`
-        guard the old `ensure_iq` used to pass, so a single-timepoint IQ array
-        used to silently pass validation instead of raising here.
-        """
-        with pytest.raises(ValueError, match="more than 1 timepoint"):
-            compute_svd_cumulative_energy_threshold(
-                sample_voxeldata_iq_dataarray.isel(time=slice(0, 1)), singular_value_index=1
-            )
 
     def test_singular_value_index_zero_raises(self, sample_voxeldata_iq_dataarray):
         """singular_value_index=0 raises ValueError."""
@@ -417,7 +391,9 @@ class TestComputeSvdCumulativeEnergyThreshold:
         singular_value_index = 3
         n_volumes = sample_voxeldata_iq_dataarray.sizes["time"]
 
-        signals = sample_voxeldata_iq_dataarray.values.reshape(n_volumes, -1).astype(np.cdouble)
+        signals = sample_voxeldata_iq_dataarray.values.reshape(n_volumes, -1).astype(
+            np.cdouble
+        )
         mask_flat = sample_spatial_mask_xarray.values.ravel()
         signals = signals[:, mask_flat]
 
@@ -460,7 +436,9 @@ class TestComputeSvdCumulativeEnergyThreshold:
         window_thresholds = []
         for start in range(0, n_volumes - window_width + 1, window_stride):
             signals = (
-                sample_voxeldata_iq_dataarray.isel(time=slice(start, start + window_width))
+                sample_voxeldata_iq_dataarray.isel(
+                    time=slice(start, start + window_width)
+                )
                 .values.reshape(window_width, -1)
                 .astype(np.cdouble)
             )

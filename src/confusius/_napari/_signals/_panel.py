@@ -153,6 +153,7 @@ class SignalPanel(QWidget):
         self._viewer.layers.events.inserted.connect(self._on_layer_inserted)
         self._viewer.layers.events.removed.connect(self._refresh_source_combos)
         self._viewer.layers.events.renamed.connect(self._refresh_source_combos)
+        self._viewer.dims.events.point.connect(self._on_xaxis_step_changed)
         self._viewer.layers.selection.events.active.connect(
             self._on_active_layer_changed
         )
@@ -238,14 +239,6 @@ class SignalPanel(QWidget):
         self._grid_check.toggled.connect(self._apply_settings)
         display_layout.addWidget(self._grid_check)
 
-        self._cursor_check = QCheckBox("Show x-axis cursor")
-        self._cursor_check.setChecked(False)
-        self._cursor_check.setToolTip(
-            "Draw a vertical cursor on the plot tracking the napari x-axis slider."
-        )
-        self._cursor_check.toggled.connect(self._on_cursor_toggled)
-        display_layout.addWidget(self._cursor_check)
-
         self._zscore_check = QCheckBox("Z-score signal")
         self._zscore_check.setChecked(False)
         self._zscore_check.toggled.connect(self._apply_settings)
@@ -291,6 +284,10 @@ class SignalPanel(QWidget):
                 event_store=self._event_store,
             )
             self._plotter.frame_clicked.connect(self._on_frame_clicked)
+            # Closing the viewer deletes the docked plotter while this panel still
+            # receives layer events; pushing settings to the deleted widget raised
+            # "wrapped C/C++ object of type QTimer has been deleted".
+            self._plotter.destroyed.connect(self._forget_plotter)
 
         if self._plotter.parent() is None:
             # Widget is not docked, create (or re-create) the dock.
@@ -339,14 +336,18 @@ class SignalPanel(QWidget):
 
                 main_win.resizeDocks([dock], [300], Qt.Orientation.Vertical)
 
-            QTimer.singleShot(200, _settle_layout)
+            # The dock owns the timer, so deleting the dock within the delay also
+            # cancels the layout pass instead of running it on a deleted dock.
+            settle_timer = QTimer(dock)
+            settle_timer.setSingleShot(True)
+            settle_timer.timeout.connect(_settle_layout)
+            settle_timer.start(200)
 
-        # Always sync panel settings to the plotter (covers the case where settings like
-        # the x-axis cursor were configured before the plotter was first created).
+        # Always sync panel settings to the plotter (covers the case where settings
+        # were configured before the plotter was first created).
         self._apply_settings()
         self._sync_source_to_plotter()
-        if self._cursor_check.isChecked():
-            self._plotter.set_xaxis_cursor(self._current_xaxis_world())
+        self._plotter.set_xaxis_cursor(self._current_xaxis_world())
 
         return self._plotter
 
@@ -385,7 +386,6 @@ class SignalPanel(QWidget):
 
         plotter.set_show_grid(self._grid_check.isChecked())
         plotter.set_zscore(self._zscore_check.isChecked())
-        plotter.set_show_cursor(self._cursor_check.isChecked())
 
         # Set the x-axis dimension.
         xaxis_dim = self._xaxis_combo.currentText()
@@ -426,20 +426,6 @@ class SignalPanel(QWidget):
         xaxis_index = self._xaxis_dim_index()
         dims_point = self._viewer.dims.point
         return float(dims_point[xaxis_index]) if xaxis_index < len(dims_point) else 0.0
-
-    def _on_cursor_toggled(self, checked: bool) -> None:
-        """Connect or disconnect the x-axis step event and update the plotter."""
-        if checked:
-            self._viewer.dims.events.point.connect(self._on_xaxis_step_changed)
-        else:
-            try:
-                self._viewer.dims.events.point.disconnect(self._on_xaxis_step_changed)
-            except RuntimeError:
-                pass
-        if self._plotter is not None:
-            self._plotter.set_show_cursor(checked)
-            if checked:
-                self._plotter.set_xaxis_cursor(self._current_xaxis_world())
 
     def _on_xaxis_step_changed(self, event) -> None:
         """Forward the current napari x-axis world coordinate to the cursor."""
@@ -546,6 +532,10 @@ class SignalPanel(QWidget):
     def _on_source_selection_changed(self) -> None:
         """Handle combo box selection changes."""
         self._sync_source_to_plotter()
+
+    def _forget_plotter(self) -> None:
+        """Drop the reference to a plotter whose widget Qt has deleted."""
+        self._plotter = None
 
     def _sync_source_to_plotter(self) -> None:
         """Push the current source mode and layer selections to the plotter."""
@@ -747,8 +737,10 @@ class SignalPanel(QWidget):
             # napari's default point size is 10 world-units, which is enormous for
             # mm-scale data.
             kwargs["size"] = 2.0
-        self._viewer.add_points(  # type: ignore
-            np.empty((0, ndim)),
+        # napari injects `add_points` onto `ViewerModel` as a plain function, so ty
+        # reads the first argument as `self`.
+        self._viewer.add_points(
+            np.empty((0, ndim)),  # ty: ignore[invalid-argument-type]
             name="Points (3D)",
             ndim=ndim,
             projection_mode="rescale_linear",
@@ -766,8 +758,8 @@ class SignalPanel(QWidget):
 
         info = self._spatial_info()
         shape, kwargs = info if info is not None else ((64, 64, 64), {})
-        self._viewer.add_labels(  # type: ignore
-            np.zeros(shape, dtype=np.int32),
+        self._viewer.add_labels(
+            np.zeros(shape, dtype=np.int32),  # ty: ignore[invalid-argument-type]
             name="Labels (3D)",
             **kwargs,
         )

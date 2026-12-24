@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from threading import Event
-from typing import Any, cast
+from typing import Any
 
 import numpy as np
 import pytest
 import xarray as xr
+from napari.components import ViewerModel
 from qtpy.QtWidgets import QApplication, QFormLayout
 
 from confusius._dims import VOXEL_DIMS, WORLD_DIMS
+from confusius._napari._registration._panel import RegistrationPanel
 from confusius._napari._registration._panel_progress import (
     create_volume_progress_plotter,
     setup_volumewise_progress,
@@ -18,14 +19,7 @@ from confusius._napari._registration._panel_progress import (
     update_progress_layer,
 )
 from confusius._napari._registration._panel_results import on_registration_finished
-from confusius._napari._registration._panel_transforms import (
-    apply_selected_inverse_transform,
-    apply_selected_transform,
-    refresh_transform_controls,
-)
 from confusius._napari._registration._transform_payloads import (
-    _deserialize_bspline_dataarray,
-    _serialize_bspline_dataarray,
     get_affine_transform_from_payload,
     get_bspline_transform_from_payload,
     get_input_grid_from_payload,
@@ -35,172 +29,259 @@ from confusius._napari._registration._transform_payloads import (
     make_bspline_transform_payload,
     save_transform_payload,
 )
+from confusius.plotting import plot_napari
 from confusius.registration import (
     RegistrationDiagnostics,
     resample_like,
     resample_volume,
 )
+from confusius.validation import canonicalize_mask
 from confusius.xarray import create_voxeldata
+
+PANEL = "confusius._napari._registration._panel"
+"""Module whose worker factory starts registrations."""
 
 
 @pytest.fixture
-def viewer(make_napari_viewer_proxy):
-    return make_napari_viewer_proxy()
+def viewer():
+    """Viewer model, for tests that do not dock the registration metric plot."""
+    return ViewerModel()
 
 
 @pytest.fixture
 def real_viewer(make_napari_viewer):
+    """Viewer with a window, needed to dock the registration metric plot."""
     return make_napari_viewer()
 
 
 @pytest.fixture
-def registration_panel(viewer):
-    from confusius._napari._registration._panel import RegistrationPanel
-
-    return RegistrationPanel(viewer)
+def registration_panel(qtbot, viewer):
+    """Registration panel attached to `viewer`."""
+    panel = RegistrationPanel(viewer)
+    qtbot.addWidget(panel)
+    return panel
 
 
 @pytest.fixture
 def real_registration_panel(real_viewer):
-    from confusius._napari._registration._panel import RegistrationPanel
-
+    """Registration panel attached to `real_viewer`."""
     return RegistrationPanel(real_viewer)
 
 
-def _FakeDiagnostics(
-    *,
-    metric: str = "correlation",
-    metric_values: np.ndarray | None = None,
-    final_metric_value: float = -1.0,
-    n_iterations: int = 1,
-    stop_condition: str = "done",
-    status: str = "completed",
-) -> RegistrationDiagnostics:
+class _Signal:
+    """Minimal stand-in for a worker signal, calling its slots synchronously."""
+
+    def __init__(self) -> None:
+        self._slots: list[Any] = []
+
+    def connect(self, slot: Any) -> None:
+        """Register `slot`.
+
+        Parameters
+        ----------
+        slot : callable
+            Function called on every emission.
+        """
+        self._slots.append(slot)
+
+    def emit(self, *args: Any) -> None:
+        """Call every registered slot with `args`.
+
+        Parameters
+        ----------
+        *args : Any
+            Emitted values.
+        """
+        for slot in list(self._slots):
+            slot(*args)
+
+
+class _Worker:
+    """Stand-in for a napari thread worker.
+
+    Parameters
+    ----------
+    func : callable
+        Function the worker runs.
+    args : tuple
+        Positional arguments for `func`.
+    kwargs : dict
+        Keyword arguments for `func`.
+    run : bool
+        Whether `start` runs `func` synchronously or does nothing.
+    """
+
+    def __init__(
+        self, func: Any, args: tuple[Any, ...], kwargs: dict[str, Any], run: bool
+    ) -> None:
+        self._func = func
+        self._args = args
+        self._kwargs = kwargs
+        self._run = run
+        self.returned = _Signal()
+        self.errored = _Signal()
+        self.finished = _Signal()
+
+    def start(self) -> None:
+        """Run the function in the calling thread, if enabled."""
+        if not self._run:
+            return
+        try:
+            self.returned.emit(self._func(*self._args, **self._kwargs))
+        except Exception as exc:  # noqa: BLE001
+            self.errored.emit(exc)
+        finally:
+            self.finished.emit()
+
+
+@pytest.fixture
+def captured_run(monkeypatch):
+    """Stub registration workers and return the arguments they were built with.
+
+    Clicking Run validates the panel and builds the worker as usual, but the
+    registration never starts; the returned dict receives the worker's `func`,
+    `args` and `kwargs`.
+    """
+    captured: dict[str, Any] = {}
+
+    def _thread_worker(func: Any) -> Any:
+        def _runner(*args: Any, **kwargs: Any) -> _Worker:
+            captured.update(func=func, args=args, kwargs=kwargs)
+            return _Worker(func, args, kwargs, run=False)
+
+        return _runner
+
+    monkeypatch.setattr(f"{PANEL}.thread_worker", _thread_worker)
+    monkeypatch.setattr(
+        f"{PANEL}.create_volume_progress_plotter", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(
+        f"{PANEL}.setup_volumewise_progress", lambda *args, **kwargs: None
+    )
+    return captured
+
+
+@pytest.fixture
+def synchronous_workers(monkeypatch):
+    """Run registration and resampling workers synchronously in the test thread."""
+
+    def _thread_worker(func: Any) -> Any:
+        def _runner(*args: Any, **kwargs: Any) -> _Worker:
+            return _Worker(func, args, kwargs, run=True)
+
+        return _runner
+
+    for module in (PANEL, "confusius._napari._registration._panel_transforms"):
+        monkeypatch.setattr(f"{module}.thread_worker", _thread_worker)
+
+
+def _select_data(combo, data):
+    """Select the combo entry holding `data`.
+
+    Parameters
+    ----------
+    combo : QComboBox
+        Combo box to set.
+    data : object
+        Item data of the entry to select.
+    """
+    # `findData` cannot compare Python tuples, hence the explicit search.
+    (index,) = [i for i in range(combo.count()) if combo.itemData(i) == data]
+    combo.setCurrentIndex(index)
+
+
+def _make_diagnostics(n_iterations: int = 1) -> RegistrationDiagnostics:
+    """Return diagnostics of a completed correlation registration.
+
+    Parameters
+    ----------
+    n_iterations : int, default: 1
+        Number of optimizer iterations to report.
+
+    Returns
+    -------
+    confusius.registration.RegistrationDiagnostics
+        Diagnostics with a constant metric of -1.
+    """
     return RegistrationDiagnostics(
-        metric=cast("Any", metric),
-        metric_values=np.array([-1.0]) if metric_values is None else metric_values,
-        final_metric_value=final_metric_value,
+        metric="correlation",
+        metric_values=np.full(n_iterations, -1.0),
+        final_metric_value=-1.0,
         n_iterations=n_iterations,
-        stop_condition=stop_condition,
-        status=cast("Any", status),
+        stop_condition="done",
+        status="completed",
     )
 
 
 def _make_bspline_transform() -> xr.DataArray:
-    # fUSI DataArrays always carry all three spatial dims (k singleton for 2D data),
-    # matching what sitk_bspline_to_dataarray produces in practice.
+    """Return a B-spline control-point grid over a 2D (singleton `k`) image.
+
+    Returns
+    -------
+    (3, 1, 3, 4) xarray.DataArray
+        Control-point displacements along `component`, carrying an identity
+        `bspline_initialization` frame. fUSI arrays always carry all three spatial
+        dimensions, as `sitk_bspline_to_dataarray` produces them.
+    """
     return create_voxeldata(
         np.arange(3 * 1 * 3 * 4, dtype=float).reshape(3, 1, 3, 4),
         dims=("component", "k", "j", "i"),
         extra_coords={"component": np.array(["k", "j", "i"], dtype=np.str_)},
         spacing=(1.0, 0.2, 0.1),
         origin=(0.0, 0.0, 0.0),
-        attrs={
-            "transform_type": "bspline_transform",
-            "order": 3,
-            "affines": {"bspline_initialization": np.eye(4).tolist()},
-        },
-    )
-
-
-def _install_immediate_thread_worker(monkeypatch: pytest.MonkeyPatch) -> None:
-    class _Signal:
-        def __init__(self) -> None:
-            self._slots: list[Any] = []
-
-        def connect(self, slot: Any) -> None:
-            self._slots.append(slot)
-
-        def emit(self, *args: Any) -> None:
-            for slot in list(self._slots):
-                slot(*args)
-
-    class _Worker:
-        def __init__(self, func: Any, args: tuple[Any, ...], kwargs: dict[str, Any]):
-            self._func = func
-            self._args = args
-            self._kwargs = kwargs
-            self.returned = _Signal()
-            self.errored = _Signal()
-            self.finished = _Signal()
-
-        def start(self) -> None:
-            try:
-                self.returned.emit(self._func(*self._args, **self._kwargs))
-            except Exception as exc:  # noqa: BLE001
-                self.errored.emit(exc)
-            finally:
-                self.finished.emit()
-
-    def _thread_worker(func: Any) -> Any:
-        def _runner(*args: Any, **kwargs: Any) -> _Worker:
-            return _Worker(func, args, kwargs)
-
-        return _runner
-
-    monkeypatch.setattr(
-        "confusius._napari._registration._panel_transforms.thread_worker",
-        _thread_worker,
+        transforms={"bspline_initialization": np.eye(4).tolist()},
+        attrs={"transform_type": "bspline_transform", "order": 3},
     )
 
 
 class TestRefreshLayers:
-    def test_initialization_defaults_to_center_geometry(self, registration_panel):
-        """A fresh panel uses the registration API's default initialization."""
-        assert (
-            registration_panel._initialization_combo.currentText() == "center_geometry"
-        )
-        assert (
-            registration_panel._initialization_combo.currentData() == "center_geometry"
-        )
-
-    def test_combo_populated_on_layer_add(self, viewer, registration_panel):
-        assert registration_panel._moving_combo.count() == 0
-        viewer.add_image(np.zeros((4, 6, 8)), name="vol")
-        assert registration_panel._moving_combo.count() == 1
-        assert registration_panel._moving_combo.itemText(0) == "vol"
-
-    def test_mask_combos_only_list_labels_layers(self, viewer, registration_panel):
-        viewer.add_image(np.zeros((4, 6, 8)), name="vol")
-        viewer.add_labels(np.zeros((4, 6, 8), dtype=np.int32), name="mask")
-
-        registration_panel._refresh_layers()
-
-        assert registration_panel._fixed_mask_combo.count() == 2
-        assert registration_panel._fixed_mask_combo.itemText(0) == ""
-        assert registration_panel._fixed_mask_combo.itemText(1) == "mask"
-        assert registration_panel._moving_mask_combo.count() == 2
-        assert registration_panel._moving_mask_combo.itemText(1) == "mask"
-
-    def test_ignores_lazy_non_numpy_layers(self, viewer, registration_panel):
+    def test_layer_combos_follow_viewer_layers(self, viewer, registration_panel):
+        """Eager images feed the layer combos; only labels feed the mask combos."""
         import dask.array as da
 
+        def _get_items(combo):
+            return [combo.itemText(i) for i in range(combo.count())]
+
+        assert registration_panel._moving_combo.count() == 0
+
         viewer.add_image(np.zeros((4, 6, 8)), name="vol")
+        # Lazy layers (such as decoded videos) are never offered as sources.
         viewer.add_image(da.zeros((5, 4, 6), chunks=(1, 4, 6)), name="video")
+
+        assert _get_items(registration_panel._moving_combo) == ["vol"]
+        assert _get_items(registration_panel._fixed_combo) == ["vol"]
+
+        viewer.add_labels(np.zeros((4, 6, 8), dtype=np.int32), name="mask")
+
+        assert _get_items(registration_panel._fixed_mask_combo) == ["", "mask"]
+        assert _get_items(registration_panel._moving_mask_combo) == ["", "mask"]
+
+    def test_source_combos_only_list_image_layers(self, viewer, registration_panel):
+        """Labels layers are mask candidates, never moving or fixed images.
+
+        Regression test: a label map opened from a file, which carries its
+        DataArray in metadata like an image does, was listed as a moving and fixed
+        image.
+        """
+        volume = create_voxeldata(
+            np.zeros((4, 6, 8)), dims=("k", "j", "i"), spacing=(1.0, 1.0, 1.0)
+        )
+        viewer.add_image(volume.values, name="vol", metadata={"xarray": volume})
+        labels = volume.astype(np.int32)
+        viewer.add_labels(labels.values, name="atlas", metadata={"xarray": labels})
 
         registration_panel._refresh_layers()
 
-        assert registration_panel._moving_combo.count() == 1
-        assert registration_panel._moving_combo.itemText(0) == "vol"
-
-
-class TestTransformPayloads:
-    def test_bspline_payload_round_trip_preserves_string_component_coords(self):
-        transform = _make_bspline_transform()
-
-        payload = _serialize_bspline_dataarray(transform)
-        roundtripped = _deserialize_bspline_dataarray(payload)
-
-        np.testing.assert_array_equal(
-            roundtripped.coords["component"].values, ["k", "j", "i"]
-        )
-        np.testing.assert_allclose(
-            roundtripped.coords["y"].isel(k=0, i=0).values, [0.0, 0.2, 0.4]
-        )
-        np.testing.assert_allclose(
-            roundtripped.coords["x"].isel(k=0, j=0).values, [0.0, 0.1, 0.2, 0.3]
-        )
-        np.testing.assert_allclose(roundtripped.values, transform.values)
+        for combo in (
+            registration_panel._moving_combo,
+            registration_panel._fixed_combo,
+        ):
+            assert [combo.itemText(i) for i in range(combo.count())] == ["vol"]
+        for combo in (
+            registration_panel._moving_mask_combo,
+            registration_panel._fixed_mask_combo,
+        ):
+            assert [combo.itemText(i) for i in range(combo.count())] == ["", "atlas"]
 
 
 class TestOperationMode:
@@ -208,30 +289,27 @@ class TestOperationMode:
         assert not registration_panel._register_panel.isHidden()
         assert registration_panel._transforms_panel.isHidden()
 
-        registration_panel._transforms_panel_radio.setChecked(True)
-        registration_panel._on_panel_changed()
+        registration_panel._transforms_panel_radio.click()
 
         assert registration_panel._register_panel.isHidden()
         assert not registration_panel._transforms_panel.isHidden()
 
-    def test_volumewise_disables_fixed_selector(self, registration_panel):
-        registration_panel._time_series_radio.setChecked(True)
-        assert not registration_panel._fixed_combo.isHidden()
-        assert not registration_panel._fixed_combo.isEnabled()
-        assert not registration_panel._reference_time_spin.isHidden()
-        assert registration_panel._reference_time_spin.isEnabled()
-        assert not registration_panel._n_jobs_row.isHidden()
-
     def test_volumewise_target_radios_swap_active_input(self, registration_panel):
+        """Motion-correction mode targets a reference time by default, or a fixed layer."""
         assert registration_panel._fixed_layer_radio.isHidden()
+        assert not registration_panel._fixed_scale_combo.isHidden()
+        assert registration_panel._n_jobs_row.isHidden()
 
         registration_panel._time_series_radio.setChecked(True)
 
         assert not registration_panel._fixed_layer_radio.isHidden()
         assert registration_panel._reference_time_radio.isChecked()
+        assert not registration_panel._fixed_combo.isHidden()
         assert not registration_panel._fixed_combo.isEnabled()
         assert registration_panel._fixed_scale_combo.isHidden()
+        assert not registration_panel._reference_time_spin.isHidden()
         assert registration_panel._reference_time_spin.isEnabled()
+        assert not registration_panel._n_jobs_row.isHidden()
 
         registration_panel._fixed_layer_radio.setChecked(True)
 
@@ -255,7 +333,7 @@ class TestOperationMode:
     def test_volumewise_target_rows_are_ordered_under_moving_layer(
         self, registration_panel
     ):
-        """Within-scan rows read moving layer, reference time, then fixed layer."""
+        """Motion-correction rows read moving layer, reference time, then fixed layer."""
         registration_panel._time_series_radio.setChecked(True)
         operation_group = registration_panel._reference_time_radio.parentWidget()
         operation_layout = operation_group.layout()
@@ -288,7 +366,7 @@ class TestOperationMode:
         """The Mode row never wraps, whatever the active mode's labels are.
 
         Regression test: the mode radios used to sit in the form's shared label
-        column, so a wider within-scan label pushed them onto their own line.
+        column, so a wider motion-correction label pushed them onto their own line.
         """
 
         def _shares_a_line(first, second):
@@ -321,6 +399,8 @@ class TestOperationMode:
 
         assert registration_panel._fixed_layer_radio.isHidden()
         assert registration_panel._reference_time_spin.isHidden()
+        assert registration_panel._n_jobs_row.isHidden()
+        assert not registration_panel._fixed_combo.isHidden()
         assert registration_panel._fixed_combo.isEnabled()
 
         registration_panel._time_series_radio.setChecked(True)
@@ -329,7 +409,7 @@ class TestOperationMode:
         assert registration_panel._fixed_combo.isEnabled()
         assert not registration_panel._reference_time_spin.isEnabled()
 
-    def test_between_scan_shows_masks_and_sitk_threads(self, registration_panel):
+    def test_align_layers_shows_masks_and_sitk_threads(self, registration_panel):
         registration_panel._advanced_toggle.setChecked(True)
 
         assert not registration_panel._fixed_mask_row.isHidden()
@@ -341,13 +421,6 @@ class TestOperationMode:
         assert registration_panel._fixed_mask_row.isHidden()
         assert registration_panel._moving_mask_row.isHidden()
         assert registration_panel._sitk_threads_row.isHidden()
-
-    def test_volume_shows_fixed_selector(self, registration_panel):
-        registration_panel._time_series_radio.setChecked(True)
-        registration_panel._single_volume_radio.setChecked(True)
-        assert not registration_panel._fixed_combo.isHidden()
-        assert registration_panel._reference_time_spin.isHidden()
-        assert registration_panel._n_jobs_row.isHidden()
 
     def test_learning_rate_auto_disables_edit(self, registration_panel):
         assert registration_panel._learning_rate_auto_check.isChecked()
@@ -387,17 +460,6 @@ class TestOperationMode:
         assert registration_panel._scale_combo.currentText() == "none"
         assert registration_panel._fixed_scale_combo.currentText() == "square root"
 
-    def test_fixed_scale_combo_disabled_within_scan_by_default(
-        self, registration_panel
-    ):
-        assert not registration_panel._fixed_scale_combo.isHidden()
-        assert registration_panel._scale_label.text() == "Moving intensity scaling"
-
-        registration_panel._time_series_radio.setChecked(True)
-
-        assert registration_panel._fixed_scale_combo.isHidden()
-        assert registration_panel._scale_label.text() == "Moving intensity scaling"
-
     def test_advanced_group_is_collapsed_by_default(self, registration_panel):
         assert not registration_panel._advanced_toggle.isChecked()
         assert registration_panel._advanced_content.isHidden()
@@ -430,6 +492,10 @@ class TestOperationMode:
         assert registration_panel._convergence_min_edit.value() == pytest.approx(2.5e-7)
 
     def test_default_parameter_values(self, registration_panel):
+        """A fresh panel starts from the registration API's defaults."""
+        assert (
+            registration_panel._initialization_combo.currentData() == "center_geometry"
+        )
         assert registration_panel._transform_combo.currentText() == "rigid"
         assert registration_panel._scale_combo.currentText() == "decibel"
         assert registration_panel._fixed_scale_combo.currentText() == "decibel"
@@ -444,82 +510,6 @@ class TestOperationMode:
         registration_panel._time_series_radio.setChecked(True)
 
         assert registration_panel._transform_combo.currentText() == "rigid"
-
-    def test_preview_layers_preserve_source_gamma(
-        self, real_viewer, real_registration_panel
-    ):
-        """Preview layers keep the source layers' gamma.
-
-        Intensity scaling is applied only to the registration optimizer's inputs
-        (inside `register_volume`/`register_volumewise`); preview layers always show
-        the original, unscaled data, so their gamma is never reset.
-        """
-        moving_data = create_voxeldata(
-            np.ones((4, 6), dtype=np.float32), dims=("j", "i"), spacing=(1.0, 0.2, 0.1)
-        )
-        fixed = create_voxeldata(
-            2 * np.ones((4, 6), dtype=np.float32),
-            dims=("j", "i"),
-            spacing=(1.0, 0.2, 0.1),
-        )
-        moving = real_viewer.add_image(moving_data.values, name="moving")
-        fixed_layer = real_viewer.add_image(fixed.values, name="fixed")
-        moving.gamma = 0.4
-        fixed_layer.gamma = 0.6
-
-        create_volume_progress_plotter(
-            real_registration_panel,
-            moving_layer=moving,
-            fixed_layer=fixed_layer,
-            moving=moving_data,
-            fixed=fixed,
-            layer_name="Registered (rigid)",
-        )
-        assert real_viewer.layers["Fixed"].gamma == pytest.approx(0.6)
-        assert real_viewer.layers["Moving"].gamma == pytest.approx(0.4)
-        assert real_viewer.layers["Registered (rigid)"].gamma == pytest.approx(0.4)
-
-    def test_create_volume_progress_plotter_preserves_camera_view(
-        self, real_viewer, real_registration_panel
-    ):
-        moving_data = create_voxeldata(
-            np.ones((5, 4, 6), dtype=np.float32),
-            dims=("k", "j", "i"),
-            spacing=(0.3, 0.2, 0.1),
-        )
-        fixed = create_voxeldata(
-            2 * np.ones((5, 4, 6), dtype=np.float32),
-            dims=("k", "j", "i"),
-            spacing=(0.3, 0.2, 0.1),
-        )
-        moving = real_viewer.add_image(moving_data.values, name="moving")
-        fixed_layer = real_viewer.add_image(fixed.values, name="fixed")
-
-        # User navigates to a custom 3D view before launching the run.
-        real_viewer.dims.ndisplay = 3
-        real_viewer.scene.camera.center = (1.0, 2.0, 3.0)
-        real_viewer.scene.camera.zoom = 7.0
-        before = (
-            tuple(real_viewer.scene.camera.center),
-            real_viewer.scene.camera.zoom,
-            real_viewer.dims.ndisplay,
-        )
-
-        create_volume_progress_plotter(
-            real_registration_panel,
-            moving_layer=moving,
-            fixed_layer=fixed_layer,
-            moving=moving_data,
-            fixed=fixed,
-            layer_name="Registered (rigid)",
-        )
-
-        after = (
-            tuple(real_viewer.scene.camera.center),
-            real_viewer.scene.camera.zoom,
-            real_viewer.dims.ndisplay,
-        )
-        assert after == before
 
     def test_metric_specific_rows_follow_metric(self, registration_panel):
         registration_panel._advanced_toggle.setChecked(True)
@@ -598,18 +588,162 @@ class TestRunRegistration:
         # create_voxeldata always sets "mm" world-coordinate units by default.
         assert tuple(str(u) for u in fixed_mask.units) == ("millimeter",) * 3
 
+    @pytest.mark.parametrize(
+        "indexers",
+        [{}, {"k": slice(2, None)}, {"i": slice(None, None, 2)}],
+        ids=["full", "cropped", "strided"],
+    )
+    def test_run_uses_painted_masks_on_image_grids(
+        self,
+        viewer,
+        registration_panel,
+        captured_run,
+        sample_voxeldata_3d,
+        sample_voxeldata_3dt,
+        indexers,
+    ):
+        """Both masks created with + match their respective images after painting.
+
+        Parameters
+        ----------
+        viewer : napari.components.ViewerModel
+            Viewer holding the images and masks.
+        registration_panel : RegistrationPanel
+            Panel attached to the viewer.
+        captured_run : dict
+            Arguments passed to the registration worker.
+        sample_voxeldata_3d : xarray.DataArray
+            Fixed image.
+        sample_voxeldata_3dt : xarray.DataArray
+            Moving time series.
+        indexers : dict
+            Voxel slices applied to both images.
+        """
+        fixed = sample_voxeldata_3d.isel(indexers)
+        moving = sample_voxeldata_3dt.isel(indexers).isel(j=slice(1, None))
+        plot_napari(moving, viewer=viewer, name="moving")
+        plot_napari(fixed, viewer=viewer, name="fixed")
+        registration_panel._moving_combo.setCurrentText("moving")
+        registration_panel._fixed_combo.setCurrentText("fixed")
+        registration_panel._new_fixed_mask_btn.click()
+        registration_panel._new_moving_mask_btn.click()
+        fixed_layer = viewer.layers["Fixed mask"]
+        moving_layer = viewer.layers["Moving mask"]
+        fixed_layer.data[0, :2, :2] = 2
+        moving_layer.data[-1, -2:, -2:] = 3
+        registration_panel._fixed_mask_combo.setCurrentText(fixed_layer.name)
+        registration_panel._moving_mask_combo.setCurrentText(moving_layer.name)
+
+        registration_panel._run_btn.click()
+
+        moving_image, fixed_image = captured_run["args"]
+        for name, image, layer in (
+            ("fixed_mask", fixed_image, fixed_layer),
+            ("moving_mask", moving_image, moving_layer),
+        ):
+            mask = captured_run["kwargs"][name]
+            canonicalize_mask(mask, image, name)
+            np.testing.assert_array_equal(mask.values, layer.data > 0)
+
+        # Replacing the array between runs must also replace the mask.
+        registration_panel._worker.finished.emit()
+        fixed_layer.data = np.flip(fixed_layer.data, axis=0).copy()
+        registration_panel._run_btn.click()
+        np.testing.assert_array_equal(
+            captured_run["kwargs"]["fixed_mask"].values, fixed_layer.data > 0
+        )
+
+    def test_run_uses_painted_edits_to_loaded_mask(
+        self, viewer, registration_panel, captured_run, sample_voxeldata_3d
+    ):
+        """A mask opened with its own VoxelData array reflects subsequent painting.
+
+        Parameters
+        ----------
+        viewer : napari.components.ViewerModel
+            Viewer holding the images and mask.
+        registration_panel : RegistrationPanel
+            Panel attached to the viewer.
+        captured_run : dict
+            Arguments passed to the registration worker.
+        sample_voxeldata_3d : xarray.DataArray
+            Image defining the mask grid.
+        """
+        plot_napari(sample_voxeldata_3d, viewer=viewer, name="moving")
+        plot_napari(sample_voxeldata_3d, viewer=viewer, name="fixed")
+        mask = xr.zeros_like(sample_voxeldata_3d, dtype=bool)
+        _, [layer] = plot_napari(mask, viewer=viewer, name="mask")
+        painted = np.asarray(layer.data)
+        painted[1:3] = 2
+        registration_panel._moving_combo.setCurrentText("moving")
+        registration_panel._fixed_combo.setCurrentText("fixed")
+        registration_panel._moving_mask_combo.setCurrentText(layer.name)
+
+        registration_panel._run_btn.click()
+
+        np.testing.assert_array_equal(
+            captured_run["kwargs"]["moving_mask"].values, painted > 0
+        )
+
+    def test_run_rejects_mismatched_mask(
+        self, viewer, registration_panel, captured_run, sample_voxeldata_3d
+    ):
+        """A mask with the wrong shape is flagged before building the worker.
+
+        Parameters
+        ----------
+        viewer : napari.components.ViewerModel
+            Viewer holding the images and mask.
+        registration_panel : RegistrationPanel
+            Panel attached to the viewer.
+        captured_run : dict
+            Arguments passed to the registration worker.
+        sample_voxeldata_3d : xarray.DataArray
+            Image whose full grid is required for the mask.
+        """
+        plot_napari(sample_voxeldata_3d, viewer=viewer, name="moving")
+        plot_napari(sample_voxeldata_3d, viewer=viewer, name="fixed")
+        mask = sample_voxeldata_3d.isel(k=slice(None, 2)) > 0
+        plot_napari(mask, viewer=viewer, name="short mask")
+        registration_panel._moving_combo.setCurrentText("moving")
+        registration_panel._fixed_combo.setCurrentText("fixed")
+        registration_panel._fixed_mask_combo.setCurrentText("short mask")
+
+        registration_panel._run_btn.click()
+
+        assert "Mask layer 'short mask' does not match the grid" in (
+            registration_panel._status.text()
+        )
+        assert not registration_panel._status.isHidden()
+        assert not captured_run
+
+    @pytest.mark.parametrize(
+        "direction",
+        [
+            # k and j swapped: still a valid affine, but off-diagonal, so it is not
+            # axis-aligned.
+            np.array([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]),
+            # 270° about z: rounding leaves cosines of about -2e-16 on the diagonal,
+            # which must not be read as reversed axes.
+            np.array(
+                [
+                    [1.0, 0.0, 0.0],
+                    [0.0, np.cos(1.5 * np.pi), 1.0],
+                    [0.0, -1.0, np.cos(1.5 * np.pi)],
+                ]
+            ),
+        ],
+        ids=["swapped_axes", "270_degrees"],
+    )
     def test_mask_buttons_use_affine_spacing_and_origin_for_oblique_reference(
-        self, viewer, registration_panel
+        self, viewer, registration_panel, direction
     ):
         """Mask scale/translate come from the affine, not raw coordinate diffs.
 
         Regression test: with an oblique (non-axis-aligned) voxel-to-world index,
         per-dimension coordinate differences give the wrong spacing/origin -- only
-        the affine itself (via `.fusi.spacing`/`.fusi.origin`) is correct.
+        the affine itself (via `.vd.spacing`/`.vd.origin`) is correct.
         """
-        # Swap k/j in the direction matrix: still a valid affine, but off-diagonal,
-        # so `_is_axis_aligned_affine` treats it as oblique.
-        direction = np.array([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
         moving = create_voxeldata(
             np.zeros((4, 6, 8), dtype=np.float32),
             dims=("k", "j", "i"),
@@ -623,8 +757,8 @@ class TestRunRegistration:
         registration_panel._new_moving_mask_btn.click()
 
         moving_mask = viewer.layers["Moving mask"]
-        expected_spacing = moving.fusi.spacing
-        expected_origin = moving.fusi.origin
+        expected_spacing = moving.vd.spacing
+        expected_origin = moving.vd.origin
         world_dim = {"k": "z", "j": "y", "i": "x"}
         np.testing.assert_allclose(
             moving_mask.scale, [expected_spacing[d] for d in ("k", "j", "i")]
@@ -633,6 +767,26 @@ class TestRunRegistration:
             moving_mask.translate,
             [expected_origin[world_dim[d]] for d in ("k", "j", "i")],
         )
+
+    def test_mask_button_follows_reversed_reference_axes(
+        self, viewer, registration_panel
+    ):
+        """The mask covers a reference whose axes run against the world axes (#658)."""
+        moving = create_voxeldata(
+            np.zeros((4, 6, 8), dtype=np.float32),
+            dims=("k", "j", "i"),
+            spacing=(0.3, 0.2, 0.1),
+            origin=(1.0, 2.0, 3.0),
+        ).vd.rotate(180, "z")
+        viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
+        registration_panel._moving_combo.setCurrentText("moving")
+
+        registration_panel._new_moving_mask_btn.click()
+
+        mask = viewer.layers["Moving mask"]
+        affine = moving.vd.voxel_to_world
+        np.testing.assert_allclose(mask.scale, np.diag(affine)[:3])
+        np.testing.assert_allclose(mask.translate, affine[:3, 3])
 
     def test_mask_buttons_require_selected_reference_layer(
         self, viewer, registration_panel
@@ -645,9 +799,10 @@ class TestRunRegistration:
 
         assert len(viewer.layers) == 0
 
-    def test_between_scan_run_uses_selected_initial_transform(
-        self, viewer, registration_panel, monkeypatch
+    def test_align_layers_run_uses_selected_initial_transform(
+        self, viewer, registration_panel, captured_run
     ):
+        """A stored transform chosen as initialization is passed to the run."""
         moving = create_voxeldata(
             np.zeros((4, 6), dtype=np.float32),
             dims=("j", "i"),
@@ -669,7 +824,7 @@ class TestRunRegistration:
             operation="register_volume",
             transform_model="rigid",
             metric="correlation",
-            diagnostics=_FakeDiagnostics(),
+            diagnostics=_make_diagnostics(),
         )
 
         viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
@@ -679,68 +834,33 @@ class TestRunRegistration:
             name="Previous registered",
             metadata={"confusius_transform": transform_payload},
         )
-        registration_panel._refresh_layers()
-        refresh_transform_controls(registration_panel)
         registration_panel._moving_combo.setCurrentText("moving")
         registration_panel._fixed_combo.setCurrentText("fixed")
         registration_panel._scale_combo.setCurrentText("square root")
         registration_panel._fixed_scale_combo.setCurrentText("none")
-        for i in range(registration_panel._initialization_combo.count()):
-            if registration_panel._initialization_combo.itemData(i) == (
-                "layer",
-                viewer.layers["Previous registered"],
-            ):
-                registration_panel._initialization_combo.setCurrentIndex(i)
-                break
-
-        captured: dict[str, object] = {}
-
-        class _FakeSignal:
-            def connect(self, _slot):
-                return None
-
-        class _FakeWorker:
-            def __init__(self) -> None:
-                self.returned = _FakeSignal()
-                self.errored = _FakeSignal()
-                self.finished = _FakeSignal()
-
-            def start(self) -> None:
-                return None
-
-        def _fake_thread_worker(func):
-            def _runner(*args, **kwargs):
-                captured["func"] = func
-                captured["args"] = args
-                captured["kwargs"] = kwargs
-                return _FakeWorker()
-
-            return _runner
-
-        monkeypatch.setattr(
-            "confusius._napari._registration._panel.thread_worker",
-            _fake_thread_worker,
-        )
-        monkeypatch.setattr(
-            "confusius._napari._registration._panel.create_volume_progress_plotter",
-            lambda *_args, **_kwargs: None,
+        _select_data(
+            registration_panel._initialization_combo,
+            ("layer", viewer.layers["Previous registered"]),
         )
 
-        registration_panel._run_registration()
+        registration_panel._run_btn.click()
 
-        kwargs = cast("dict[str, Any]", captured["kwargs"])
-        args = cast("tuple[Any, ...]", captured["args"])
+        kwargs = captured_run["kwargs"]
+        args = captured_run["args"]
         np.testing.assert_array_equal(kwargs["initialization"], affine)
         assert kwargs["moving_intensity_scaling"] == "sqrt"
         assert kwargs["fixed_intensity_scaling"] == "none"
         # Scaling happens inside register_volume; the panel passes raw data.
         np.testing.assert_array_equal(args[0].values, moving.values)
         np.testing.assert_array_equal(args[1].values, fixed.values)
-        assert registration_panel._worker is not None
 
-    def test_between_scan_run_uses_selected_manual_napari_transform(
-        self, viewer, registration_panel, monkeypatch
+    def test_align_layers_run_uses_selected_manual_napari_transform(
+        self, viewer, registration_panel, captured_run
     ):
+        """A layer moved by hand in napari initializes with the inverse of its move.
+
+        The layer's 5D affine (time included) is reduced to its spatial part.
+        """
         moving = create_voxeldata(
             np.zeros((2, 4, 6, 8), dtype=np.float32),
             dims=("time", "k", "j", "i"),
@@ -753,15 +873,10 @@ class TestRunRegistration:
             time=np.arange(2),
             spacing=(0.3, 0.2, 0.1),
         )
-
         moving_layer = viewer.add_image(
-            moving.values,
-            name="moving",
-            metadata={"xarray": moving},
+            moving.values, name="moving", metadata={"xarray": moving}
         )
         viewer.add_image(fixed.values, name="fixed", metadata={"xarray": fixed})
-
-        registration_panel._refresh_layers()
         registration_panel._moving_combo.setCurrentText("moving")
         registration_panel._fixed_combo.setCurrentText("fixed")
 
@@ -773,52 +888,10 @@ class TestRunRegistration:
         manual_affine[3, 4] = 0.75
         moving_layer.affine = manual_affine
         QApplication.processEvents()
+        _select_data(registration_panel._initialization_combo, ("manual", moving_layer))
 
-        for i in range(registration_panel._initialization_combo.count()):
-            if registration_panel._initialization_combo.itemData(i) == (
-                "manual",
-                moving_layer,
-            ):
-                registration_panel._initialization_combo.setCurrentIndex(i)
-                break
+        registration_panel._run_btn.click()
 
-        captured: dict[str, object] = {}
-
-        class _FakeSignal:
-            def connect(self, _slot):
-                return None
-
-        class _FakeWorker:
-            def __init__(self) -> None:
-                self.returned = _FakeSignal()
-                self.errored = _FakeSignal()
-                self.finished = _FakeSignal()
-
-            def start(self) -> None:
-                return None
-
-        def _fake_thread_worker(func):
-            def _runner(*args, **kwargs):
-                captured["func"] = func
-                captured["args"] = args
-                captured["kwargs"] = kwargs
-                return _FakeWorker()
-
-            return _runner
-
-        monkeypatch.setattr(
-            "confusius._napari._registration._panel.thread_worker",
-            _fake_thread_worker,
-        )
-        monkeypatch.setattr(
-            "confusius._napari._registration._panel.create_volume_progress_plotter",
-            lambda *_args, **_kwargs: None,
-        )
-
-        registration_panel._run_registration()
-
-        kwargs = cast("dict[str, Any]", captured["kwargs"])
-        args = cast("tuple[Any, ...]", captured["args"])
         expected = np.array(
             [
                 [1.0, 0.0, 0.0, -0.5],
@@ -827,50 +900,28 @@ class TestRunRegistration:
                 [0.0, 0.0, 0.0, 1.0],
             ]
         )
-        np.testing.assert_allclose(kwargs["initialization"], expected)
-        assert args[0].dims == ("k", "j", "i")
-        assert registration_panel._worker is not None
+        np.testing.assert_allclose(captured_run["kwargs"]["initialization"], expected)
+        # Layer alignment averages time series into a single volume.
+        assert captured_run["args"][0].dims == ("k", "j", "i")
 
     @pytest.mark.parametrize(
-        ("within_scan", "transform", "weights"),
+        ("correct_motion", "transform", "weights"),
         [
             (False, "rigid", [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]),
             (True, "translation", [0.7, 0.8, 0.9]),
         ],
     )
     def test_run_passes_mode_specific_worker_kwargs(
-        self, viewer, registration_panel, monkeypatch, within_scan, transform, weights
+        self,
+        viewer,
+        registration_panel,
+        captured_run,
+        correct_motion,
+        transform,
+        weights,
     ):
-        captured: dict[str, object] = {}
-
-        class _FakeSignal:
-            def connect(self, _slot):
-                return None
-
-        class _FakeWorker:
-            def __init__(self) -> None:
-                self.returned = _FakeSignal()
-                self.errored = _FakeSignal()
-                self.finished = _FakeSignal()
-
-            def start(self) -> None:
-                return None
-
-        def _fake_thread_worker(func):
-            def _runner(*args, **kwargs):
-                captured["func"] = func
-                captured["args"] = args
-                captured["kwargs"] = kwargs
-                return _FakeWorker()
-
-            return _runner
-
-        monkeypatch.setattr(
-            "confusius._napari._registration._panel.thread_worker",
-            _fake_thread_worker,
-        )
-
-        if within_scan:
+        """Optimizer weights, masks, threads and reference time reach the worker."""
+        if correct_motion:
             moving = create_voxeldata(
                 np.zeros((2, 4, 6, 8), dtype=np.float32),
                 dims=("time", "k", "j", "i"),
@@ -879,12 +930,7 @@ class TestRunRegistration:
             )
             viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
             registration_panel._time_series_radio.setChecked(True)
-            registration_panel._refresh_layers()
             registration_panel._moving_combo.setCurrentText("moving")
-            monkeypatch.setattr(
-                "confusius._napari._registration._panel.setup_volumewise_progress",
-                lambda *_args, **_kwargs: None,
-            )
         else:
             moving = create_voxeldata(
                 np.zeros((4, 6, 8), dtype=np.float32),
@@ -892,47 +938,53 @@ class TestRunRegistration:
                 spacing=(0.3, 0.2, 0.1),
             )
             fixed = moving.copy(data=np.ones((4, 6, 8), dtype=np.float32))
-            viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
-            viewer.add_image(fixed.values, name="fixed", metadata={"xarray": fixed})
-            viewer.add_labels(np.ones((4, 6, 8), dtype=np.int32), name="fixed mask")
-            viewer.add_labels(np.ones((4, 6, 8), dtype=np.int32), name="moving mask")
-            registration_panel._refresh_layers()
+            _, [moving_layer] = plot_napari(moving, viewer=viewer, name="moving")
+            _, [fixed_layer] = plot_napari(fixed, viewer=viewer, name="fixed")
+            fixed_mask = np.zeros((4, 6, 8), dtype=np.int32)
+            fixed_mask[1:3] = 2
+            viewer.add_labels(
+                fixed_mask,
+                name="fixed mask",
+                scale=fixed_layer.scale,
+                translate=fixed_layer.translate,
+            )
+            viewer.add_labels(
+                np.ones_like(fixed_mask),
+                name="moving mask",
+                scale=moving_layer.scale,
+                translate=moving_layer.translate,
+            )
             registration_panel._moving_combo.setCurrentText("moving")
             registration_panel._fixed_combo.setCurrentText("fixed")
             registration_panel._fixed_mask_combo.setCurrentText("fixed mask")
             registration_panel._moving_mask_combo.setCurrentText("moving mask")
             registration_panel._sitk_threads_spin.setValue(3)
-            monkeypatch.setattr(
-                "confusius._napari._registration._panel.create_volume_progress_plotter",
-                lambda *_args, **_kwargs: None,
-            )
 
         registration_panel._transform_combo.setCurrentText(transform)
         registration_panel._optimizer_weights_check.setChecked(True)
         for spin, value in zip(
-            registration_panel._optimizer_weight_spins,
-            weights,
-            strict=False,
+            registration_panel._optimizer_weight_spins, weights, strict=False
         ):
             spin.setValue(value)
 
-        registration_panel._run_registration()
+        registration_panel._run_btn.click()
 
-        kwargs = cast("dict[str, Any]", captured["kwargs"])
+        kwargs = captured_run["kwargs"]
         assert kwargs["optimizer_weights"] == weights
-        if within_scan:
+        if correct_motion:
             assert kwargs["reference_time"] == 0
             assert kwargs["fixed"] is None
             assert kwargs["fixed_intensity_scaling"] is None
         else:
             assert kwargs["sitk_threads"] == 3
-            assert kwargs["fixed_mask"].dtype == bool
-            assert kwargs["moving_mask"].dtype == bool
-        assert registration_panel._worker is not None
+            # Masks select the labelled voxels, whatever their label value.
+            np.testing.assert_array_equal(kwargs["fixed_mask"].values, fixed_mask > 0)
+            assert kwargs["moving_mask"].values.all()
 
-    def test_within_scan_run_passes_fixed_layer(
-        self, viewer, registration_panel, monkeypatch
+    def test_correct_motion_run_passes_fixed_layer(
+        self, viewer, registration_panel, captured_run
     ):
+        """Targeting a fixed layer passes it instead of a reference time."""
         moving = create_voxeldata(
             np.zeros((2, 4, 6, 8), dtype=np.float32),
             dims=("time", "k", "j", "i"),
@@ -946,7 +998,6 @@ class TestRunRegistration:
         )
         viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
         viewer.add_image(fixed.values, name="target", metadata={"xarray": fixed})
-        registration_panel._refresh_layers()
         registration_panel._time_series_radio.setChecked(True)
         registration_panel._moving_combo.setCurrentText("moving")
         registration_panel._fixed_layer_radio.setChecked(True)
@@ -954,90 +1005,161 @@ class TestRunRegistration:
         registration_panel._scale_combo.setCurrentText("square root")
         registration_panel._fixed_scale_combo.setCurrentText("none")
 
-        captured: dict[str, object] = {}
+        registration_panel._run_btn.click()
 
-        class _FakeSignal:
-            def connect(self, _slot):
-                return None
-
-        class _FakeWorker:
-            def __init__(self) -> None:
-                self.returned = _FakeSignal()
-                self.errored = _FakeSignal()
-                self.finished = _FakeSignal()
-
-            def start(self) -> None:
-                return None
-
-        def _fake_thread_worker(func):
-            def _runner(*args, **kwargs):
-                captured["args"] = args
-                captured["kwargs"] = kwargs
-                return _FakeWorker()
-
-            return _runner
-
-        monkeypatch.setattr(
-            "confusius._napari._registration._panel.thread_worker",
-            _fake_thread_worker,
-        )
-        monkeypatch.setattr(
-            "confusius._napari._registration._panel.setup_volumewise_progress",
-            lambda *_args, **_kwargs: None,
-        )
-
-        registration_panel._run_registration()
-
-        kwargs = cast("dict[str, Any]", captured["kwargs"])
+        kwargs = captured_run["kwargs"]
         assert kwargs["reference_time"] is None
         np.testing.assert_array_equal(kwargs["fixed"].values, fixed.values)
         assert kwargs["fixed_intensity_scaling"] == "none"
         assert kwargs["moving_intensity_scaling"] == "sqrt"
-        assert registration_panel._worker is not None
 
+    def test_run_registers_moving_onto_fixed(
+        self, real_viewer, real_registration_panel, synchronous_workers
+    ):
+        """Clicking Run registers for real and shows the aligned scan.
 
-class TestAbort:
-    def test_abort_sets_cancellation_event(self, registration_panel):
-        registration_panel._worker = object()
-        registration_panel._abort_event = Event()
-        registration_panel._begin_work()
+        The moving scan is the fixed one shifted by one voxel along `i`; the
+        estimated translation undoes the shift. The red/cyan previews keep the
+        source layers' gamma, and the live preview becomes the result layer.
+        """
+        j, i = np.mgrid[:24, :24]
+        blob = np.exp(-((j - 11.5) ** 2 + (i - 11.0) ** 2) / 18.0)[None]
+        fixed = create_voxeldata(
+            blob.astype(np.float32), dims=("k", "j", "i"), spacing=(0.1, 0.1, 0.1)
+        )
+        moving = fixed.copy(data=np.roll(fixed.values, 1, axis=-1))
+        moving_layer = real_viewer.add_image(
+            moving.values, name="moving", metadata={"xarray": moving}
+        )
+        fixed_layer = real_viewer.add_image(
+            fixed.values, name="fixed", metadata={"xarray": fixed}
+        )
+        moving_layer.gamma = 0.4
+        fixed_layer.gamma = 0.6
+        panel = real_registration_panel
+        panel._moving_combo.setCurrentText("moving")
+        panel._fixed_combo.setCurrentText("fixed")
+        panel._transform_combo.setCurrentText("translation")
+        panel._scale_combo.setCurrentText("none")
+        panel._fixed_scale_combo.setCurrentText("none")
+
+        panel._run_btn.click()
+
+        (result_layer,) = [
+            layer for layer in real_viewer.layers if layer.name.startswith("Registered")
+        ]
+        assert result_layer.name == "Registered (translation)"
+        assert result_layer.metadata["registration_status"] == "completed"
+        assert (
+            result_layer.metadata["xarray"].attrs["registration_operation"]
+            == "register_volume"
+        )
+        affine = get_affine_transform_from_payload(
+            result_layer.metadata["confusius_transform"]
+        )
+        np.testing.assert_array_equal(
+            affine, result_layer.metadata["registration_transform"]
+        )
+        np.testing.assert_allclose(affine[:3, 3], [0.0, 0.0, 0.1], atol=1e-3)
+        # Away from the wrapped-around border, the result matches the fixed scan.
+        np.testing.assert_allclose(
+            np.asarray(result_layer.data)[..., 2:-2],
+            fixed.values[..., 2:-2],
+            atol=0.02,
+        )
+        assert real_viewer.layers["Fixed"].gamma == pytest.approx(0.6)
+        assert real_viewer.layers["Moving"].gamma == pytest.approx(0.4)
+        assert result_layer.gamma == pytest.approx(0.4)
+        assert not panel._run_btn.isHidden()
+        assert panel._abort_btn.isHidden()
+
+    def test_correct_motion_run_registers_each_frame(
+        self, viewer, registration_panel, synchronous_workers
+    ):
+        """Clicking Run aligns every frame on the reference one, for real.
+
+        Frame 1 is frame 0 shifted by one voxel along `i`; after correction all
+        frames match frame 0.
+        """
+        j, i = np.mgrid[:24, :24]
+        blob = np.exp(-((j - 11.5) ** 2 + (i - 11.0) ** 2) / 18.0)[None]
+        frames = np.stack([blob, np.roll(blob, 1, axis=-1), blob]).astype(np.float32)
+        moving = create_voxeldata(
+            frames,
+            dims=("time", "k", "j", "i"),
+            time=np.arange(3.0),
+            spacing=(0.1, 0.1, 0.1),
+        )
+        viewer.add_image(moving.values, name="series", metadata={"xarray": moving})
+        registration_panel._time_series_radio.setChecked(True)
+        registration_panel._moving_combo.setCurrentText("series")
+        registration_panel._transform_combo.setCurrentText("translation")
+        registration_panel._scale_combo.setCurrentText("none")
+        registration_panel._learning_rate_edit.setValue(0.1)
+        registration_panel._n_jobs_spin.setValue(1)
+
+        registration_panel._run_btn.click()
+
+        corrected = np.asarray(viewer.layers["Motion corrected"].data)
+        # Away from the wrapped-around border, every frame matches frame 0.
+        for frame in corrected:
+            np.testing.assert_allclose(frame[..., 2:-2], blob[..., 2:-2], atol=5e-3)
+        layer = viewer.layers["Motion corrected"]
+        assert layer.metadata["registration_operation"] == "register_volumewise"
+        assert layer.metadata["reference_time"] == 0
+        assert not registration_panel._run_btn.isHidden()
+
+    def test_abort_signals_the_running_registration(
+        self, viewer, registration_panel, captured_run, sample_voxeldata_3d
+    ):
+        """While a run is busy, Abort sets the run's cancellation event."""
+        viewer.add_image(
+            sample_voxeldata_3d.values,
+            name="moving",
+            metadata={"xarray": sample_voxeldata_3d},
+        )
+        viewer.add_image(
+            sample_voxeldata_3d.values,
+            name="fixed",
+            metadata={"xarray": sample_voxeldata_3d},
+        )
+        registration_panel._fixed_combo.setCurrentText("fixed")
+
+        registration_panel._run_btn.click()
 
         assert registration_panel._run_btn.isHidden()
         assert not registration_panel._abort_btn.isHidden()
+        abort_event = captured_run["kwargs"]["abort_event"]
+        assert not abort_event.is_set()
 
-        registration_panel._abort_registration()
+        registration_panel._abort_btn.click()
 
-        assert registration_panel._abort_event.is_set()
+        assert abort_event.is_set()
         assert not registration_panel._abort_btn.isEnabled()
         assert registration_panel._abort_btn.text() == "Aborting…"
 
 
 class TestValidation:
-    def test_same_moving_and_fixed_is_flagged(
-        self, real_viewer, real_registration_panel
-    ):
-        real_viewer.add_image(np.zeros((4, 6), dtype=np.float32), name="same")
-        real_registration_panel._refresh_layers()
-        real_registration_panel._moving_combo.setCurrentText("same")
-        real_registration_panel._fixed_combo.setCurrentText("same")
+    def test_same_moving_and_fixed_is_flagged(self, viewer, registration_panel):
+        viewer.add_image(np.zeros((4, 6), dtype=np.float32), name="same")
+        registration_panel._moving_combo.setCurrentText("same")
+        registration_panel._fixed_combo.setCurrentText("same")
 
-        assert not real_registration_panel._validate_registration_selection()
-        assert not real_registration_panel._layer_validation.isHidden()
-        assert "must be different" in real_registration_panel._layer_validation.text()
+        assert not registration_panel._run_btn.isEnabled()
+        assert not registration_panel._layer_validation.isHidden()
+        assert "must be different" in registration_panel._layer_validation.text()
 
-    def test_within_scan_requires_time_dimension(self, viewer, registration_panel):
+    def test_correct_motion_requires_time_dimension(self, viewer, registration_panel):
         viewer.add_image(np.zeros((4, 6), dtype=np.float32), name="vol")
-        registration_panel._refresh_layers()
         registration_panel._time_series_radio.setChecked(True)
         registration_panel._moving_combo.setCurrentText("vol")
 
-        assert not registration_panel._validate_registration_selection()
+        assert not registration_panel._run_btn.isEnabled()
         assert (
-            "Within-scan registration requires"
-            in registration_panel._layer_validation.text()
+            "Motion correction requires" in registration_panel._layer_validation.text()
         )
 
-    def test_within_scan_fixed_target_requires_fixed_layer(
+    def test_correct_motion_fixed_target_requires_fixed_layer(
         self, viewer, registration_panel, sample_voxeldata_3dt, sample_voxeldata_3d
     ):
         viewer.add_image(
@@ -1050,22 +1172,19 @@ class TestValidation:
             name="target",
             metadata={"xarray": sample_voxeldata_3d},
         )
-        registration_panel._refresh_layers()
         registration_panel._time_series_radio.setChecked(True)
         registration_panel._moving_combo.setCurrentText("moving")
         registration_panel._fixed_layer_radio.setChecked(True)
         registration_panel._fixed_combo.setCurrentIndex(-1)
 
-        assert not registration_panel._validate_registration_selection()
         assert not registration_panel._run_btn.isEnabled()
         assert "Select a fixed layer" in registration_panel._layer_validation.text()
 
         registration_panel._fixed_combo.setCurrentText("target")
 
-        assert registration_panel._validate_registration_selection()
         assert registration_panel._run_btn.isEnabled()
 
-    def test_within_scan_rejects_fixed_layer_with_time_dimension(
+    def test_correct_motion_rejects_fixed_layer_with_time_dimension(
         self, viewer, registration_panel, sample_voxeldata_3dt
     ):
         viewer.add_image(
@@ -1078,13 +1197,11 @@ class TestValidation:
             name="other series",
             metadata={"xarray": sample_voxeldata_3dt},
         )
-        registration_panel._refresh_layers()
         registration_panel._time_series_radio.setChecked(True)
         registration_panel._moving_combo.setCurrentText("moving")
         registration_panel._fixed_layer_radio.setChecked(True)
         registration_panel._fixed_combo.setCurrentText("other series")
 
-        assert not registration_panel._validate_registration_selection()
         assert not registration_panel._run_btn.isEnabled()
         assert (
             registration_panel._layer_validation.text()
@@ -1095,10 +1212,10 @@ class TestValidation:
         # The reference-time target has no such restriction.
         registration_panel._reference_time_radio.setChecked(True)
 
-        assert registration_panel._validate_registration_selection()
+        assert registration_panel._run_btn.isEnabled()
         assert registration_panel._fixed_combo.styleSheet() == ""
 
-    def test_between_scans_accepts_time_series_by_averaging(
+    def test_align_layers_accepts_time_series_by_averaging(
         self, viewer, registration_panel, sample_voxeldata_3dt
     ):
         moving = sample_voxeldata_3dt.copy(
@@ -1109,14 +1226,47 @@ class TestValidation:
         )
         viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
         viewer.add_image(fixed.values, name="fixed", metadata={"xarray": fixed})
-        registration_panel._refresh_layers()
         registration_panel._moving_combo.setCurrentText("moving")
         registration_panel._fixed_combo.setCurrentText("fixed")
 
-        assert registration_panel._validate_registration_selection()
+        assert registration_panel._run_btn.isEnabled()
 
 
 class TestTransforms:
+    def test_bspline_payload_round_trip_preserves_geometry(self, tmp_path):
+        transform = _make_bspline_transform()
+        init = np.eye(4)
+        init[:3, 3] = [1.0, -2.0, 3.0]
+        transform = transform.vd.assign_transforms(bspline_initialization=init)
+        payload = make_bspline_transform_payload(
+            transform,
+            reference=transform.isel(component=0, drop=True),
+            source_layer_name="moving",
+            target_layer_name="fixed",
+            operation="register_volume",
+            transform_model="bspline",
+            metric="correlation",
+            diagnostics=_make_diagnostics(),
+        )
+        path = tmp_path / "transform.nii.gz"
+        save_transform_payload(path, payload)
+        roundtripped = get_bspline_transform_from_payload(load_transform_payload(path))
+
+        np.testing.assert_array_equal(
+            roundtripped.coords["component"].values, ["k", "j", "i"]
+        )
+        np.testing.assert_allclose(
+            roundtripped.coords["y"].isel(k=0, i=0).values, [0.0, 0.2, 0.4]
+        )
+        np.testing.assert_allclose(
+            roundtripped.coords["x"].isel(k=0, j=0).values, [0.0, 0.1, 0.2, 0.3]
+        )
+        np.testing.assert_allclose(roundtripped.values, transform.values)
+        np.testing.assert_array_equal(
+            roundtripped.vd.transforms["bspline_initialization"],
+            transform.vd.transforms["bspline_initialization"],
+        )
+
     def test_affine_payload_roundtrip(self, tmp_path):
         reference = create_voxeldata(
             np.ones((4, 6), dtype=np.float32),
@@ -1132,7 +1282,7 @@ class TestTransforms:
             operation="register_volume",
             transform_model="rigid",
             metric="correlation",
-            diagnostics=_FakeDiagnostics(),
+            diagnostics=_make_diagnostics(),
         )
 
         path = tmp_path / "transform.json"
@@ -1172,7 +1322,7 @@ class TestTransforms:
                 operation="register_volume",
                 transform_model="bspline",
                 metric="correlation",
-                diagnostics=_FakeDiagnostics(),
+                diagnostics=_make_diagnostics(),
             )
 
     def test_bspline_transform_is_not_offered_for_initialization(
@@ -1191,15 +1341,13 @@ class TestTransforms:
             operation="register_volume",
             transform_model="bspline",
             metric="correlation",
-            diagnostics=_FakeDiagnostics(),
+            diagnostics=_make_diagnostics(),
         )
         viewer.add_image(
             moving.values,
             name="Registered (bspline)",
             metadata={"xarray": moving, "confusius_transform": payload},
         )
-
-        refresh_transform_controls(registration_panel)
 
         transform_items = [
             registration_panel._transform_source_combo.itemText(i)
@@ -1214,7 +1362,7 @@ class TestTransforms:
         assert "moving → fixed (bspline)" not in initialization_items
 
     def test_apply_transform_uses_bspline_payload(
-        self, viewer, registration_panel, monkeypatch
+        self, viewer, registration_panel, synchronous_workers, monkeypatch
     ):
         moving = create_voxeldata(
             np.arange(12, dtype=np.float32).reshape(3, 4),
@@ -1230,7 +1378,7 @@ class TestTransforms:
             operation="register_volume",
             transform_model="bspline",
             metric="correlation",
-            diagnostics=_FakeDiagnostics(),
+            diagnostics=_make_diagnostics(),
         )
         viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
         viewer.add_image(
@@ -1238,12 +1386,10 @@ class TestTransforms:
             name="Registered (bspline)",
             metadata={"xarray": moving, "confusius_transform": payload},
         )
-        refresh_transform_controls(registration_panel)
         registration_panel._transform_source_combo.setCurrentText(
             "moving → fixed (bspline)"
         )
         registration_panel._transform_target_combo.setCurrentText("moving")
-        _install_immediate_thread_worker(monkeypatch)
 
         output_grid = get_output_grid_from_payload(payload)
         expected = create_voxeldata(
@@ -1252,8 +1398,10 @@ class TestTransforms:
             spacing=output_grid["spacing"],
             origin=output_grid["origin"],
         )
+        resample_calls = []
 
         def _fake_resample_volume(*args: Any, **kwargs: Any) -> xr.DataArray:
+            resample_calls.append(args)
             return expected
 
         monkeypatch.setattr(
@@ -1261,8 +1409,10 @@ class TestTransforms:
             _fake_resample_volume,
         )
 
-        apply_selected_transform(registration_panel)
+        registration_panel._apply_transform_btn.click()
 
+        ((_, used_transform),) = resample_calls
+        xr.testing.assert_identical(used_transform, transform)
         layer = viewer.layers["moving → fixed"]
         result = layer.metadata["xarray"]
         np.testing.assert_array_equal(result.values, expected.values)
@@ -1272,7 +1422,7 @@ class TestTransforms:
         assert layer.metadata["registration_operation"] == "apply_transform"
 
     def test_apply_transform_layers_keep_grid_units_and_singleton_spacing(
-        self, viewer, registration_panel, monkeypatch
+        self, viewer, registration_panel, synchronous_workers
     ):
         target = create_voxeldata(
             np.zeros((1, 5, 7), dtype=np.float32),
@@ -1289,7 +1439,7 @@ class TestTransforms:
             operation="register_volume",
             transform_model="affine",
             metric="correlation",
-            diagnostics=_FakeDiagnostics(),
+            diagnostics=_make_diagnostics(),
         )
         viewer.add_image(moving.values, name="moving", metadata={"xarray": moving})
         viewer.add_image(
@@ -1297,15 +1447,13 @@ class TestTransforms:
             name="Registered",
             metadata={"xarray": target, "confusius_transform": payload},
         )
-        refresh_transform_controls(registration_panel)
         registration_panel._transform_source_combo.setCurrentText(
             "moving → target (affine)"
         )
         registration_panel._transform_target_combo.setCurrentText("moving")
-        _install_immediate_thread_worker(monkeypatch)
 
-        apply_selected_transform(registration_panel)
-        apply_selected_inverse_transform(registration_panel)
+        registration_panel._apply_transform_btn.click()
+        registration_panel._apply_inverse_transform_btn.click()
 
         for layer_name in ("moving → target", "moving → moving"):
             layer = viewer.layers[layer_name]
@@ -1316,7 +1464,7 @@ class TestTransforms:
             assert result.coords["y"].attrs["units"] == "mm"
 
     def test_apply_inverse_transform_uses_inverse_affine_and_input_grid(
-        self, viewer, registration_panel, monkeypatch
+        self, viewer, registration_panel, synchronous_workers
     ):
         source = create_voxeldata(
             np.zeros((2, 20, 20), dtype=np.float32),
@@ -1352,7 +1500,7 @@ class TestTransforms:
             operation="register_volume",
             transform_model="affine",
             metric="correlation",
-            diagnostics=_FakeDiagnostics(),
+            diagnostics=_make_diagnostics(),
         )
         viewer.add_image(source.values, name="source", metadata={"xarray": source})
         viewer.add_image(target.values, name="target", metadata={"xarray": target})
@@ -1361,14 +1509,12 @@ class TestTransforms:
             name="Registered",
             metadata={"xarray": target, "confusius_transform": payload},
         )
-        refresh_transform_controls(registration_panel)
         registration_panel._transform_source_combo.setCurrentText(
             "source → target (affine)"
         )
         registration_panel._transform_target_combo.setCurrentText("target")
-        _install_immediate_thread_worker(monkeypatch)
 
-        apply_selected_inverse_transform(registration_panel)
+        registration_panel._apply_inverse_transform_btn.click()
 
         layer = viewer.layers["target → source"]
         result = layer.metadata["xarray"]
@@ -1380,7 +1526,7 @@ class TestTransforms:
         assert layer.metadata["registration_operation"] == "apply_inverse_transform"
 
     def test_apply_inverse_transform_uses_approximate_inverse_bspline_and_input_grid(
-        self, viewer, registration_panel, monkeypatch
+        self, viewer, registration_panel, synchronous_workers, monkeypatch
     ):
         source = create_voxeldata(
             np.arange(12, dtype=np.float32).reshape(3, 4),
@@ -1402,7 +1548,7 @@ class TestTransforms:
             operation="register_volume",
             transform_model="bspline",
             metric="correlation",
-            diagnostics=_FakeDiagnostics(),
+            diagnostics=_make_diagnostics(),
         )
         viewer.add_image(source.values, name="source", metadata={"xarray": source})
         viewer.add_image(target.values, name="target", metadata={"xarray": target})
@@ -1411,12 +1557,10 @@ class TestTransforms:
             name="Registered",
             metadata={"xarray": target, "confusius_transform": payload},
         )
-        refresh_transform_controls(registration_panel)
         registration_panel._transform_source_combo.setCurrentText(
             "source → target (bspline)"
         )
         registration_panel._transform_target_combo.setCurrentText("target")
-        _install_immediate_thread_worker(monkeypatch)
 
         calls: dict[str, Any] = {}
         input_grid = get_input_grid_from_payload(payload)
@@ -1473,7 +1617,7 @@ class TestTransforms:
             _fake_resample_volume,
         )
 
-        apply_selected_inverse_transform(registration_panel)
+        registration_panel._apply_inverse_transform_btn.click()
 
         assert calls["sample_transform"].identical(bspline)
         assert calls["sample_grid"] == {
@@ -1528,8 +1672,7 @@ class TestVolumewiseProgress:
             layer_name="Motion corrected",
         )
 
-        assert registration_panel._volumewise_progress_layer is not None
-        assert registration_panel._volumewise_moving_preview_layer is not None
+        assert "Moving" in viewer.layers
         assert registration_panel._progress.maximum() == 3
         assert registration_panel._progress.value() == 0
         np.testing.assert_array_equal(
@@ -1542,7 +1685,7 @@ class TestVolumewiseProgress:
             dims=("j", "i"),
             spacing=(1.0, 0.2, 0.1),
         )
-        progress.frame_completed(1, frame, _FakeDiagnostics(n_iterations=2))
+        progress.frame_completed(1, frame, _make_diagnostics(n_iterations=2))
 
         assert registration_panel._progress.value() == 1
         np.testing.assert_array_equal(
@@ -1552,50 +1695,6 @@ class TestVolumewiseProgress:
 
 
 class TestFinishedCallbacks:
-    def test_volume_result_adds_new_layer_with_transform_metadata(
-        self, viewer, registration_panel
-    ):
-        fixed = create_voxeldata(
-            np.ones((4, 6), dtype=np.float32),
-            dims=("j", "i"),
-            spacing=(1.0, 0.2, 0.1),
-            origin=(0.0, 0.0, 0.0),
-        )
-        registered = fixed.copy()
-        transform = np.eye(3)
-        diagnostics = _FakeDiagnostics()
-
-        payload = {
-            "operation": "register_volume",
-            "moving_layer_name": "moving",
-            "fixed_layer_name": "fixed",
-            "transform": "rigid",
-            "metric": "correlation",
-            "learning_rate": "auto",
-            "number_of_iterations": 100,
-            "use_multi_resolution": False,
-            "resample_interpolation": "linear",
-        }
-
-        on_registration_finished(
-            registration_panel,
-            payload,
-            (registered, transform, diagnostics),
-        )
-
-        layer = viewer.layers["Registered (rigid)"]
-        assert layer.metadata["registration_transform"] is transform
-        assert layer.metadata["registration_diagnostics"] is diagnostics
-        assert layer.metadata["registration_status"] == "completed"
-        np.testing.assert_array_equal(
-            get_affine_transform_from_payload(layer.metadata["confusius_transform"]),
-            transform,
-        )
-        assert (
-            layer.metadata["xarray"].attrs["registration_operation"]
-            == "register_volume"
-        )
-
     def test_volume_result_adds_bspline_transform_metadata(
         self, viewer, registration_panel
     ):
@@ -1607,7 +1706,7 @@ class TestFinishedCallbacks:
         )
         registered = fixed.copy()
         transform = _make_bspline_transform()
-        diagnostics = _FakeDiagnostics()
+        diagnostics = _make_diagnostics()
 
         payload = {
             "operation": "register_volume",
@@ -1635,74 +1734,10 @@ class TestFinishedCallbacks:
             transform.astype(float),
         )
 
-    def test_volume_result_replaces_preview_layer(
-        self, real_viewer, real_registration_panel
-    ):
-        moving_data = create_voxeldata(
-            np.zeros((4, 6), dtype=np.float32),
-            dims=("j", "i"),
-            spacing=(1.0, 0.2, 0.1),
-            origin=(0.0, 0.0, 0.0),
-        )
-        moving = real_viewer.add_image(
-            np.zeros((4, 6), dtype=np.float32), name="moving"
-        )
-        fixed = create_voxeldata(
-            np.ones((4, 6), dtype=np.float32),
-            dims=("j", "i"),
-            spacing=(1.0, 0.2, 0.1),
-            origin=(0.0, 0.0, 0.0),
-        )
-        fixed_layer = real_viewer.add_image(
-            np.ones((4, 6), dtype=np.float32), name="fixed"
-        )
-
-        create_volume_progress_plotter(
-            real_registration_panel,
-            moving_layer=moving,
-            fixed_layer=fixed_layer,
-            moving=moving_data,
-            fixed=fixed,
-            layer_name="Registered (rigid)",
-        )
-        assert {"Fixed", "Moving", "Registered (rigid)"}.issubset(
-            {layer.name for layer in real_viewer.layers}
-        )
-
-        registered = fixed.copy()
-        transform = np.eye(3)
-        diagnostics = _FakeDiagnostics()
-        payload = {
-            "operation": "register_volume",
-            "moving_layer_name": "moving",
-            "fixed_layer_name": "fixed",
-            "transform": "rigid",
-            "metric": "correlation",
-            "learning_rate": "auto",
-            "number_of_iterations": 100,
-            "use_multi_resolution": False,
-            "resample_interpolation": "linear",
-        }
-        on_registration_finished(
-            real_registration_panel,
-            payload,
-            (registered, transform, diagnostics),
-        )
-
-        assert real_registration_panel._progress_layer is None
-        assert real_registration_panel._progress_bridge is None
-        result_layer = real_viewer.layers["Registered (rigid)"]
-        np.testing.assert_array_equal(
-            np.asarray(result_layer.data),
-            np.asarray(registered.values),
-        )
-        assert {"Fixed", "Moving", "Registered (rigid)"}.issubset(
-            {layer.name for layer in real_viewer.layers}
-        )
-
     def test_create_volume_progress_plotter_applies_initial_transform_to_preview_layers(
         self, real_viewer, real_registration_panel
     ):
+        """Previews start from the initial transform and leave the camera alone."""
         moving_data = create_voxeldata(
             np.arange(24, dtype=np.float32).reshape(1, 4, 6),
             dims=("k", "j", "i"),
@@ -1722,6 +1757,14 @@ class TestFinishedCallbacks:
             ],
             dtype=float,
         )
+        # The user navigated to a custom 3D view before launching the run.
+        real_viewer.dims.ndisplay = 3
+        real_viewer.scene.camera.center = (1.0, 2.0, 3.0)
+        real_viewer.scene.camera.zoom = 7.0
+        view_before = (
+            tuple(real_viewer.scene.camera.center),
+            real_viewer.scene.camera.zoom,
+        )
 
         create_volume_progress_plotter(
             real_registration_panel,
@@ -1734,6 +1777,7 @@ class TestFinishedCallbacks:
         )
 
         expected = resample_like(moving_data, fixed, initial_transform)
+        assert not np.allclose(expected.values, moving_data.values)
         np.testing.assert_allclose(
             np.asarray(real_viewer.layers["Moving"].data),
             np.asarray(expected.data),
@@ -1742,6 +1786,11 @@ class TestFinishedCallbacks:
             np.asarray(real_viewer.layers["Registered (rigid)"].data),
             np.asarray(expected.data),
         )
+        assert real_viewer.dims.ndisplay == 3
+        assert (
+            tuple(real_viewer.scene.camera.center),
+            real_viewer.scene.camera.zoom,
+        ) == view_before
 
     def test_progress_layer_data_updates_on_iteration(
         self, real_viewer, real_registration_panel
@@ -1841,6 +1890,10 @@ class TestFinishedCallbacks:
             layer.metadata["xarray"].attrs["registration_operation"]
             == "register_volumewise"
         )
+        # Saving the layer writes `source_xarray`, so it must not be the preview.
+        np.testing.assert_array_equal(
+            layer.metadata["source_xarray"].values, registered.values
+        )
 
     def test_unique_transform_and_result_names(self, viewer, registration_panel):
         fixed = create_voxeldata(
@@ -1861,7 +1914,7 @@ class TestFinishedCallbacks:
             "resample_interpolation": "linear",
         }
         transform = np.eye(3)
-        diagnostics = _FakeDiagnostics()
+        diagnostics = _make_diagnostics()
 
         on_registration_finished(
             registration_panel,

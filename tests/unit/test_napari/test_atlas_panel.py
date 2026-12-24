@@ -358,9 +358,7 @@ class TestAtlasSelection:
         _select(loaded_panel, "other")
         assert [layer.name for layer in viewer.layers] == ["mock annotation"]
 
-    def test_selecting_a_downloaded_atlas_loads_it(
-        self, qtbot, panel, offline
-    ) -> None:
+    def test_selecting_a_downloaded_atlas_loads_it(self, qtbot, panel, offline) -> None:
         _list(panel, downloaded=("allen_mouse_25um",), others=("other",))
 
         _select(panel, "allen_mouse_25um")

@@ -75,20 +75,25 @@ just pre-commit
 ### Documentation
 
 Documentation is built on GitHub Actions and deployed to a separate GitHub Pages
-repository ([confusius-tools/confusius-docs](https://github.com/confusius-tools/confusius-docs)).
+repository, the organization site
+([confusius-tools/confusius-tools.github.io](https://github.com/confusius-tools/confusius-tools.github.io)).
 Documentation is built and checked for every pull request. To publish a preview,
 add the **`docs-preview` GitHub label** to the PR. The latest successful Docs build
 for its current commit is deployed, and subsequent successful builds refresh the
 preview automatically. A bot posts the preview URL and commit on the PR. Remove
-the label to delete the preview and stop updates.
+the label to stop updates.
 Build artifacts expire after 14 days; rerun the PR's Docs workflow if needed.
-The preview is cleaned up automatically when the PR is closed.
+A nightly job deletes previews of closed PRs and of PRs without the label.
 
 To build and serve the docs locally:
 
 ```bash
 just sd
 ```
+
+To only build them, run `just docs`. It takes the examples from the gallery cache and
+runs none: an example that is new, changed or not in the cache shows its code without
+outputs. `just docs --run-zallery` runs those examples first.
 
 **Adding documentation images.** Image generators live in `docs/images/<topic>/generate.py`
 (outputs are gitignored; only the script is committed). If you add a new one:
@@ -102,7 +107,28 @@ just sd
 **Adding examples.** Example scripts live in `docs/examples/` and are discovered
 automatically by the gallery builder — no cache update needed (the cache key already
 covers `docs/examples/**/*.py`). After adding a script, add its built output path to
-the `nav` in `zensical.toml`.
+the `nav` in `zensical.toml`. A new section also lists its own page first,
+`examples/_built/<section>/index.md`, which makes the section name a link in the
+navigation.
+
+The gallery is built by [zallery](https://github.com/confusius-tools/zallery)
+(`just gallery`, or `just gallery --no-run` to run no example). Its user guide covers the
+[example format and the cell tags](https://confusius.tools/zallery/user-guide/writing-examples/),
+the [light and dark figures](https://confusius.tools/zallery/user-guide/light-and-dark-figures/),
+the [links between examples and the API reference](https://confusius.tools/zallery/user-guide/api-references/)
+and the [gallery styles](https://confusius.tools/zallery/user-guide/zensical-integration/#styles).
+What is specific to ConfUSIus:
+
+- Pass the background to the plotting functions rather than relying on their
+  `"black"` default: `bg_color = mpl.colors.to_hex(mpl.rcParams["figure.facecolor"])`.
+  A figure left on pure black (the registration progress plot, a plotting call that
+  makes its own figure without `bg_color`) is themed as a whole for both pages,
+  pure-white data colors included.
+- Leave `cmap` unset on `plot_stat_map` and `plot_matrix` so the library's
+  background-aware default applies.
+- `inferno_r` becomes `inferno` on the dark page. To add another colormap pair, extend
+  the `Figures` class of `tools/gallery.py`, a zallery
+  [integration class](https://confusius.tools/zallery/user-guide/integrations/).
 
 ### Reporting Issues
 

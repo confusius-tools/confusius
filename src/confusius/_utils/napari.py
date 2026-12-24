@@ -2,6 +2,7 @@
 
 import warnings
 from collections import defaultdict
+from pathlib import Path
 from typing import Any, Literal, cast
 
 import numpy as np
@@ -13,10 +14,79 @@ from napari.types import FullLayerData
 from napari.utils.colormaps import DirectLabelColormap, ensure_colormap
 from napari.utils.notifications import show_warning
 
-from confusius._dims import POSE_DIM, TIME_DIM
+from confusius._dims import POSE_DIM, TIME_DIM, VOXEL_DIMS
 from confusius._utils.atlas import build_atlas_cmap_and_norm
-from confusius._utils.coordinates import get_coordinate_spacings_best_effort
+from confusius._utils.coordinates import (
+    get_coordinate_origins,
+    get_coordinate_spacings_best_effort,
+)
 from confusius._utils.stack import find_stack_level
+
+
+def format_napari_unit(unit: Any) -> str | None:
+    """Format a napari axis unit for a VoxelData array.
+
+    Parameters
+    ----------
+    unit : pint.Unit or str or None
+        Unit reported by the layer for one axis.
+
+    Returns
+    -------
+    str or None
+        Short symbol for a Pint unit, such as `mm` or `um`, or the original
+        string. Missing units and napari's default `pixel` yield `None`.
+    """
+    if unit is None or str(unit) == "pixel":
+        return None
+    if isinstance(unit, str):
+        return unit
+    return format(unit, "~").replace("\u00b5", "u").replace("\u03bc", "u")
+
+
+def load_voxeldata_arrays(path: str | Path) -> dict[str, xr.DataArray]:
+    """Load every VoxelData array a file holds, keyed by layer name.
+
+    Most files hold one array, named after the file. A Zarr store holding several
+    VoxelData variables, such as an atlas, gives one array per variable, named
+    `"<file> [<variable>]"`, with images before label maps.
+
+    Parameters
+    ----------
+    path : str or pathlib.Path
+        File or Zarr store to load with [`confusius.load`][confusius.load].
+
+    Returns
+    -------
+    dict[str, xarray.DataArray]
+        Loaded arrays keyed by the name to give their napari layers.
+    """
+    from confusius.io import load
+
+    path = Path(path)
+    name = path.name
+    if name.endswith(".zarr"):
+        with xr.open_zarr(path) as stored:
+            dtypes = {
+                str(variable): data.dtype
+                for variable, data in stored.data_vars.items()
+                # A nonlinear atlas stores its displacement field as a variable, but
+                # it isn't something to display.
+                if "voxel_to_world" in data.attrs and variable != "world_to_base"
+            }
+        # Images first, so that label maps such as an atlas annotation are added
+        # last and drawn on top of them.
+        variables = sorted(
+            dtypes, key=lambda variable: infer_layer_type(dtypes[variable]) == "labels"
+        )
+        if len(variables) > 1:
+            return {
+                f"{name} [{variable}]": load(path, variable=variable)
+                for variable in variables
+            }
+        if variables:
+            return {name: load(path, variable=variables[0])}
+    return {name: load(path)}
 
 
 def infer_layer_type(dtype: npt.DTypeLike) -> Literal["image", "labels"]:
@@ -89,9 +159,9 @@ def get_napari_layer_geometry(
     """Return napari layer geometry metadata for `data`.
 
     `data` must carry a voxel-to-world index: `build_napari_layer_data` validates
-    this before reaching this point. Spacing is read from `.fusi.spacing`, falling back to
+    this before reaching this point. Spacing is read from `.vd.spacing`, falling back to
     the plain-coordinate best-effort median only for irregularly spaced coordinates
-    (`.fusi.spacing` returns `None` there).
+    (`.vd.spacing` returns `None` there).
 
     Parameters
     ----------
@@ -101,7 +171,10 @@ def get_napari_layer_geometry(
     Returns
     -------
     scale : list[float]
-        Per-dimension scale, in `data.dims` order.
+        Per-dimension scale, in `data.dims` order. Negative for a voxel dimension that
+        runs against its world axis, such as after a flip or a 180° rotation. Always
+        positive for data that isn't axis-aligned, whose orientation a scale can't
+        describe.
     translate : list[float]
         Per-dimension translation, in `data.dims` order.
     axis_labels : list[str]
@@ -113,17 +186,27 @@ def get_napari_layer_geometry(
     non_uniform : list[str]
         Dimension names whose coordinates were non-uniform (median spacing used).
     spacing : dict[str, float]
-        Spacing per dimension name, as used to compute `scale`.
+        Spacing per dimension name, the magnitude of `scale`.
     """
     all_dims = [str(dim) for dim in data.dims]
 
     coordinate_spacing, non_uniform = get_coordinate_spacings_best_effort(data)
-    fusi_spacing = data.fusi.spacing
+    fusi_spacing = data.vd.spacing
     spacing = {
         dim: fusi_spacing[dim] if fusi_spacing.get(dim) is not None else fallback
         for dim, fallback in coordinate_spacing.items()
     }
-    origin = data.fusi.origin
+    # `.vd.spacing` is a length, so the direction of each axis has to come from
+    # `.vd.direction`: without it, flipped axes were drawn the wrong way from their
+    # first voxel (#658). Its diagonal only gives that direction for axis-aligned
+    # data: elsewhere its sign can be rounding noise, such as after a 270° rotation.
+    signs: dict[str, int] = {}
+    if data.vd.is_axis_aligned:
+        signs = {
+            dim: -1 if cosine < 0 else 1
+            for dim, cosine in zip(VOXEL_DIMS, np.diag(data.vd.direction), strict=True)
+        }
+    origin = {**get_coordinate_origins(data), **data.vd.origin}
     world_dim = {"k": "z", "j": "y", "i": "x"}
     scale: list[float] = []
     translate: list[float] = []
@@ -132,16 +215,13 @@ def get_napari_layer_geometry(
     for dim in all_dims:
         coord_name = world_dim.get(dim, dim)
         coord = data.coords.get(coord_name)
-        # `origin` (`.fusi.origin`) always has an entry for every dim -- spatial
-        # dims via the voxel-to-world index, others defaulting to 0.0 -- so it's a
-        # safe fallback translate whenever `coord` isn't itself 1-D numeric world
-        # geometry for `dim`.
+        # Spatial origins come from geometry; other axes use their own labels.
         is_world_coord = (
             coord is not None
             and coord.dims == (dim,)
             and np.issubdtype(coord.dtype, np.number)
         )
-        scale.append(spacing[dim])
+        scale.append(signs.get(dim, 1) * spacing[dim])
         translate.append(
             np.float64(coord.values[0]).item() if is_world_coord else origin[coord_name]
         )
@@ -224,9 +304,9 @@ def build_napari_layer_data(
         resample_to_axis_aligned_world_grid,
         sort_coords_for_plot,
     )
-    from confusius.validation import ensure_voxeldata
+    from confusius.validation import canonicalize_voxeldata
 
-    data = ensure_voxeldata(data)
+    data = canonicalize_voxeldata(data)
     resolved_layer_type = layer_type
     if resolved_layer_type == "auto":
         resolved_layer_type = infer_layer_type(data.dtype)
@@ -289,6 +369,11 @@ def build_napari_layer_data(
             # Keep label conversion lazy for Dask-backed data.
             if not np.issubdtype(display_data.dtype, np.integer):
                 display_data = display_data.astype(np.int32)
+            else:
+                # napari paints into the layer data in place. Sharing that buffer
+                # with `metadata["xarray"]` hid edits from the writers, which
+                # compare the two to detect them.
+                display_data = display_data.copy()
             colormap = build_direct_label_colormap(display_data)
             if colormap is not None:
                 kwargs["colormap"] = colormap

@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, cast
 
 import napari
 from napari.utils.notifications import show_info
-from qtpy.QtCore import QTimer
 from qtpy.QtWidgets import QApplication, QProgressDialog
 
 from confusius.datasets import (
@@ -201,7 +200,7 @@ _SAMPLE_SPECS = {
         initial_status="Checking sample cache...",
         files_resolver=_resolve_rat_registration_pair,
         gamma=0.4,
-        affine_key="world_to_qform",
+        affine_key="qform",
     ),
 }
 """Registered napari sample definitions."""
@@ -250,7 +249,7 @@ def _load_sample_dataarray(path: Path, affine_key: str | None) -> xr.DataArray:
     path : pathlib.Path
         Path to the sample file.
     affine_key : str, optional
-        Key in `da.attrs["affines"]` to apply after loading. If not provided,
+        Key in `da.vd.transforms` to apply after loading. If not provided,
         the DataArray is returned in its default loaded coordinate frame.
 
     Returns
@@ -260,7 +259,7 @@ def _load_sample_dataarray(path: Path, affine_key: str | None) -> xr.DataArray:
     """
     da = load(path).compute()
     if affine_key is not None:
-        da = da.fusi.affine.apply(affine_key)
+        da = da.vd.set_world_space(affine_key)
     return da
 
 
@@ -299,31 +298,6 @@ def _dataarray_to_layer_data(
     if layer_kwargs is not None:
         kwargs.update(layer_kwargs)
     return data, kwargs, layer_type
-
-
-def _apply_sample_axis_labels(
-    viewer: napari.Viewer, axis_labels: tuple[str, ...]
-) -> None:
-    """Right-align sample axis labels onto the viewer dimension sliders.
-
-    napari does not copy a layer's `axis_labels` onto `viewer.dims` for the
-    sample/reader path, so the sliders would otherwise keep the default
-    `-N ... -1` labels. Called after napari has added the sample layers, so
-    `viewer.dims.ndim` already accounts for them; the labels are applied to the
-    trailing axes to preserve any leading labels from higher-dimensional layers.
-
-    Parameters
-    ----------
-    viewer : napari.Viewer
-        Viewer whose dimension labels should be updated.
-    axis_labels : tuple[str, ...]
-        Axis labels of the highest-dimensional sample layer.
-    """
-    current = list(viewer.dims.axis_labels)
-    count = len(axis_labels)
-    if count <= len(current):
-        current[-count:] = axis_labels
-        viewer.dims.axis_labels = tuple(current)
 
 
 def _open_sample(sample_key: str) -> list[FullLayerData]:
@@ -382,15 +356,6 @@ def _open_sample(sample_key: str) -> list[FullLayerData]:
                     layer_kwargs=sample_file.layer_kwargs,
                 )
             )
-        # napari adds the returned layers after this command returns, so defer the
-        # dims-label update to the next event-loop iteration when ndim is settled.
-        # Viewer ndim matches the highest-dimensional layer; reuse its axis labels.
-        if viewer is not None and layers:
-            target = viewer
-            axis_labels = tuple(
-                max((kwargs["axis_labels"] for _, kwargs, _ in layers), key=len)
-            )
-            QTimer.singleShot(0, lambda: _apply_sample_axis_labels(target, axis_labels))
         return layers
     except SampleDownloadCancelledError:
         show_info("Sample download cancelled.")

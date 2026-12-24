@@ -704,7 +704,7 @@ def load_transform(panel: RegistrationPanel) -> None:
         panel,
         "Load transform",
         start,
-        "Transform files (*.json *.nii *.nii.gz *.zarr)",
+        "Transform files (*.json *.nii *.nii.gz)",
     )
     if not path_str:
         return
@@ -914,7 +914,7 @@ def on_apply_transform_finished(
     # result.
     grid_units = payload["output_grid"]["units"]
     if grid_units and grid_units[0] is not None:
-        registered = registered.fusi.affine.set_units(grid_units[0])
+        registered = registered.vd.set_world_units(grid_units[0])
 
     name = panel._make_unique_layer_name(
         f"{payload['moving_layer_name']} → {payload['target_layer_name']}"

@@ -96,14 +96,14 @@ directional = cf.create_voxeldata(
     k=iq.k,
     j=iq.j,
     i=iq.i,
-    voxel_to_world=iq.fusi.affine.voxel_to_world,
-    units=iq.z.attrs["units"],
+    voxel_to_world=iq.vd.voxel_to_world,
+    units=iq.vd.world_units,
     name="directional_power_doppler",
     attrs={"units": "a.u."},
 )
 ```
 
-`directional` is lazy VoxelData with dimensions `(direction, time, k, j, i)`; select
+`directional` is lazy VoxelData with dimensions `(time, direction, k, j, i)`; select
 either map with `.sel(direction="positive")` or `.sel(direction="negative")`. Power has
 squared IQ units, conventionally labeled arbitrary units here.
 

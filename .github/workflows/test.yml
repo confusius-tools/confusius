@@ -7,9 +7,19 @@ on:
     branches: [main]
   workflow_dispatch:
   workflow_call:
+    secrets:
+      CODECOV_TOKEN:
+        required: false
 
 permissions:
   contents: read
+
+# A new push to a pull request cancels the run of its previous push. Runs on `main`
+# and runs called by the publish workflow each get their own group, so they are never
+# cancelled.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -46,3 +56,28 @@ jobs:
           files: ./coverage.xml
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
+
+  # `uv.lock` only covers recent versions. This job tests the oldest direct dependencies
+  # that `pyproject.toml` allows, on the oldest supported Python.
+  test-minimum:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup headless display
+        uses: pyvista/setup-headless-display-action@v5
+        with:
+          qt: true
+          install-mesa3d-offscreen: true
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install minimum dependencies
+        run: uv sync --all-extras --resolution lowest-direct
+
+      # Without `--no-sync`, `uv run` would reinstall the newest versions.
+      - name: Run pytest
+        run: uv run --no-sync pytest tests/ --mpl

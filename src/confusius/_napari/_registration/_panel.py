@@ -76,6 +76,7 @@ from confusius._napari._registration._panel_transforms import (
 )
 from confusius._napari._registration._panel_utils import (
     ScientificDoubleSpinBox,
+    _get_mask_dataarray,
     _get_source_dataarray,
     _is_registration_source_layer,
     _parse_comma_separated_ints,
@@ -90,6 +91,7 @@ from confusius._napari._registration._transform_payloads import (
     OutputGridPayload,
     TransformPayload,
 )
+from confusius._utils.napari import get_napari_layer_geometry
 from confusius.registration import register_volume, register_volumewise
 
 if TYPE_CHECKING:
@@ -476,15 +478,15 @@ class RegistrationPanel(QWidget):
         self._mode_group = QButtonGroup(self)
         mode_row = QHBoxLayout()
         mode_row.setContentsMargins(0, 0, 0, 0)
-        self._single_volume_radio = QRadioButton("Between scans")
-        self._time_series_radio = QRadioButton("Within-scan")
+        self._single_volume_radio = QRadioButton("Align layers")
+        self._time_series_radio = QRadioButton("Correct motion")
         self._single_volume_radio.setChecked(True)
         self._mode_group.addButton(self._single_volume_radio)
         self._mode_group.addButton(self._time_series_radio)
         mode_row.addWidget(
             self._make_form_label(
                 "Mode",
-                tooltip="Registration workflow. Use 'Between scans' for moving/fixed registration and 'Within-scan' for frame-to-reference motion correction.",
+                tooltip="Registration workflow. Use 'Align layers' to register a moving layer onto a fixed layer (register_volume) and 'Correct motion' to register every frame of a time series to a reference (register_volumewise).",
             )
         )
         mode_row.addWidget(self._single_volume_radio)
@@ -518,7 +520,7 @@ class RegistrationPanel(QWidget):
         self._reference_time_spin.setMinimum(0)
         self._reference_time_spin.setMaximumWidth(64)
         self._reference_time_radio.setToolTip(
-            "Time index of the moving layer used as the registration target for within-scan motion correction."
+            "Time index of the moving layer used as the registration target for motion correction."
         )
         operation_layout.addRow(self._reference_time_radio, self._reference_time_spin)
 
@@ -663,7 +665,7 @@ class RegistrationPanel(QWidget):
         params_layout.addRow(
             self._make_form_label(
                 "Transform",
-                tooltip="Transform model optimized during registration: translation, rigid, affine, or bspline for between-scan registration.",
+                tooltip="Transform model optimized during registration: translation, rigid, affine, or bspline when aligning layers.",
             ),
             self._transform_combo,
         )
@@ -728,7 +730,7 @@ class RegistrationPanel(QWidget):
         params_layout.addRow(self._fixed_scale_label, self._fixed_scale_combo)
 
         self._scale_combo = self._make_scale_combo(
-            "Intensity scaling applied to the moving layer (within-scan: to every frame, and to the reference unless a separate fixed scaling applies), only by the registration optimizer; result layers keep original intensities."
+            "Intensity scaling applied to the moving layer (when correcting motion: to every frame, and to the reference unless a separate fixed scaling applies), only by the registration optimizer; result layers keep original intensities."
         )
         self._scale_label = self._make_form_label(
             "Moving intensity scaling", tooltip=self._scale_combo.toolTip()
@@ -964,20 +966,20 @@ class RegistrationPanel(QWidget):
 
         self._keep_diagnostics_check = QCheckBox("Keep full traces")
         self._keep_diagnostics_check.setToolTip(
-            "Whether to keep the full per-frame optimizer traces for within-scan registration."
+            "Whether to keep the full per-frame optimizer traces for motion correction."
         )
         self._keep_diagnostics_row = self._make_advanced_row(
             advanced_layout,
             "Diagnostics",
             self._keep_diagnostics_check,
-            tooltip="Whether to store the full per-frame optimizer traces for within-scan registration.",
+            tooltip="Whether to store the full per-frame optimizer traces for motion correction.",
         )
 
         self._n_jobs_row = self._make_advanced_row(
             advanced_layout,
             "Parallel jobs",
             self._n_jobs_spin,
-            tooltip="Number of parallel workers used for within-scan registration. -1 uses all CPUs.",
+            tooltip="Number of parallel workers used for motion correction. -1 uses all CPUs.",
         )
 
         self._sitk_threads_spin = QSpinBox()
@@ -985,13 +987,13 @@ class RegistrationPanel(QWidget):
         self._sitk_threads_spin.setMaximumWidth(56)
         self._sitk_threads_spin.setSpecialValueText("auto")
         self._sitk_threads_spin.setToolTip(
-            "Number of SimpleITK threads used for between-scan registration. -1 uses all CPUs."
+            "Number of SimpleITK threads used when aligning layers. -1 uses all CPUs."
         )
         self._sitk_threads_row = self._make_advanced_row(
             advanced_layout,
             "ITK Threads",
             self._left_aligned_widget(self._sitk_threads_spin),
-            tooltip="Number of SimpleITK threads used for between-scan registration. -1 uses all CPUs.",
+            tooltip="Number of SimpleITK threads used when aligning layers. -1 uses all CPUs.",
         )
 
         self._optimizer_weights_check = QCheckBox("Custom")
@@ -1460,10 +1462,9 @@ class RegistrationPanel(QWidget):
         source DataArray of the layer selected in `reference_combo`, so the mask
         passes coordinate validation against that layer during registration.
         `_get_source_dataarray` always returns VoxelData (a real ConfUSIus DataArray,
-        or a reconstruction that ends with `attach_voxel_to_world_index`), so scale
-        and translate are read from the `VoxelToWorldIndex` via
-        `.fusi.spacing`/`.fusi.origin` -- not from raw per-dimension coordinate
-        differences, which would silently be wrong for an oblique affine.
+        or a reconstruction that ends with `assign_index`), so scale and translate come
+        from its voxel-to-world geometry through `get_napari_layer_geometry`, like those
+        of the reference layer itself.
 
         Parameters
         ----------
@@ -1488,32 +1489,19 @@ class RegistrationPanel(QWidget):
         if not dims:
             self._set_error(f"Layer {layer.name!r} has no spatial dimensions.")
             return
-        # `.fusi.spacing` is keyed by voxel dim (k/j/i); `.fusi.origin` is keyed by
-        # world dim (z/y/x) for spatial dims, own name otherwise -- translate below
-        # to a dict keyed like `dims` (voxel/own names) either way.
-        voxel_to_world_name = dict(zip(VOXEL_DIMS, WORLD_DIMS, strict=True))
-        spacings = source.fusi.spacing
-        world_origins = source.fusi.origin
-        origins = {d: world_origins[voxel_to_world_name.get(d, d)] for d in dims}
-        # Display each voxel dim by its linked world coordinate name (matching the
-        # convention in `get_napari_layer_geometry`), not the raw k/j/i name.
-        axis_labels = tuple(voxel_to_world_name.get(d, d) for d in dims)
-        units = tuple(
-            source.coords[world_name].attrs.get("units")
-            if world_name in source.coords
-            else None
-            for world_name in axis_labels
-        )
+        # Other dimensions, such as time, don't affect the mask's grid.
+        spatial = source.isel({d: 0 for d in source.dims if d not in dims}, drop=True)
+        scale, translate, axis_labels, units, _, _ = get_napari_layer_geometry(spatial)
         kwargs: dict[str, Any] = {}
         if any(u is not None for u in units):
             kwargs["units"] = units
-        # `add_labels` exists at runtime, but napari injects it dynamically onto
-        # `ViewerModel`, so ty does not see it on `napari.Viewer`.
-        self.viewer.add_labels(  # ty: ignore[missing-attribute]
-            np.zeros(tuple(source.sizes[d] for d in dims), dtype=np.int32),
+        # napari injects `add_labels` onto `ViewerModel` as a plain function, so ty
+        # reads the first argument as `self`.
+        self.viewer.add_labels(
+            np.zeros(spatial.shape, dtype=np.int32),  # ty: ignore[invalid-argument-type]
             name=name,
-            scale=tuple(spacings[d] for d in dims),
-            translate=tuple(origins[d] for d in dims),
+            scale=scale,
+            translate=translate,
             axis_labels=axis_labels,
             **kwargs,
         )
@@ -1728,17 +1716,21 @@ class RegistrationPanel(QWidget):
 
             fixed_mask = None
             fixed_mask_layer_name = None
-            fixed_mask_layer = self._selected_layer(self._fixed_mask_combo)
-            if fixed_mask_layer is not None:
-                fixed_mask = _get_source_dataarray(fixed_mask_layer) > 0
-                fixed_mask_layer_name = fixed_mask_layer.name
-
             moving_mask = None
             moving_mask_layer_name = None
-            moving_mask_layer = self._selected_layer(self._moving_mask_combo)
-            if moving_mask_layer is not None:
-                moving_mask = _get_source_dataarray(moving_mask_layer) > 0
-                moving_mask_layer_name = moving_mask_layer.name
+            try:
+                fixed_mask_layer = self._selected_layer(self._fixed_mask_combo)
+                if fixed_mask_layer is not None:
+                    fixed_mask = _get_mask_dataarray(fixed_mask_layer, fixed)
+                    fixed_mask_layer_name = fixed_mask_layer.name
+
+                moving_mask_layer = self._selected_layer(self._moving_mask_combo)
+                if moving_mask_layer is not None:
+                    moving_mask = _get_mask_dataarray(moving_mask_layer, moving)
+                    moving_mask_layer_name = moving_mask_layer.name
+            except ValueError as exc:
+                self._set_error(str(exc))
+                return
 
             moving = _prepare_between_scan_data(moving)
             fixed = _prepare_between_scan_data(fixed)

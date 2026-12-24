@@ -5,14 +5,20 @@ import pandas as pd
 import pytest
 import scipy.special as spspecial
 import xarray as xr
+from nilearn.glm.first_level import glover_hrf as nilearn_glover_hrf
+from nilearn.glm.first_level import (
+    make_first_level_design_matrix as nilearn_make_first_level_design_matrix,
+)
+from nilearn.glm.first_level.hemodynamic_models import _gamma_difference_hrf
 from numpy.testing import assert_allclose
 
-from confusius.glm._design import make_first_level_design_matrix
-from confusius.glm._hrf_models import (
+from confusius.glm import (
     claron2021_hrf,
+    gamma_difference_hrf,
     gamma_hrf,
     glover_hrf,
     inverse_gamma_hrf,
+    make_first_level_design_matrix,
     spm_hrf,
     verhoef2025_hrf,
 )
@@ -122,34 +128,51 @@ def basic_events():
 class TestHRF:
     """Tests for HRF functions."""
 
-    def test_glover_hrf_normalized(self):
-        """Glover HRF is normalized to unit mass."""
-        hrf = glover_hrf(0.1)
-
-        assert hrf.sum() == pytest.approx(1.0, abs=1e-6)
-        assert 0.0 < hrf.max() < 1.0
+    @pytest.mark.parametrize("dt", [0.1, 2.0])
+    @pytest.mark.parametrize(
+        ("hrf", "reference"),
+        [
+            (glover_hrf, nilearn_glover_hrf),
+            # nilearn's `spm_hrf` rounds SPM's undershoot ratio of 1/6 to 0.167.
+            (
+                spm_hrf,
+                lambda dt, **kwargs: _gamma_difference_hrf(dt, ratio=1 / 6, **kwargs),
+            ),
+            (
+                lambda dt, **kwargs: gamma_difference_hrf(
+                    dt,
+                    delay=5.0,
+                    undershoot=14.0,
+                    dispersion=0.8,
+                    undershoot_dispersion=1.2,
+                    ratio=0.3,
+                    **kwargs,
+                ),
+                lambda dt, **kwargs: _gamma_difference_hrf(
+                    dt,
+                    delay=5.0,
+                    undershoot=14.0,
+                    dispersion=0.8,
+                    u_dispersion=1.2,
+                    ratio=0.3,
+                    **kwargs,
+                ),
+            ),
+        ],
+        ids=["glover", "spm", "gamma_difference"],
+    )
+    def test_gamma_difference_hrfs_match_nilearn(self, hrf, reference, dt):
+        """Double-gamma HRFs match nilearn's, including a shifted, shortened kernel."""
+        assert_allclose(hrf(dt), reference(dt))
+        assert_allclose(
+            hrf(dt, oversampling=10, time_length=20.0, onset=0.3),
+            reference(dt, oversampling=10, time_length=20.0, onset=0.3),
+        )
 
     def test_glover_hrf_invalid_oversampling(self):
         """Oversampling must be positive."""
         with pytest.raises(ValueError, match="oversampling"):
             glover_hrf(0.1, oversampling=0)
-
-    def test_spm_hrf_normalized(self):
-        """SPM HRF is normalized to unit mass."""
-        hrf = spm_hrf(0.1)
-
-        assert hrf.sum() == pytest.approx(1.0, abs=1e-6)
-        assert 0.0 < hrf.max() < 1.0
-
-    def test_glover_spm_similar(self):
-        """Glover and SPM HRFs are similar."""
-        dt = 0.1
-        glover = glover_hrf(dt)
-        spm = spm_hrf(dt)
-
-        # Should be highly correlated
-        correlation = np.corrcoef(glover, spm)[0, 1]
-        assert correlation > 0.95
 
     def test_inverse_gamma_hrf_matches_reference(self):
         """Inverse-gamma HRF matches the explicit reference equation."""
@@ -255,16 +278,56 @@ class TestHRF:
 class TestDesignMatrix:
     """Tests for design matrix creation."""
 
-    def test_design_matrix_columns_and_index(self, frame_times, basic_events):
-        """Design matrix exposes one column per trial type plus drift, and its
-        index matches the input frame times."""
-        design = make_first_level_design_matrix(
-            frame_times, basic_events, hrf_model="glover"
-        )
+    @pytest.mark.parametrize(
+        ("kwargs", "nilearn_kwargs"),
+        [
+            (
+                {"hrf_model": "glover", "drift_model": "cosine", "low_cutoff": 0.06},
+                {"hrf_model": "glover", "drift_model": "cosine", "high_pass": 0.06},
+            ),
+            (
+                {"hrf_model": "spm", "drift_model": "polynomial", "drift_order": 3},
+                {"hrf_model": spm_hrf, "drift_model": "polynomial", "drift_order": 3},
+            ),
+            (
+                {"hrf_model": "claron2021", "drift_model": None},
+                {"hrf_model": claron2021_hrf, "drift_model": None},
+            ),
+            (
+                {"hrf_model": "fir", "fir_delays": [0, 1, 2], "drift_model": None},
+                {"hrf_model": "fir", "fir_delays": [0, 1, 2], "drift_model": None},
+            ),
+            (
+                {"hrf_model": None, "drift_model": None},
+                {"hrf_model": None, "drift_model": None},
+            ),
+        ],
+        ids=["glover-cosine", "spm-polynomial", "claron2021", "fir", "boxcar"],
+    )
+    def test_design_matrix_matches_nilearn(
+        self, frame_times, basic_events, kwargs, nilearn_kwargs
+    ):
+        """Regressors, drifts and the frame-time index match nilearn's design.
 
-        assert "stim" in design.columns
-        assert "control" in design.columns
-        assert design.shape[0] == len(frame_times)
+        HRFs nilearn does not name are passed to it as callables (it suffixes the
+        condition names with the callable's name), and nilearn names every drift
+        regressor `drift_<k>`.
+        """
+        events = basic_events.assign(modulation=[1.0, 0.5, 2.0])
+        design = make_first_level_design_matrix(frame_times, events, **kwargs)
+        hrf_model = nilearn_kwargs["hrf_model"]
+        suffix = f"_{hrf_model.__name__}" if callable(hrf_model) else ""
+        expected = nilearn_make_first_level_design_matrix(
+            frame_times, events, **nilearn_kwargs
+        ).rename(columns=lambda name: name.removesuffix(suffix))
+
+        design = design.rename(
+            columns=lambda name: name.replace("poly_", "drift_").replace(
+                "cosine_", "drift_"
+            )
+        )
+        assert sorted(design.columns) == sorted(expected.columns)
+        assert_allclose(design.to_numpy(), expected[design.columns].to_numpy())
         assert_allclose(design.index.to_numpy(dtype=float), frame_times)
 
     def test_design_matrix_no_events(self, frame_times):
@@ -409,64 +472,6 @@ class TestDesignMatrix:
         )
         assert_allclose(design["confound_1"].to_numpy(), values[:, 1])
 
-    def test_design_matrix_fir_delays_are_time_shifted(self, frame_times, basic_events):
-        """FIR regressors with delays 0, 1, 2 are exact one-sample shifts of each
-        other (the FIR basis is meant to capture lagged responses)."""
-        design = make_first_level_design_matrix(
-            frame_times,
-            basic_events,
-            hrf_model="fir",
-            fir_delays=[0, 1, 2],
-            drift_model=None,
-        )
-
-        d0 = design["stim_delay_0"].to_numpy()
-        d1 = design["stim_delay_1"].to_numpy()
-        d2 = design["stim_delay_2"].to_numpy()
-
-        # Each delay column is the previous one shifted forward by one frame.
-        assert_allclose(d1[1:], d0[:-1], atol=1e-12)
-        assert_allclose(d2[1:], d1[:-1], atol=1e-12)
-
-    def test_design_matrix_no_drift(self, frame_times, basic_events):
-        """`drift_model=None` keeps only condition columns plus the constant."""
-        design = make_first_level_design_matrix(
-            frame_times, basic_events, drift_model=None
-        )
-
-        assert set(design.columns) == {"stim", "control", "constant"}
-
-    def test_design_matrix_polynomial_drift(self, frame_times, basic_events):
-        """Polynomial drift adds `drift_order` columns plus the constant. After
-        orthogonalization the constant column is unit-valued by construction."""
-        design = make_first_level_design_matrix(
-            frame_times,
-            basic_events,
-            drift_model="polynomial",
-            drift_order=2,
-        )
-
-        poly_cols = [c for c in design.columns if c.startswith("poly_")]
-        assert poly_cols == ["poly_1", "poly_2"]
-        assert_allclose(design["constant"].to_numpy(), np.ones(len(frame_times)))
-
-    def test_design_matrix_cosine_drift_orthogonal(self, frame_times, basic_events):
-        """Cosine drift regressors emitted by the design matrix are orthogonal,
-        which is the property that makes them safe to use as a high-pass basis."""
-        design = make_first_level_design_matrix(
-            frame_times,
-            basic_events,
-            drift_model="cosine",
-            low_cutoff=0.05,
-        )
-        cosine_cols = [c for c in design.columns if c.startswith("cosine")]
-        assert len(cosine_cols) >= 2  # the test only makes sense with >1 column.
-
-        cosines = design[cosine_cols].to_numpy()
-        gram = cosines.T @ cosines
-        off_diagonal = gram - np.diag(np.diagonal(gram))
-        assert np.all(np.abs(off_diagonal) < 1e-10)
-
     def test_design_matrix_default_trial_type(self, frame_times):
         """Events without `trial_type` default to a 'event' label and warn."""
         events = pd.DataFrame(
@@ -501,17 +506,6 @@ class TestDesignMatrix:
         )
 
         assert_allclose(design["stim"].to_numpy(), reference["stim"].to_numpy())
-
-    def test_design_matrix_hrf_none_is_boxcar(self, frame_times, basic_events):
-        """`hrf_model=None` returns boxcar regressors with values in {0, 1}."""
-        design = make_first_level_design_matrix(
-            frame_times, basic_events, hrf_model=None, drift_model=None
-        )
-
-        assert set(np.unique(design["stim"])).issubset({0, 1})
-        # Two stim events of duration 2.0 at dt=0.1 should each activate ~20
-        # frames → ~40 active frames total.
-        assert design["stim"].sum() == pytest.approx(40.0, abs=1.0)
 
 
 # -----------------------------------------------------------------------------

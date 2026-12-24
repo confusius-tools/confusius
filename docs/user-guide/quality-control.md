@@ -16,7 +16,6 @@ ConfUSIus provides three QC metrics, divided into two categories:
 | Coefficient of variation | [`compute_cv`][confusius.qc.compute_cv] | Spatial | Mapping temporal variability |
 | Temporal SNR | [`compute_tsnr`][confusius.qc.compute_tsnr] | Spatial | — see note below |
 
-
 ??? example "Example dataset setup (Landemard *et al.*, 2026)"
     The figures on this page are generated using the Landemard *et al.* (2026)
     dataset[^landemard2026] obtained with
@@ -67,7 +66,7 @@ ConfUSIus provides three QC metrics, divided into two categories:
     with np.load(region_matches_path, allow_pickle=True) as region_matches:
         region_map = region_matches[session]
     brain_mask = pwd.isel(time=0, drop=True).copy(data=(region_map != 0)[None])
-    signals = pwd.fusi.extract.with_mask(brain_mask)
+    signals = pwd.vd.extract_with_mask(brain_mask)
     ```
 
 ## DVARS
@@ -327,14 +326,6 @@ variability.
 
     ![tSNR spatial map](../images/qc/qc-tsnr-light.png#only-light)
     ![tSNR spatial map](../images/qc/qc-tsnr-dark.png#only-dark)
-
-## Next Steps
-
-After quality control, you're ready to move on to:
-
-1. **[Registration](registration.md)**: Correct for motion and align acquisitions to an
-   anatomical template.
-2. **[Signal Processing](signal.md)**: Extract regional signals and apply denoising.
 
 ## API Reference
 
