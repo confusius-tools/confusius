@@ -453,7 +453,6 @@ def test_plot_wrappers_forward_calls(
         "fg_color": "black",
         "figure": "fig",
         "axes": "axes",
-        "resample_interpolation": "linear",
         "resample_fill_value": 2,
         "zorder": 3,
     }

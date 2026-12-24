@@ -2425,7 +2425,6 @@ class VolumePlotter:
         slice_coords: list[Hashable] | None = None,
         fontsize: float | None = None,
         roi_labels: dict[int, str] | None = None,
-        resample_interpolation: Literal["linear", "nearest", "bspline"] = "nearest",
         resample_fill_value: float = 0,
         **kwargs,
     ) -> "VolumePlotter":
@@ -2480,16 +2479,11 @@ class VolumePlotter:
             voxel shows `<data_name>=<id> (<roi_name>)` in the matplotlib status bar. The
             cursor samples the underlying label map directly, so hovering inside
             a closed contour is sufficient — there is no need to be on the line.
-        resample_interpolation : {"linear", "nearest", "bspline"}, default: "nearest"
-            Interpolation method used when resampling an oblique (non-axis-aligned)
-            `mask` onto the axis-aligned world grid for display. Defaults to
-            `"nearest"` because label data is a set of distinct regions:
-            `"linear"` / `"bspline"` would fabricate boundary values matching no
-            real label, and `"auto"` would pick `"linear"` for a float-typed mask.
         resample_fill_value : float, default: 0
             Value assigned to voxels outside `mask`'s field of view after resampling
-            oblique data. Defaults to `0`, the background value in both accepted
-            mask formats, so the out-of-FOV band never becomes a label of its own.
+            oblique data, always with nearest-neighbour interpolation to keep labels
+            distinct. Defaults to `0`, the background value in both accepted mask
+            formats, so the out-of-FOV band never becomes a label of its own.
             Must be representable in `mask`'s dtype (see
             [`resample_volume`][confusius.registration.resample_volume]).
         **kwargs
@@ -2563,7 +2557,6 @@ class VolumePlotter:
                     slice_coords=slice_coords,
                     fontsize=fontsize,
                     roi_labels=resolved_roi_labels or None,
-                    resample_interpolation=resample_interpolation,
                     resample_fill_value=resample_fill_value,
                     **kwargs,
                 )
@@ -2572,15 +2565,13 @@ class VolumePlotter:
         # `_prepare_slice_inputs` handles a mask exactly like `add_volume`'s data --
         # it can carry the same extra facet dim as `self.slice_mode` (e.g.
         # "region"), and must land on the same native-vs-world dims as the data it
-        # overlays. The resample settings are the call's own, never the plotter's:
-        # masks default to `"nearest"` (blending distinct labels fabricates boundary
-        # values) and `fill_value=0` (background in both mask formats; any other
+        # overlays. Always `"nearest"`, even for float masks: blending distinct labels
+        # fabricates boundary values, and each would be outlined as its own region.
+        # `fill_value` defaults to 0 (background in both mask formats; any other
         # value would become a label outlining the field of view, and NaN is
         # rejected for integer masks).
         mask, slice_spacing = self._prepare_slice_inputs(
-            mask,
-            interpolation=resample_interpolation,
-            fill_value=resample_fill_value,
+            mask, interpolation="nearest", fill_value=resample_fill_value
         )
 
         unique_labels = sorted(
@@ -2616,12 +2607,11 @@ class VolumePlotter:
         if slice_coords is None:
             slice_coords = _default_slice_coords(mask, self.slice_mode)
 
-        # Same per-call settings for the per-panel world resample.
         slices, actual_coords, dim_row, dim_col = self._extract_display_slices(
             mask,
             slice_coords,
             slice_spacing=slice_spacing,
-            interpolation=resample_interpolation,
+            interpolation="nearest",
             fill_value=resample_fill_value,
         )
         n_slices = len(slices)
@@ -2812,7 +2802,6 @@ def plot_contours(
     figure: "Figure | None" = None,
     axes: "npt.NDArray[Any] | Axes | None" = None,
     roi_labels: dict[int, str] | None = None,
-    resample_interpolation: Literal["linear", "nearest", "bspline"] = "nearest",
     resample_fill_value: float = 0,
     **kwargs,
 ) -> VolumePlotter:
@@ -2881,16 +2870,11 @@ def plot_contours(
         Mapping from integer label to display name. When provided (or when
         `mask.attrs["roi_labels"]` is populated), hovering the cursor over a
         voxel shows `<data_name>=<id> (<roi_name>)` in the matplotlib status bar.
-    resample_interpolation : {"linear", "nearest", "bspline"}, default: "nearest"
-        Interpolation method used when resampling an oblique (non-axis-aligned)
-        `mask` onto the axis-aligned world grid for display. Defaults to
-        `"nearest"` because label data is a set of distinct regions:
-        `"linear"` / `"bspline"` would fabricate boundary values matching no
-        real label, and `"auto"` would pick `"linear"` for a float-typed mask.
     resample_fill_value : float, default: 0
         Value assigned to voxels outside `mask`'s field of view after resampling
-        oblique data. Defaults to `0`, the background value in both accepted
-        mask formats, so the out-of-FOV band never becomes a label of its own.
+        oblique data, always with nearest-neighbour interpolation to keep labels
+        distinct. Defaults to `0`, the background value in both accepted mask
+        formats, so the out-of-FOV band never becomes a label of its own.
         Must be representable in `mask`'s dtype (see
         [`resample_volume`][confusius.registration.resample_volume]).
     **kwargs
@@ -2956,7 +2940,6 @@ def plot_contours(
         slice_coords=slice_coords,
         fontsize=fontsize,
         roi_labels=roi_labels,
-        resample_interpolation=resample_interpolation,
         resample_fill_value=resample_fill_value,
         **kwargs,
     )

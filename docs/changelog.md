@@ -18,9 +18,10 @@ Current development version for the next ConfUSIus release.
     - [`VolumePlotter`][confusius.plotting.VolumePlotter] no longer accepts
       `resample_interpolation` and `resample_fill_value`. Pass them to
       [`add_volume`][confusius.plotting.VolumePlotter.add_volume],
-      [`add_stat_map`][confusius.plotting.VolumePlotter.add_stat_map],
-      [`add_composite`][confusius.plotting.VolumePlotter.add_composite], or
-      [`add_contours`][confusius.plotting.VolumePlotter.add_contours] instead.
+      [`add_stat_map`][confusius.plotting.VolumePlotter.add_stat_map], or
+      [`add_composite`][confusius.plotting.VolumePlotter.add_composite] instead.
+      [`add_contours`][confusius.plotting.VolumePlotter.add_contours] accepts only
+      `resample_fill_value`, since it always resamples with `"nearest"`.
     - The settings given to [`plot_volume`][confusius.plotting.plot_volume],
       [`plot_stat_map`][confusius.plotting.plot_stat_map],
       [`plot_composite`][confusius.plotting.plot_composite], or
