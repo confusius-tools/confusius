@@ -348,7 +348,7 @@ class TestAddCompositeAutoInterpolation:
         look like misalignment.
         """
         values = np.zeros((1, 12, 12), dtype=np.int32)
-        values[0, 4:8, 4:8] = 10_000  # Large, so that integer rounding is negligible.
+        values[0, 4:8, 4:8] = 1  # Blended values must not be cut back to integers.
         data = create_voxeldata(
             values, dims=("k", "j", "i"), voxel_to_world=np.eye(4)
         ).vd.rotate(20, "z")
@@ -357,7 +357,31 @@ class TestAddCompositeAutoInterpolation:
 
         rgb = np.asarray(_axes(plotter)[0, 0].collections[0].get_array())
         assert rgb[..., 0].max() == 1
-        npt.assert_allclose(rgb[..., 0], rgb[..., 1], atol=1e-3)
+        npt.assert_allclose(rgb[..., 0], rgb[..., 1], atol=1e-12)
+
+    @pytest.mark.parametrize("normalize_strategy", ["per_volume", "shared"])
+    def test_pose_fill_value_is_normalized(self, matplotlib_pyplot, normalize_strategy):
+        """`resample_fill_value` is in data units, so filling with the minimum is black."""
+        values = np.linspace(10, 11, 144).reshape(1, 1, 12, 12)
+        data = create_voxeldata(
+            values,
+            dims=("pose", "k", "j", "i"),
+            pose=[0],
+            voxel_to_world=np.eye(4)[None],
+        ).vd.rotate(20, "z")
+
+        plotter = plot_composite(
+            data,
+            data,
+            resample=False,
+            slice_mode="pose",
+            normalize_strategy=normalize_strategy,
+            resample_fill_value=10,
+        )
+
+        rgb = np.asarray(_axes(plotter)[0, 0].collections[0].get_array())
+        npt.assert_array_equal(rgb[0, 0], 0)  # Corner outside the field of view.
+        assert 0.9 < rgb.max() <= 1
 
 
 class TestAddCompositeValidation:

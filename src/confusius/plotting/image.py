@@ -18,6 +18,7 @@ from confusius._utils.mask import select_masked_features
 from confusius._utils.plotting import (
     blend_red_cyan,
     coerce_complex_to_magnitude,
+    compute_finite_bounds,
     compute_oblique_axis_aligned_grid_geometry,
     qr_axis_spacing,
     resample_to_axis_aligned_world_grid,
@@ -2219,10 +2220,8 @@ class VolumePlotter:
                 f"Expected 'per_volume', 'per_slice', or 'shared'."
             )
 
-        # Resolve `"auto"` once, from the input dtypes. Left to each resample, it would
-        # pick `"linear"` for the panels of integer volumes, which are normalized to
-        # float first, and different methods for volumes of different dtypes, whose
-        # edges would then show false red/cyan fringes.
+        # Resolve `"auto"` for both volumes together: resampling volumes of different
+        # dtypes with different methods would add false red/cyan fringes at edges.
         if resample_interpolation == "auto":
             both_integer = all(
                 np.issubdtype(data.dtype, np.integer) for data in (data1, data2)
@@ -2238,6 +2237,16 @@ class VolumePlotter:
             # only data1's k/j/i grid, regardless of any time dimension it carries.
             data2 = resample_like(data2, data1, np.eye(len(VOXEL_DIMS) + 1), **_kw)
             data2.name = data2_name
+
+        # Resampling keeps the dtype, so blended values of an integer volume would be
+        # truncated, again adding fringes against a float volume.
+        if resample_interpolation != "nearest":
+            data1, data2 = (
+                data.astype(float)
+                if np.issubdtype(data.dtype, np.integer) and not data.vd.is_axis_aligned
+                else data
+                for data in (data1, data2)
+            )
 
         # data1 is the reference: data2 is either resampled onto data1's exact
         # grid above (resample=True) or validated coordinate-identical to it below
@@ -2282,45 +2291,15 @@ class VolumePlotter:
         if slice_coords is None:
             slice_coords = _default_slice_coords(data1, self.slice_mode)
 
-        input_slices1, _ = _extract_slices(
-            data1, self.slice_mode, slice_coords, slice_spacing=slice_spacing
-        )
-        input_slices2, _ = _extract_slices(
-            data2, self.slice_mode, slice_coords, slice_spacing=slice_spacing
-        )
-        input_slices1 = self._resample_pose_slices_to_world_grid(
-            input_slices1,
-            interpolation=resample_interpolation,
-            fill_value=resample_fill_value,
-        )
-        input_slices2 = self._resample_pose_slices_to_world_grid(
-            input_slices2,
-            interpolation=resample_interpolation,
-            fill_value=resample_fill_value,
-        )
-
+        # Bounds come from the whole volumes, but scaling waits until the slices are
+        # resampled, so that `resample_fill_value` is scaled like the data. Without
+        # bounds, each slice is scaled to its own range.
+        bounds1 = bounds2 = None
         if normalize_strategy == "per_volume":
-            data1 = data1.copy(data=scale_min_max(data1.values.astype(float)))
-            data2 = data2.copy(data=scale_min_max(data2.values.astype(float)))
+            bounds1 = compute_finite_bounds(data1.values)
+            bounds2 = compute_finite_bounds(data2.values)
         elif normalize_strategy == "shared":
-            arr1 = data1.values.astype(float)
-            arr2 = data2.values.astype(float)
-            finite = np.concatenate([arr1[np.isfinite(arr1)], arr2[np.isfinite(arr2)]])
-            if finite.size == 0:
-                raise ValueError(
-                    "Cannot normalize data1/data2 with 'shared' strategy: no finite "
-                    "values found in either array."
-                )
-            lo = float(finite.min())
-            hi = float(finite.max())
-            if hi == lo:
-                arr1 = np.zeros_like(arr1)
-                arr2 = np.zeros_like(arr2)
-            else:
-                arr1 = np.clip((arr1 - lo) / (hi - lo), 0.0, 1.0)
-                arr2 = np.clip((arr2 - lo) / (hi - lo), 0.0, 1.0)
-            data1 = data1.copy(data=arr1)
-            data2 = data2.copy(data=arr2)
+            bounds1 = bounds2 = compute_finite_bounds(data1.values, data2.values)
 
         slices1, actual_coords, dim_row, dim_col = self._extract_display_slices(
             data1,
@@ -2329,16 +2308,13 @@ class VolumePlotter:
             interpolation=resample_interpolation,
             fill_value=resample_fill_value,
         )
-        slices2 = self._resample_pose_slices_to_world_grid(
-            _extract_slices(
-                data2, self.slice_mode, slice_coords, slice_spacing=slice_spacing
-            )[0],
+        slices2, *_ = self._extract_display_slices(
+            data2,
+            slice_coords,
+            slice_spacing=slice_spacing,
             interpolation=resample_interpolation,
             fill_value=resample_fill_value,
         )
-        slices2 = [s.transpose(dim_row, dim_col) for s in slices2]
-        input_slices1 = [s.transpose(dim_row, dim_col) for s in input_slices1]
-        input_slices2 = [s.transpose(dim_row, dim_col) for s in input_slices2]
         n_slices = len(slices1)
 
         plot_indices = self._resolve_axes_layout(
@@ -2364,12 +2340,10 @@ class VolumePlotter:
             slice1 = slices1[slice_idx]
             slice2 = slices2[slice_idx]
 
-            arr1 = slice1.values.astype(float)
-            arr2 = slice2.values.astype(float)
-            if normalize_strategy == "per_slice":
-                arr1 = scale_min_max(arr1)
-                arr2 = scale_min_max(arr2)
-            rgb = blend_red_cyan(arr1, arr2)
+            rgb = blend_red_cyan(
+                scale_min_max(slice1.values, bounds1),
+                scale_min_max(slice2.values, bounds2),
+            )
 
             x_edges, y_edges, hover_x, hover_y = _slice_edges_and_centers(
                 slice1, dim_row, dim_col
@@ -2377,14 +2351,12 @@ class VolumePlotter:
 
             ax.pcolormesh(x_edges, y_edges, rgb, alpha=alpha)
             self._attach_or_update_hover_manager({})
-            for i, (data, input_slices) in enumerate(
-                zip((data1, data2), (input_slices1, input_slices2))
-            ):
+            for i, (data, slice_da) in enumerate(((data1, slice1), (data2, slice2))):
                 self._hover_manager.register_data_to_axis(
                     ax,
                     hover_x,
                     hover_y,
-                    input_slices[slice_idx].values,
+                    slice_da.values,
                     role="volume",
                     name=str(data.name) if data.name is not None else f"data{i + 1}",
                     units=data.attrs.get("units"),

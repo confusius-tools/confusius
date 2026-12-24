@@ -42,6 +42,10 @@ Current development version for the next ConfUSIus release.
   `resample_fill_value=np.nan`, and no longer outlines the field of view when that
   fill value is a non-zero number
   ([#497](https://github.com/confusius-tools/confusius/pull/497)).
+- [`plot_composite`][confusius.plotting.plot_composite] no longer shows red/cyan
+  fringes between an integer and a float copy of the same oblique volume, and scales
+  `resample_fill_value` like the data in `slice_mode="pose"` panels
+  ([#497](https://github.com/confusius-tools/confusius/pull/497)).
 
 ## 0.11.1
 
