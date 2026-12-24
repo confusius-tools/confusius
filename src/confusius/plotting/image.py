@@ -2180,11 +2180,10 @@ class VolumePlotter:
         resample_interpolation : {"auto", "linear", "nearest", "bspline"}, default: "auto"
             Interpolation method used when resampling oblique (non-axis-aligned)
             voxel-to-world `data1` and `data2` onto an axis-aligned world grid for
-            display. `"auto"` picks `"nearest"` for integer dtype and `"linear"`
-            otherwise (see
-            [`resample_volume`][confusius.registration.resample_volume]). Distinct
-            from `resample` / `resample_kwargs`, which align `data2` onto `data1`'s
-            grid before display.
+            display. `"auto"` picks `"nearest"` if both have an integer dtype and
+            `"linear"` otherwise, so both are always resampled alike. Distinct from
+            `resample` / `resample_kwargs`, which align `data2` onto `data1`'s grid
+            before display.
         resample_fill_value : float, optional
             Value assigned to voxels outside `data1`'s and `data2`'s field of view
             after resampling oblique data. If not provided, defaults to each array's
@@ -2219,6 +2218,16 @@ class VolumePlotter:
                 f"Invalid normalization strategy {normalize_strategy!r}. "
                 f"Expected 'per_volume', 'per_slice', or 'shared'."
             )
+
+        # Resolve `"auto"` once, from the input dtypes. Left to each resample, it would
+        # pick `"linear"` for the panels of integer volumes, which are normalized to
+        # float first, and different methods for volumes of different dtypes, whose
+        # edges would then show false red/cyan fringes.
+        if resample_interpolation == "auto":
+            both_integer = all(
+                np.issubdtype(data.dtype, np.integer) for data in (data1, data2)
+            )
+            resample_interpolation = "nearest" if both_integer else "linear"
 
         if resample:
             from confusius.registration.resampling import resample_like
@@ -3337,10 +3346,9 @@ def plot_composite(
     resample_interpolation : {"auto", "linear", "nearest", "bspline"}, default: "auto"
         Interpolation method used when resampling oblique (non-axis-aligned)
         voxel-to-world `data1`/`data2` onto an axis-aligned world grid for display.
-        `"auto"` picks `"nearest"` for integer dtype and `"linear"` otherwise
-        (see [`resample_volume`][confusius.registration.resample_volume]).
-        Distinct from `resample` / `resample_kwargs`, which align `data2` onto
-        `data1`'s grid before display.
+        `"auto"` picks `"nearest"` if both have an integer dtype and `"linear"`
+        otherwise, so both are always resampled alike. Distinct from `resample` /
+        `resample_kwargs`, which align `data2` onto `data1`'s grid before display.
     resample_fill_value : float, optional
         Value assigned to voxels outside `data1`/`data2`'s field of view after
         display resampling. If not provided, defaults to each array's own minimum

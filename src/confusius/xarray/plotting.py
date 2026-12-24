@@ -822,10 +822,10 @@ class FUSIPlotAccessor:
         resample_interpolation : {"auto", "linear", "nearest", "bspline"}, default: "auto"
             Interpolation method used when resampling oblique (non-axis-aligned)
             voxel-to-world data onto an axis-aligned world grid for display.
-            `"auto"` picks `"nearest"` for integer dtype and `"linear"` otherwise
-            (see [`resample_volume`][confusius.registration.resample_volume]).
-            Distinct from `resample` / `resample_kwargs`, which align `other` onto
-            this DataArray's grid before display.
+            `"auto"` picks `"nearest"` if both have an integer dtype and `"linear"`
+            otherwise, so both are always resampled alike. Distinct from `resample` /
+            `resample_kwargs`, which align `other` onto this DataArray's grid before
+            display.
         resample_fill_value : float, optional
             Value assigned to voxels outside this DataArray's/`other`'s field of
             view after display resampling. If not provided, defaults to each

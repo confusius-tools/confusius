@@ -28,7 +28,8 @@ Current development version for the next ConfUSIus release.
       later `add_*` calls on the returned plotter: repeat them in each call that
       needs them.
     - `resample_interpolation` defaults to `"auto"` instead of `"linear"`, so
-      integer volumes are resampled with `"nearest"`. Contours keep `"nearest"`.
+      integer volumes are resampled with `"nearest"`. Composites use `"nearest"`
+      only if both volumes are integer.
     - [`add_contours`][confusius.plotting.VolumePlotter.add_contours] and
       [`plot_contours`][confusius.plotting.plot_contours] fill voxels outside the
       mask's field of view with `0` by default instead of the mask's minimum.
