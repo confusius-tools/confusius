@@ -316,7 +316,7 @@ def test_labels_with_another_shape_report_an_error(
     save_panel._save_btn.click()
 
     assert notifications["error"] == [
-        "labels_layer shape does not match its voxel grid."
+        "Labels layer shape does not match its voxel grid."
     ]
     assert notifications["info"] == []
     assert not path.exists()

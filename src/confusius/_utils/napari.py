@@ -443,7 +443,7 @@ def map_layer_to_source(
     from confusius.registration.resampling import resample_like
 
     if np.shape(data) != display.shape:
-        raise ValueError("labels_layer shape does not match its voxel grid.")
+        raise ValueError("Labels layer shape does not match its voxel grid.")
     layer_data = display.copy(data=data)
 
     # Positions in the sorted display of the entries of `source`. Comparing ranks rather
