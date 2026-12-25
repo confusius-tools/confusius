@@ -305,6 +305,44 @@ class TestAddCompositeNormalize:
             assert rgb.min() >= 0.0
             assert rgb.max() <= 1.0
 
+    @pytest.mark.parametrize("slice_mode", ["z", "pose"])
+    @pytest.mark.parametrize("resample_interpolation", ["linear", "bspline"])
+    def test_neg_inf_voxel_does_not_spread_when_resampled(
+        self, matplotlib_pyplot, slice_mode, resample_interpolation
+    ):
+        """One -inf voxel of an oblique volume leaves every drawn channel finite.
+
+        Interpolating a -inf voxel (zero power in dB) turns its neighbours into NaN,
+        or the whole panel with B-splines.
+        """
+        values = np.linspace(1, 100, 144).reshape(1, 1, 12, 12)
+        values[0, 0, 6, 6] = 0
+        data = (
+            create_voxeldata(
+                values,
+                dims=("pose", "k", "j", "i"),
+                pose=[0],
+                voxel_to_world=np.eye(4)[None],
+            )
+            .vd.rotate(20, "z")
+            .fusi.scale.db()
+        )
+        if slice_mode == "z":
+            data = data.isel(pose=0)
+
+        plotter = plot_composite(
+            data,
+            data,
+            resample=False,
+            slice_mode=slice_mode,
+            resample_interpolation=resample_interpolation,
+        )
+
+        rgb = np.asarray(_axes(plotter)[0, 0].collections[0].get_array())
+        assert np.isfinite(rgb).all()
+        assert rgb.min() == 0
+        assert 0.9 < rgb.max() <= 1
+
 
 class TestAddCompositeAutoInterpolation:
     """`resample_interpolation="auto"` follows the input dtypes of both volumes."""
@@ -357,6 +395,7 @@ class TestAddCompositeAutoInterpolation:
 
         rgb = np.asarray(_axes(plotter)[0, 0].collections[0].get_array())
         assert rgb[..., 0].max() == 1
+        assert ((rgb > 0.1) & (rgb < 0.9)).any()  # Edges are blended, not nearest.
         npt.assert_allclose(rgb[..., 0], rgb[..., 1], atol=1e-12)
 
     @pytest.mark.parametrize("normalize_strategy", ["per_volume", "shared"])

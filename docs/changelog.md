@@ -46,6 +46,10 @@ Current development version for the next ConfUSIus release.
   fringes between an integer and a float copy of the same oblique volume, and scales
   `resample_fill_value` like the data in `slice_mode="pose"` panels
   ([#497](https://github.com/confusius-tools/confusius/pull/497)).
+- [`plot_composite`][confusius.plotting.plot_composite] draws finite colours around
+  the `-inf` voxels of oblique volumes, such as zero-power voxels after dB scaling,
+  and no longer raises for them with B-spline interpolation
+  ([#497](https://github.com/confusius-tools/confusius/pull/497)).
 
 ## 0.11.2
 

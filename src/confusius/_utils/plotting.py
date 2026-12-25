@@ -68,6 +68,8 @@ def scale_min_max(
     ValueError
         If `bounds` is not provided and `arr` contains no finite values.
     """
+    # Low-precision floats would overflow in the arithmetic below.
+    arr = np.asarray(arr, dtype=float)
     lo, hi = compute_finite_bounds(arr) if bounds is None else bounds
     if hi == lo:
         return np.zeros_like(arr, dtype=float)

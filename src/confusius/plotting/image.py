@@ -2238,13 +2238,15 @@ class VolumePlotter:
             data2 = resample_like(data2, data1, np.eye(len(VOXEL_DIMS) + 1), **_kw)
             data2.name = data2_name
 
-        # Resampling keeps the dtype, so blended values of an integer volume would be
-        # truncated, again adding fringes against a float volume.
+        # Blending needs finite float values. Resampling keeps the dtype, so blended
+        # values of an integer volume would be truncated, again adding fringes against
+        # a float volume. One infinite voxel (zero power in dB) would turn its
+        # neighbours into NaN, or the whole panel with B-splines.
         if resample_interpolation != "nearest":
             data1, data2 = (
-                data.astype(float)
-                if np.issubdtype(data.dtype, np.integer) and not data.vd.is_axis_aligned
-                else data
+                data
+                if data.vd.is_axis_aligned
+                else data.astype(float).clip(*compute_finite_bounds(data.values))
                 for data in (data1, data2)
             )
 
