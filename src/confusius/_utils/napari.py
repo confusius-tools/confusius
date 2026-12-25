@@ -511,9 +511,9 @@ def build_labels_layer_metadata(
     -------
     dict[str, xarray.DataArray]
         Label templates keyed `"displayed_xarray"` and `"source_xarray"`, without the
-        time dimension or attributes of the reference arrays. Empty when the
-        reference layer has no DataArray or when the labels layer does not cover its
-        grid.
+        time dimension or attributes of the reference arrays, nor the extra dimensions
+        that the labels layer does not have. Empty when the reference layer has no
+        DataArray or when the labels layer does not cover its grid.
     """
     display = metadata.get("displayed_xarray")
     if display is None:
@@ -522,7 +522,7 @@ def build_labels_layer_metadata(
     # fall back to the displayed one.
     source = metadata.get("source_xarray")
     templates = {
-        key: _make_label_template(data, name)
+        key: _make_label_template(data, name, len(shape))
         for key, data in (
             ("displayed_xarray", display),
             ("source_xarray", display if source is None else source),
@@ -561,7 +561,7 @@ def get_label_grid(data: xr.DataArray) -> xr.DataArray:
     return data.drop_encoding()
 
 
-def _make_label_template(data: xr.DataArray, name: str) -> xr.DataArray:
+def _make_label_template(data: xr.DataArray, name: str, ndim: int) -> xr.DataArray:
     """Return an all-zero int32 label map on the spatial grid of a VoxelData array.
 
     Parameters
@@ -570,6 +570,9 @@ def _make_label_template(data: xr.DataArray, name: str) -> xr.DataArray:
         VoxelData array whose spatial grid the label map uses.
     name : str
         Name of the label map.
+    ndim : int
+        Number of dimensions of the labels layer. Extra leading dimensions of `data`,
+        such as `component`, are dropped.
 
     Returns
     -------
@@ -577,6 +580,9 @@ def _make_label_template(data: xr.DataArray, name: str) -> xr.DataArray:
         All-zero label map, without the time dimension or attributes of `data`.
     """
     data = get_label_grid(data)
+    # 3D labels cover a single volume of an image with extra dimensions.
+    extra_dims = [dim for dim in data.dims[:-ndim] if dim not in VOXEL_DIMS]
+    data = data.isel(dict.fromkeys(extra_dims, 0), drop=True)
     template = data.copy(data=np.zeros(data.shape, dtype=np.int32))
     template.attrs = {}
     return template.rename(name)

@@ -185,27 +185,30 @@ def test_new_labels_carry_label_templates_only_on_a_matching_grid(
     # Without an image there is no grid to save the labels on.
     assert "displayed_xarray" not in viewer.layers[-1].metadata
 
-    components = sample_voxeldata_3dt.rename({"time": "component"})
+    # The image was cropped since it was opened, so its array has another grid.
     image = viewer.add_image(
-        components.values, metadata={"displayed_xarray": components}
+        sample_voxeldata_3dt.values[..., :-1],
+        # A layer can carry the source key without a source array.
+        metadata={"displayed_xarray": sample_voxeldata_3dt, "source_xarray": None},
     )
     panel._new_labels_btn.click()
-    # The 3D labels do not cover the image's component axis.
-    assert viewer.layers[-1].data.shape == components.shape[1:]
+    assert viewer.layers[-1].data.shape == image.data.shape[1:]
     assert "displayed_xarray" not in viewer.layers[-1].metadata
 
-    image.metadata["displayed_xarray"] = sample_voxeldata_3dt
-    # A layer can carry the source key without a source array.
-    image.metadata["source_xarray"] = None
-    panel._new_labels_btn.click()
-    for key in ("displayed_xarray", "source_xarray"):
-        template = viewer.layers[-1].metadata[key]
-        assert template.dims == ("k", "j", "i")
-        assert template.dtype == np.int32
-        assert not template.values.any()
-        np.testing.assert_allclose(
-            template.vd.voxel_to_world, sample_voxeldata_3dt.vd.voxel_to_world
-        )
+    image.data = sample_voxeldata_3dt.values
+    # The labels cover a single volume, whatever the leading axis of the image.
+    for dim in ("time", "component"):
+        image.metadata["displayed_xarray"] = sample_voxeldata_3dt.rename({"time": dim})
+        panel._new_labels_btn.click()
+        for key in ("displayed_xarray", "source_xarray"):
+            template = viewer.layers[-1].metadata[key]
+            assert template.dims == ("k", "j", "i")
+            assert dim not in template.coords
+            assert template.dtype == np.int32
+            assert not template.values.any()
+            np.testing.assert_allclose(
+                template.vd.voxel_to_world, sample_voxeldata_3dt.vd.voxel_to_world
+            )
 
 
 @pytest.mark.parametrize("axis", ["time", "component"])
