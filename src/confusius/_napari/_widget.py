@@ -526,6 +526,7 @@ class ConfUSIusWidget(QWidget):
 
     def _make_accordion(self) -> QWidget:
         """Build a stacked accordion where the open section fills all space."""
+        from confusius._napari._atlas._panel import AtlasPanel
         from confusius._napari._data._load_panel import DataPanel
         from confusius._napari._data._save_panel import SavePanel
         from confusius._napari._events._panel import EventPanel
@@ -553,6 +554,7 @@ class ConfUSIusWidget(QWidget):
         accent = RED if self._is_dark() else RED_DARK
         tab_entries = [
             ("Data I/O", "file-input"),
+            ("Atlas", "brain"),
             ("Signals", "chart-line"),
             ("Registration", "images"),
             ("Events", "calendar-clock"),
@@ -565,6 +567,7 @@ class ConfUSIusWidget(QWidget):
         )
         panels = [
             data_panel,
+            AtlasPanel(self.viewer),
             signal_panel,
             RegistrationPanel(self.viewer),
             EventPanel(self.viewer, self._event_store),

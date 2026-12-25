@@ -27,6 +27,7 @@ def test_docked_widget_fills_height_and_groups_video_with_data_io(
     labels = [button.text() for button, _icon in widget._accordion_btns]
     assert labels == [
         "Data I/O",
+        "Atlas",
         "Signals",
         "Registration",
         "Events",

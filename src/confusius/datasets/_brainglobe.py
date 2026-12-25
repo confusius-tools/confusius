@@ -117,6 +117,93 @@ def _fetch_all_meshes(atlas: BrainGlobeAtlas) -> None:
         raise
 
 
+def _volume_level_dirs(atlas: BrainGlobeAtlas) -> list[Path]:
+    """Locate the cached Zarr pyramid level of each atlas volume read from disk.
+
+    BrainGlobe has no public query for "is this volume downloaded", so this mirrors
+    where `BrainGlobeAtlas.template`/`.annotation`/`.hemispheres` look before they
+    download: it depends on `BrainGlobeAtlas` v3 internals (`root_dir`, `metadata`,
+    the `_template_pyramid_level`/`_annotation_pyramid_level` attrs) that may change
+    without notice. Reads the store metadata only, never the voxels.
+
+    Parameters
+    ----------
+    atlas : brainglobe_atlasapi.bg_atlas.BrainGlobeAtlas
+        An already-loaded
+        [`BrainGlobeAtlas`][brainglobe_atlasapi.bg_atlas.BrainGlobeAtlas] instance.
+
+    Returns
+    -------
+    list[pathlib.Path]
+        Local directory of the pyramid level backing `template`, `annotation` and,
+        for asymmetric atlases only, `hemispheres` (BrainGlobe synthesizes symmetric
+        hemispheres in memory). A level's `c` subdirectory holds its chunks once
+        downloaded.
+    """
+    import ngff_zarr as nz
+    from brainglobe_atlasapi.descriptors import (
+        V3_ANNOTATION_NAME,
+        V3_HEMISPHERES_NAME,
+        V3_TEMPLATE_NAME,
+    )
+
+    metadata = atlas.metadata
+    template_location = metadata["annotation_set"]["template"]["location"][1:]
+    annotation_location = metadata["annotation_set"]["location"][1:]
+    sources = [
+        (template_location, V3_TEMPLATE_NAME, atlas._template_pyramid_level),
+        (annotation_location, V3_ANNOTATION_NAME, atlas._annotation_pyramid_level),
+    ]
+    if not metadata["symmetric"]:
+        sources.append(
+            (annotation_location, V3_HEMISPHERES_NAME, atlas._annotation_pyramid_level)
+        )
+
+    level_dirs = []
+    for location, name, pyramid_level in sources:
+        path = atlas.root_dir / location / name
+        dataset_path = nz.from_ngff_zarr(path).metadata.datasets[pyramid_level].path
+        level_dirs.append(path / dataset_path)
+    return level_dirs
+
+
+def is_brainglobe_atlas_cached(atlas_name: str) -> bool:
+    """Whether a BrainGlobe atlas can be fetched without downloading its volumes.
+
+    True when the atlas metadata and every volume
+    [`fetch_brainglobe_atlas`][confusius.datasets.fetch_brainglobe_atlas] reads
+    (`template`, `annotation` and, for asymmetric atlases, `hemispheres`) are in
+    BrainGlobe's default cache (`~/.brainglobe`). Region meshes are not checked.
+    Never touches the network.
+
+    Parameters
+    ----------
+    atlas_name : str
+        BrainGlobe atlas name, e.g. `"allen_mouse_25um"`.
+
+    Returns
+    -------
+    bool
+        Whether the next fetch of `atlas_name` reads everything from the cache.
+
+    Examples
+    --------
+    >>> is_brainglobe_atlas_cached("allen_mouse_100um")  # doctest: +SKIP
+    True
+    """
+    from brainglobe_atlasapi import BrainGlobeAtlas
+    from brainglobe_atlasapi.list_atlases import get_downloaded_atlases
+
+    # Constructing a BrainGlobeAtlas downloads its metadata when missing; check the
+    # cache listing first so this stays offline.
+    if atlas_name not in get_downloaded_atlases():
+        return False
+    # `BrainGlobeAtlas` types `atlas_name` as a Literal of every known atlas name;
+    # any str is accepted here so new atlases work without a stub bump.
+    atlas = BrainGlobeAtlas(atlas_name, check_latest=False)  # ty: ignore[no-matching-overload]
+    return all((level_dir / "c").exists() for level_dir in _volume_level_dirs(atlas))
+
+
 def _build_dataset_from_brainglobe(atlas: BrainGlobeAtlas) -> xr.Dataset:
     """Build an atlas Dataset from a loaded BrainGlobe atlas.
 

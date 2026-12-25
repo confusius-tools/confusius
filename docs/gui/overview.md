@@ -44,11 +44,12 @@ There are two ways to start the plugin:
     uvx -p 3.14 confusius
     ```
 
-The sidebar has five panels, [Data I/O](plugin.md#data-io-panel),
-[Signals](plugin.md#signals-panel), [Events](plugin.md#events-panel),
-[QC](plugin.md#qc-panel), and [Registration](plugin.md#registration-panel), each of
-which expands or collapses on its own. For a walkthrough inside napari, click **Take a
-Tour** in the upper-right corner of the sidebar header.
+The sidebar has six panels, [Data I/O](plugin.md#data-io-panel),
+[Atlas](plugin.md#atlas-panel), [Signals](plugin.md#signals-panel),
+[Events](plugin.md#events-panel), [QC](plugin.md#qc-panel), and
+[Registration](plugin.md#registration-panel), each of which expands or collapses on its
+own. For a walkthrough inside napari, click **Take a Tour** in the upper-right corner of
+the sidebar header.
 
 !!! tip "Running napari programmatically"
     To open napari from a Python script or Jupyter notebook, see the
