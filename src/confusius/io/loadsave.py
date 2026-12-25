@@ -129,7 +129,7 @@ def load(path: str | Path, variable: str | None = None, **kwargs: Any) -> xr.Dat
                     FutureWarning,
                     stacklevel=2,
                 )
-                variable = names[0]
+                variable = str(names[0])
         data_array = vd.load_array(path, variable=variable, **kwargs)
         # Stores written before 0.11.0 keep space transforms in attrs; remove in
         # 0.12.0.

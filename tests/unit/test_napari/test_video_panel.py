@@ -1,19 +1,22 @@
 """Tests for the VideoPanel widget and its dedicated video viewer.
 
 Panel tests use real napari viewers via `make_napari_viewer` with a stubbed
-`VideoReaderNP`.
+`VideoReader`.
 
 See https://napari.org/dev/plugins/testing_and_publishing/test.html
 """
 
 from __future__ import annotations
 
+import sys
 import time
 from contextlib import nullcontext
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+from daio.video import VideoWriter
 from napari._qt.dialogs.qt_notification import NapariQtNotification
 from napari.components import ViewerModel
 from napari.qt import QtViewer
@@ -31,7 +34,7 @@ from confusius.plotting import plot_napari
 
 
 class _FakeVideo:
-    """Minimal `VideoReaderNP` stub recording which frames are decoded.
+    """Minimal `daio.video.VideoReader` stub recording which frames are decoded.
 
     Parameters
     ----------
@@ -51,13 +54,13 @@ class _FakeVideo:
 
     def __init__(self, n_frames=20, h=48, w=64, rgb=False, fps=30.0, seed=0):
         c = (3,) if rgb else ()
-        self.number_of_frames = n_frames
-        self.frame_rate = fps
+        self.stream = SimpleNamespace(guessed_rate=fps)
+        self.frame_times = np.arange(n_frames) / fps
         self.reads = []
         self._frames = np.random.default_rng(seed).integers(
             0, 255, size=(n_frames, h, w, *c), dtype=np.uint8
         )
-        self.frame_shape = self._frames.shape[1:]
+        self.shape = self._frames.shape
         self.dtype = self._frames.dtype
 
     def __getitem__(self, idx):
@@ -96,7 +99,7 @@ def add_video(panel, monkeypatch, tmp_path):
     def _add(fv: _FakeVideo, name: str = "clip"):
         path = tmp_path / f"{name}.mp4"
         path.touch()
-        monkeypatch.setattr(panel_module, "VideoReaderNP", lambda p, **kw: fv)
+        monkeypatch.setattr(panel_module, "VideoReader", lambda p, **kw: fv)
         panel.add_video(path)
         return panel._video_viewer.model.layers[-1]
 
@@ -199,6 +202,39 @@ def test_video_layer_data_supports_lazy_frame_slicing(panel, add_video):
     np.testing.assert_array_equal(layer.data[2], video._frames[6])
 
 
+def test_add_video_decodes_real_file(panel, tmp_path):
+    """A real file is read through daio: RGB frames, frame count and frame rate."""
+    frames = np.zeros((5, 16, 16, 3), np.uint8)
+    frames[:, :, :8] = (255, 0, 0)
+    path = tmp_path / "clip.mp4"
+    with VideoWriter(str(path), fps=20) as writer:
+        writer.write_frames(frames)
+
+    panel.add_video(path)
+
+    layer = panel._video_viewer.model.layers[-1]
+    assert layer.rgb
+    assert layer.data.shape == frames.shape
+    np.testing.assert_allclose(layer.scale[0], 1 / 20)
+    # Lossy codec: red on the left half, black on the right.
+    np.testing.assert_allclose(layer.data[3], frames[3], atol=30)
+
+
+def test_variable_frame_rate_video_spans_its_duration(panel, tmp_path):
+    """The time scale uses the average frame rate, so the video keeps its duration."""
+    ticks = [0, 1, 2, 3, 10, 11, 12, 13, 20, 30]
+    path = tmp_path / "clip.mp4"
+    with VideoWriter(str(path), fps=20) as writer:
+        for tick in ticks:
+            writer.write(np.zeros((16, 16, 3), np.uint8), pts=tick)
+
+    panel.add_video(path)
+
+    layer = panel._video_viewer.model.layers[-1]
+    # Nine intervals over 1.5 s, where the nominal rate (20 fps) would give 0.05 s.
+    np.testing.assert_allclose(layer.scale[0], 1.5 / 9)
+
+
 class _UndecodableVideo(_FakeVideo):
     """Video that opens but whose frames cannot be decoded."""
 
@@ -221,7 +257,7 @@ def test_unreadable_video_shows_error_and_opens_nothing(
     errors = []
     monkeypatch.setattr(panel_module, "show_error", errors.append)
     monkeypatch.setattr(
-        panel_module, "VideoReaderNP", lambda p, **kw: _UndecodableVideo()
+        panel_module, "VideoReader", lambda p, **kw: _UndecodableVideo()
     )
     path = tmp_path / "clip.mp4"
     if exists:
@@ -610,7 +646,7 @@ def test_frame_step_rebuilds_all_videos_and_keeps_time(viewer, panel, add_video)
 
     for layer, video, count, frame in ((a, a_video, 150, 180), (b, b_video, 80, 90)):
         assert layer.data.shape[0] == count
-        np.testing.assert_allclose(layer.scale[0], 3 / video.frame_rate)
+        np.testing.assert_allclose(layer.scale[0], 3 / video.stream.guessed_rate)
         np.testing.assert_array_equal(layer._slice.image.raw, video._frames[frame])
     assert model.dims.point[0] == pytest.approx(6.0, abs=3 / 30)
 
@@ -796,6 +832,15 @@ def test_viewer_controls_act_on_video_viewer_only(viewer, panel, add_video):
     assert viewer.canvas.grid.enabled == main_grid
 
 
+# The test lays out a hidden 1600 x 900 window by hand. macOS is the only platform where
+# the tests use a real window server, and the CI runners' screen is smaller than that
+# window: macOS then shrinks the window at an unpredictable time, which squeezes the
+# docks and fails the test at random. The layout code under test is plain Qt and is
+# still covered on Linux and Windows.
+@pytest.mark.skipif(
+    sys.platform == "darwin",
+    reason="macOS shrinks the hidden test window to its screen at random times.",
+)
 def test_video_canvas_sits_between_main_canvas_and_panel_dock(
     make_napari_viewer, sample_voxeldata_3dt, monkeypatch, tmp_path
 ):
@@ -812,6 +857,7 @@ def test_video_canvas_sits_between_main_canvas_and_panel_dock(
     widget = ConfUSIusWidget(viewer)
     panel_dock = viewer.window.add_dock_widget(widget, name="ConfUSIus", area="right")
     panel = widget.findChild(VideoPanel)
+    assert panel is not None
 
     window = panel_dock.parentWidget()
     central = window.centralWidget()
@@ -839,8 +885,9 @@ def test_video_canvas_sits_between_main_canvas_and_panel_dock(
 
     path = tmp_path / "clip.mp4"
     path.touch()
-    monkeypatch.setattr(panel_module, "VideoReaderNP", lambda p, **kw: _FakeVideo())
+    monkeypatch.setattr(panel_module, "VideoReader", lambda p, **kw: _FakeVideo())
     load_panel = widget.findChild(DataPanel)
+    assert load_panel is not None
     load_panel._path_edit.setText(str(path))
     load_panel._load_btn.click()
     video_viewer = panel._video_viewer
@@ -1034,7 +1081,7 @@ def test_closing_panel_dock_closes_video_viewer(
     panel_dock = viewer.window.add_dock_widget(panel, name="ConfUSIus")
     path = tmp_path / "clip.mp4"
     path.touch()
-    monkeypatch.setattr(panel_module, "VideoReaderNP", lambda p, **kw: _FakeVideo())
+    monkeypatch.setattr(panel_module, "VideoReader", lambda p, **kw: _FakeVideo())
     panel.add_video(path)
     central = viewer.window._qt_window.centralWidget()
     assert len(central.findChildren(QtViewer)) == 2

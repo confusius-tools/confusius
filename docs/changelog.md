@@ -6,7 +6,7 @@ icon: lucide/history
 
 # Changelog
 
-## 0.11.2.dev0
+## 0.12.0.dev0
 
 Current development version for the next ConfUSIus release.
 
@@ -46,6 +46,31 @@ Current development version for the next ConfUSIus release.
   fringes between an integer and a float copy of the same oblique volume, and scales
   `resample_fill_value` like the data in `slice_mode="pose"` panels
   ([#497](https://github.com/confusius-tools/confusius/pull/497)).
+
+## 0.11.2
+
+Released 2026-12-23.
+
+### :wrench: Maintenance
+
+- The test checking that wheel scrolling over a combo box scrolls the napari sidebar
+  no longer fails intermittently when the machine is under load
+  ([#675](https://github.com/confusius-tools/confusius/pull/675)).
+- Parallel tests no longer hang when an idle loky worker times out during a run
+  ([#679](https://github.com/confusius-tools/confusius/pull/679)).
+- The oldest supported version of each direct dependency is now tested on every pull
+  request. ConfUSIus now requires scikit-learn 1.7.2 and nibabel 5.2.0 or later
+  ([#698](https://github.com/confusius-tools/confusius/pull/698)).
+
+### :frame_photo: Napari plugin
+
+- The video panel reads videos itself and works alongside napari-video 0.3. ConfUSIus
+  no longer installs napari-video or OpenCV, and variable frame rate videos are decoded
+  at the right frame ([#682](https://github.com/confusius-tools/confusius/pull/682)).
+- Closing the guided tour no longer risks crashing napari with PyQt6 6.12
+  ([#696](https://github.com/confusius-tools/confusius/pull/696)).
+- The test checking the layout of the video canvas is skipped on macOS, where it
+  failed intermittently ([#697](https://github.com/confusius-tools/confusius/pull/697)).
 
 ## 0.11.1
 
