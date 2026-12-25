@@ -731,7 +731,7 @@ class VideoViewer:
         )
         if reference is None or (event is not None and event.value is not reference):
             return
-        data = reference.metadata.get("xarray")
+        data = reference.metadata.get("displayed_xarray")
         if data is not None and "time" in data.coords:
             _, approximate = get_representative_time_step(data)
             if approximate:

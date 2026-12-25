@@ -173,7 +173,7 @@ class TestReaderLayerData:
         assert kwargs["colormap"] == "gray"
         # Axis-aligned data is displayed as loaded: both arrays kept for downstream
         # panels are the stored one, on its native voxel dims.
-        for key in ("xarray", "source_xarray"):
+        for key in ("displayed_xarray", "source_xarray"):
             xr.testing.assert_identical(
                 kwargs["metadata"][key].compute(), sample_voxeldata_3d
             )
@@ -268,7 +268,7 @@ class TestReaderLayerData:
 
         assert layer_type == "image"
         assert kwargs["axis_labels"] == ["z", "y", "x"]
-        displayed = kwargs["metadata"]["xarray"]
+        displayed = kwargs["metadata"]["displayed_xarray"]
         assert displayed.dims == ("k", "j", "i")
         assert displayed.vd.is_axis_aligned
         # The layer shows the resampled array, not the sheared source.

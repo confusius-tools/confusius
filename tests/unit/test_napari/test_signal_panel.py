@@ -86,7 +86,7 @@ def test_xaxis_combo_offers_multi_element_slider_axes(
     else:
         data = request.getfixturevalue(scan)
 
-    viewer.add_image(data.values, metadata={"xarray": data})
+    viewer.add_image(data.values, metadata={"displayed_xarray": data})
 
     qtbot.waitUntil(lambda: panel._xaxis_combo.count() > 0)
     assert _get_xaxis_choices(panel) == expected_choices
@@ -177,6 +177,40 @@ def test_new_layer_matches_reference_geometry(
     assert viewer.layers.extent.units is not None
 
 
+def test_new_labels_carry_label_templates_only_on_a_matching_grid(
+    viewer, panel, sample_voxeldata_3dt
+):
+    """Labels get the grids they are saved on only when they cover the image's grid."""
+    panel._new_labels_btn.click()
+    # Without an image there is no grid to save the labels on.
+    assert "displayed_xarray" not in viewer.layers[-1].metadata
+
+    # The image was cropped since it was opened, so its array has another grid.
+    image = viewer.add_image(
+        sample_voxeldata_3dt.values[..., :-1],
+        # A layer can carry the source key without a source array.
+        metadata={"displayed_xarray": sample_voxeldata_3dt, "source_xarray": None},
+    )
+    panel._new_labels_btn.click()
+    assert viewer.layers[-1].data.shape == image.data.shape[1:]
+    assert "displayed_xarray" not in viewer.layers[-1].metadata
+
+    image.data = sample_voxeldata_3dt.values
+    # The labels cover a single volume, whatever the leading axis of the image.
+    for dim in ("time", "component"):
+        image.metadata["displayed_xarray"] = sample_voxeldata_3dt.rename({"time": dim})
+        panel._new_labels_btn.click()
+        for key in ("displayed_xarray", "source_xarray"):
+            template = viewer.layers[-1].metadata[key]
+            assert template.dims == ("k", "j", "i")
+            assert dim not in template.coords
+            assert template.dtype == np.int32
+            assert not template.values.any()
+            np.testing.assert_allclose(
+                template.vd.voxel_to_world, sample_voxeldata_3dt.vd.voxel_to_world
+            )
+
+
 @pytest.mark.parametrize("axis", ["time", "component"])
 def test_layer_selection_refreshes_mouse_trace_once(
     viewer, panel, sample_voxeldata_3dt, monkeypatch, qapp, axis
@@ -187,9 +221,9 @@ def test_layer_selection_refreshes_mouse_trace_once(
     time with the previous layer's x-axis.
     """
     data = sample_voxeldata_3dt.rename({"time": axis})
-    target = viewer.add_image(data.values, metadata={"xarray": data})
+    target = viewer.add_image(data.values, metadata={"displayed_xarray": data})
     viewer.add_image(
-        sample_voxeldata_3dt.values, metadata={"xarray": sample_voxeldata_3dt}
+        sample_voxeldata_3dt.values, metadata={"displayed_xarray": sample_voxeldata_3dt}
     )
 
     qapp.processEvents()

@@ -17,9 +17,11 @@ import xarray as xr
 
 from confusius._dims import POSE_DIM, TIME_DIM, VOXEL_DIMS, WORLD_DIMS
 from confusius._utils.napari import (
+    build_labels_layer_metadata,
     build_napari_layer_data,
+    get_label_grid,
     get_napari_layer_geometry,
-    map_labels_to_source,
+    map_layer_to_source,
     share_image_contrast_limits,
 )
 from confusius.validation import canonicalize_voxeldata
@@ -70,7 +72,7 @@ def _add_layer(
     """
     plot_data, built_kwargs, resolved_layer_type = built_layer
     layer_kwargs = dict(layer_kwargs)
-    data = built_kwargs["metadata"]["xarray"]
+    data = built_kwargs["metadata"]["displayed_xarray"]
 
     all_dims = [str(dim) for dim in data.dims]
     time_dim = TIME_DIM if TIME_DIM in all_dims else None
@@ -99,14 +101,14 @@ def _add_layer(
         dim_order = tuple(sorted(spatial_dims, key=lambda d: data.sizes[d] != 1))
 
     # Caller-provided layer kwargs take precedence over the built ones, except for
-    # `metadata["xarray"]`, which always holds the displayed DataArray.
+    # `metadata["displayed_xarray"]`, which always holds the displayed DataArray.
     built_metadata = built_kwargs.pop("metadata")
     for key, value in built_kwargs.items():
         layer_kwargs.setdefault(key, value)
     layer_kwargs["metadata"] = {
         **built_metadata,
         **layer_kwargs.get("metadata", {}),
-        "xarray": data,
+        "displayed_xarray": data,
     }
 
     if resolved_layer_type == "image":
@@ -280,55 +282,6 @@ def plot_napari(
     return viewer, layers
 
 
-def _get_label_grid(data: xr.DataArray) -> xr.DataArray:
-    """Remove acquisition timing and storage encoding from a reference grid.
-
-    Parameters
-    ----------
-    data : xarray.DataArray
-        VoxelData array used as the painting background.
-
-    Returns
-    -------
-    xarray.DataArray
-        VoxelData array without time, timing coordinates, or storage encoding.
-    """
-    # Selecting a single frame leaves a scalar time and a slice_time coordinate
-    # indexed only by the sweep dimension. Neither belongs on a label map.
-    data = data.drop_vars(
-        [
-            coord_name
-            for coord_name, coord in data.coords.items()
-            if coord_name in (TIME_DIM, "slice_time") or TIME_DIM in coord.dims
-        ]
-    )
-    if TIME_DIM in data.dims:
-        data = data.isel({TIME_DIM: 0})
-    # Labels must not be stored with the dtype, scale, or fill value of the background.
-    return data.drop_encoding()
-
-
-def _make_label_template(data: xr.DataArray, name: str) -> xr.DataArray:
-    """Return an all-zero int32 label map on the spatial grid of a VoxelData array.
-
-    Parameters
-    ----------
-    data : xarray.DataArray
-        VoxelData array whose spatial grid the label map uses.
-    name : str
-        Name of the label map.
-
-    Returns
-    -------
-    xarray.DataArray
-        All-zero label map, without the time dimension or attributes of `data`.
-    """
-    data = _get_label_grid(data)
-    template = data.copy(data=np.zeros(data.shape, dtype=np.int32))
-    template.attrs = {}
-    return template.rename(name)
-
-
 def draw_napari_labels(
     data: xr.DataArray,
     labels_layer_name: str = "labels",
@@ -409,7 +362,7 @@ def draw_napari_labels(
     # The painting background is an intensity image, regardless of its dtype.
     kwargs["layer_type"] = "image"
     viewer, [image_layer] = plot_napari(data, viewer=viewer, **kwargs)
-    display_data = cast(xr.DataArray, image_layer.metadata["xarray"])
+    display_data = cast(xr.DataArray, image_layer.metadata["displayed_xarray"])
 
     all_dims = [str(dim) for dim in display_data.dims]
     time_dim = TIME_DIM if TIME_DIM in all_dims else None
@@ -426,13 +379,9 @@ def draw_napari_labels(
         "scale": [scale[i] for i in spatial_indices],
         "translate": [translate[i] for i in spatial_indices],
         "axis_labels": [axis_labels[i] for i in spatial_indices],
-        # The napari writers save the layer's `source_xarray` with the painted edits,
-        # so the metadata holds label templates rather than the background image,
-        # which would otherwise be saved in place of the labels.
-        "metadata": {
-            "xarray": _make_label_template(display_data, labels_layer_name),
-            "source_xarray": _make_label_template(data, labels_layer_name),
-        },
+        "metadata": build_labels_layer_metadata(
+            image_layer.metadata, labels_layer_name, labels_array.shape
+        ),
     }
     units = [all_units[i] for i in spatial_indices]
     if any(unit is not None for unit in units):
@@ -493,12 +442,13 @@ def extract_labels_from_layer(
 
     Notes
     -----
-    Painted labels are read on the display grid stored in the layer's `xarray`
-    metadata, then resampled onto `data`'s grid with nearest-neighbor interpolation
-    and zero background when the grids differ. Without that metadata, the layer
-    is assumed to use `data`'s grid. Nearest-neighbor interpolation preserves label
-    IDs but can change boundaries or remove thin regions. Prefer drawing on an
-    existing axis-aligned grid to avoid this interpolation round trip.
+    Painted labels are read on the display grid stored in the layer's
+    `displayed_xarray` metadata, then resampled onto `data`'s grid with
+    nearest-neighbor interpolation and zero background when the grids differ. Without
+    that metadata, the layer is assumed to use `data`'s grid. Nearest-neighbor
+    interpolation preserves label IDs but can change boundaries or remove thin
+    regions. Prefer drawing on an existing axis-aligned grid to avoid this
+    interpolation round trip.
 
     Per-label colors are read from `labels_layer.get_color(label)`, which works for both
     the default cyclic colormap and any `DirectLabelColormap` set on the layer.
@@ -518,14 +468,17 @@ def extract_labels_from_layer(
     >>> from voxeldata.extract import extract_with_labels
     >>> signals = extract_with_labels(pwd, label_map)
     """
-    source = _get_label_grid(canonicalize_voxeldata(data))
-    metadata_data = labels_layer.metadata.get("xarray")
+    source = get_label_grid(canonicalize_voxeldata(data))
+    metadata_data = labels_layer.metadata.get("displayed_xarray")
     display = (
-        _get_label_grid(canonicalize_voxeldata(metadata_data))
+        get_label_grid(canonicalize_voxeldata(metadata_data))
         if isinstance(metadata_data, xr.DataArray)
         else source
     )
-    label_map = map_labels_to_source(np.asarray(labels_layer.data), display, source)
+    # Copy so that the label map does not follow later strokes on the layer.
+    label_map = map_layer_to_source(
+        np.array(labels_layer.data), display, source, interpolation="nearest"
+    )
     unique_labels = np.unique(label_map.values)
     unique_labels = unique_labels[unique_labels != 0]
     if not unique_labels.size:

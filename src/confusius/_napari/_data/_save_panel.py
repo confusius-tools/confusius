@@ -28,6 +28,7 @@ from confusius._napari._io._writers import (
     _convert_layer_to_voxeldata,
     get_layer_voxeldata,
 )
+from confusius._utils.napari import map_layer_to_source
 
 if TYPE_CHECKING:
     import napari
@@ -56,10 +57,12 @@ class SavePanel(QWidget):
       labels layers).
     - **Template**: coordinates are borrowed from a second layer that *does*
       carry a DataArray (e.g. the fUSI image on which the labels were drawn).
-      This preserves the full world coordinate system and all DataArray
-      attributes. When the layer has fewer dimensions than the template (e.g. a
-      3D labels layer with a 4D image template), the trailing spatial dimensions
-      of the template are used.
+      This preserves the full world coordinate system, and the DataArray
+      attributes for image layers. The layer is saved on the grid the template
+      was created from, even when an oblique template is displayed resampled
+      (nearest-neighbor for labels, linear for images). When the layer has fewer
+      dimensions than the template (e.g. a 3D labels layer with a 4D image
+      template), the trailing spatial dimensions of the template are used.
 
     The output format is inferred from the file extension (`.nii` /
     `.nii.gz` for NIfTI, `.zarr` for Zarr).
@@ -181,7 +184,7 @@ class SavePanel(QWidget):
         # List layers in reverse so the most-recently added appears first.
         for layer in reversed(self.viewer.layers):
             self._layer_combo.addItem(layer.name, layer)
-            if layer.metadata.get("xarray") is not None:
+            if layer.metadata.get("displayed_xarray") is not None:
                 self._template_combo.addItem(layer.name, layer)
 
         text_index = self._layer_combo.findData(current_layer)
@@ -225,48 +228,50 @@ class SavePanel(QWidget):
         layer_name = layer.name
         template_layer = self._template_combo.currentData()
 
-        # Labels already own their coordinates. Borrowing their display grid would
-        # bypass the writer's restoration of the original oblique grid. Images do not
-        # qualify: the writer saves their source array, not data replaced since.
+        # Label maps used as their own template already know their grid, and the writer
+        # also keeps their dtype and attributes, and leaves unedited ones untouched.
+        # Images do not qualify: the writer saves their source array, not data replaced
+        # since.
         is_own_labels = template_layer is layer and isinstance(layer, Labels)
         if template_layer is not None and not is_own_labels:
-            template_name = template_layer.name
-            template_da: xr.DataArray = template_layer.metadata["xarray"]
+            # The layer data matches the template's displayed grid, which is
+            # resampled when the template is oblique: map it back onto the grid
+            # the template was created from.
+            display: xr.DataArray = template_layer.metadata["displayed_xarray"]
+            source: xr.DataArray | None = template_layer.metadata.get("source_xarray")
+            if source is None:
+                source = display
             layer_shape = layer.data.shape
-            ndim = len(layer_shape)
-
-            if layer_shape == template_da.shape:
-                # Exact match: use all template dimensions.
-                return xr.DataArray(
-                    layer.data,
-                    dims=template_da.dims,
-                    coords=template_da.coords,
-                    attrs=template_da.attrs,
-                )
-            elif layer_shape == template_da.shape[-ndim:]:
-                # Layer has fewer dimensions (e.g. 3D labels vs 4D template): use
-                # the trailing spatial dimensions of the template. Reduce with
-                # `isel` rather than picking coordinates by name so the
-                # VoxelToWorldIndex (and the world coordinates it derives) survive.
-                spatial = template_da.isel(
-                    dict.fromkeys(template_da.dims[:-ndim], 0), drop=True
-                )
-                return xr.DataArray(
-                    layer.data,
-                    dims=spatial.dims,
-                    coords=spatial.coords,
-                    attrs=template_da.attrs,
-                )
-            else:
+            if layer_shape != display.shape[len(display.shape) - len(layer_shape) :]:
                 show_error(
                     f"Shape mismatch: '{layer_name}' has shape {layer_shape} "
-                    f"but template '{template_name}' has shape {template_da.shape}."
+                    f"but template '{template_layer.name}' has shape "
+                    f"{display.shape}."
                 )
                 return None
+            # A layer with fewer dimensions (e.g. 3D labels vs 4D template) uses the
+            # trailing spatial dimensions of the template. Reduce with `isel` rather
+            # than picking coordinates by name so the VoxelToWorldIndex (and the
+            # world coordinates it derives) survive.
+            leading = dict.fromkeys(display.dims[: display.ndim - len(layer_shape)], 0)
+            display = display.isel(leading, drop=True)
+            source = source.isel(leading, drop=True)
+            is_labels = isinstance(layer, Labels)
+            saved = map_layer_to_source(
+                layer.data,
+                display,
+                source,
+                interpolation="nearest" if is_labels else "linear",
+            ).rename(layer_name)
+            if is_labels:
+                # Labels are not described by the template image's attributes.
+                saved = saved.astype(layer.data.dtype)
+                saved.attrs = {}
+            return saved
 
         # No template: use the DataArray from layer metadata when available,
         # otherwise reconstruct from scale/translate/axis_labels/units.
-        if layer.metadata.get("xarray") is not None:
+        if layer.metadata.get("displayed_xarray") is not None:
             # Same rule as the native writers: save the array the layer was created
             # from, not its display copy, with the edits painted on labels layers.
             return get_layer_voxeldata(

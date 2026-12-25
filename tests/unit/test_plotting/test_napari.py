@@ -67,7 +67,7 @@ class TestPlotNapari:
             npt.assert_array_equal(np.asarray(layer.data), expected.values)
             xr.testing.assert_identical(layer.metadata["source_xarray"], expected)
             npt.assert_allclose(
-                layer.metadata["xarray"].vd.voxel_to_world,
+                layer.metadata["displayed_xarray"].vd.voxel_to_world,
                 expected.vd.voxel_to_world,
             )
             npt.assert_allclose(
@@ -127,7 +127,7 @@ class TestPlotNapari:
             _, [reference] = plot_napari(data.isel(pose=p), viewer=make_napari_viewer())
             npt.assert_allclose(np.asarray(layer.data), np.asarray(reference.data))
             npt.assert_allclose(layer.translate, reference.translate)
-            assert layer.metadata["xarray"].vd.is_axis_aligned
+            assert layer.metadata["displayed_xarray"].vd.is_axis_aligned
         npt.assert_allclose(layers[1].translate - layers[0].translate, [5, 0, 0])
 
     def test_multipose_preserves_lazy_data(
@@ -235,8 +235,8 @@ class TestPlotNapari:
             data, viewer=viewer, show_colorbar=False, show_scale_bar=False
         )
 
-        assert layer.metadata["xarray"].dims == ("k", "j", "i")
-        assert has_voxel_to_world_index(layer.metadata["xarray"])
+        assert layer.metadata["displayed_xarray"].dims == ("k", "j", "i")
+        assert has_voxel_to_world_index(layer.metadata["displayed_xarray"])
         # `source_xarray` is the canonicalized copy of `data` (plot_napari always
         # canonicalizes its input), not the original object -- compare by value.
         xr.testing.assert_identical(layer.metadata["source_xarray"], data)
@@ -245,7 +245,7 @@ class TestPlotNapari:
         # The displayed layer is actually resampled onto an axis-aligned grid,
         # unlike the sheared source data.
         assert not data.vd.is_axis_aligned
-        assert layer.metadata["xarray"].vd.is_axis_aligned
+        assert layer.metadata["displayed_xarray"].vd.is_axis_aligned
         viewer.close()
 
     def test_sheared_volume_layer_spacing_comes_from_affine(self, make_napari_viewer):
@@ -350,7 +350,7 @@ class TestPlotNapari:
         )
 
         # Both are canonicalized copies of `data`, not the original object.
-        xr.testing.assert_identical(layer.metadata["xarray"], data)
+        xr.testing.assert_identical(layer.metadata["displayed_xarray"], data)
         xr.testing.assert_identical(layer.metadata["source_xarray"], data)
         assert tuple(layer.axis_labels) == ("z", "y", "x")
         npt.assert_allclose(layer.scale, [0.4, 0.3, 0.25], rtol=1e-5)
@@ -485,7 +485,7 @@ class TestPlotNapari:
 
         singleton_dim = next(
             i
-            for i, size in enumerate(layer.metadata["xarray"].sizes.values())
+            for i, size in enumerate(layer.metadata["displayed_xarray"].sizes.values())
             if size == 1
         )
         assert singleton_dim not in viewer.dims.order[-2:]
@@ -510,8 +510,9 @@ class TestPlotNapari:
             show_scale_bar=False,
         )
 
-        # `xarray` is the canonicalized copy of `labels`, not the original object.
-        xr.testing.assert_identical(layer.metadata["xarray"], labels)
+        # `displayed_xarray` is the canonicalized copy of `labels`, not the original
+        # object.
+        xr.testing.assert_identical(layer.metadata["displayed_xarray"], labels)
         viewer.close()
 
     def test_invalid_layer_type_raises(self, sample_voxeldata_3d) -> None:
@@ -713,7 +714,7 @@ class TestPlotNapari:
         npt.assert_allclose(
             layer.translate, [1.0, float(y_sorted[0]), float(x_sorted[0])], rtol=1e-5
         )
-        result_da = layer.metadata["xarray"]
+        result_da = layer.metadata["displayed_xarray"]
         assert np.all(np.diff(_world_coord_1d(result_da, "y")) > 0)
         assert np.all(np.diff(_world_coord_1d(result_da, "x")) > 0)
         viewer.close()
@@ -832,7 +833,7 @@ class TestDrawNapariLabels:
         painted[:] = np.where(np.indices(painted.shape)[2] % 2, 7, 3)
         label_map = extract_labels_from_layer(labels_layer, sample_voxeldata_3d_oblique)
         assert has_voxel_to_world_index(label_map)
-        display = labels_layer.metadata["xarray"]
+        display = labels_layer.metadata["displayed_xarray"]
         voxel_points = np.stack(
             np.meshgrid(
                 *(
@@ -897,7 +898,7 @@ class TestExtractLabelsFromLayer:
         )
         viewer = make_napari_viewer()
         layer = viewer.add_labels(
-            painted, metadata={"xarray": display} if with_metadata else {}
+            painted, metadata={"displayed_xarray": display} if with_metadata else {}
         )
         result = extract_labels_from_layer(layer, reference)
         expected = np.zeros_like(painted)
@@ -922,7 +923,7 @@ class TestExtractLabelsFromLayer:
             origin=(0, 0, 10),
         )
         viewer = make_napari_viewer()
-        layer = viewer.add_labels(painted, metadata={"xarray": display})
+        layer = viewer.add_labels(painted, metadata={"displayed_xarray": display})
         with pytest.raises(ValueError, match="No non-zero labels remain"):
             extract_labels_from_layer(layer, reference)
 

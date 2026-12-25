@@ -53,7 +53,9 @@ def test_rename_preserves_selected_layer(
         add_layer(
             data,
             name=name,
-            metadata={"xarray": sample_voxeldata_3dt} if layer_type == "image" else {},
+            metadata={"displayed_xarray": sample_voxeldata_3dt}
+            if layer_type == "image"
+            else {},
         )
         for name in ("first", "selected")
     )
@@ -102,7 +104,7 @@ def test_rename_preserves_optional_selection(
     image = viewer.add_image(
         sample_voxeldata_3d.values,
         name="image",
-        metadata={"xarray": sample_voxeldata_3d},
+        metadata={"displayed_xarray": sample_voxeldata_3d},
     )
     combo = getattr(panel, combo_name)
     if sentinel is None:
@@ -127,7 +129,7 @@ def test_rename_preserves_registration_transform(
         layer = viewer.add_image(
             sample_voxeldata_3d.values,
             name=name,
-            metadata={"xarray": sample_voxeldata_3d},
+            metadata={"displayed_xarray": sample_voxeldata_3d},
         )
         affine = np.eye(4)
         affine[0, 3] = 1

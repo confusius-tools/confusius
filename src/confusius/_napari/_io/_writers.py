@@ -154,7 +154,7 @@ def _restore_edited_labels(
         the painted labels in the dtype of `source`, resampled onto its grid with
         nearest-neighbor interpolation when the displayed grid differs.
     """
-    from confusius._utils.napari import map_labels_to_source
+    from confusius._utils.napari import map_layer_to_source
 
     painted = np.asarray(data)
     # Boolean masks are displayed as an integer copy, and oblique label maps as a
@@ -163,8 +163,9 @@ def _restore_edited_labels(
     # which avoids a needless resampling round trip.
     if np.array_equal(painted, np.asarray(display.values).astype(painted.dtype)):
         return source
-    mapped = map_labels_to_source(painted, display, source)
-    return mapped.astype(source.dtype, copy=False)
+    mapped = map_layer_to_source(painted, display, source, interpolation="nearest")
+    # `astype` also detaches the result from napari's mutable paint buffer.
+    return mapped.astype(source.dtype)
 
 
 def get_layer_voxeldata(
@@ -173,10 +174,10 @@ def get_layer_voxeldata(
     """Return the VoxelData array to save for a napari layer.
 
     Layers created from a DataArray keep it in `meta["metadata"]`: the array they
-    were created from (`"source_xarray"`) and the array they display (`"xarray"`),
-    which differ when oblique data is resampled for display. The source is saved, so
-    oblique data keeps its own grid. Other layers, such as labels drawn by the user,
-    are reconstructed with `_convert_layer_to_voxeldata`.
+    were created from (`"source_xarray"`) and the array they display
+    (`"displayed_xarray"`), which differ when oblique data is resampled for display.
+    The source is saved, so oblique data keeps its own grid. Other layers, such as
+    labels drawn by the user, are reconstructed with `_convert_layer_to_voxeldata`.
 
     Parameters
     ----------
@@ -193,7 +194,7 @@ def get_layer_voxeldata(
         DataArray ready for saving.
     """
     metadata = meta.get("metadata", {})
-    display: xr.DataArray | None = metadata.get("xarray")
+    display: xr.DataArray | None = metadata.get("displayed_xarray")
     source: xr.DataArray | None = metadata.get("source_xarray")
     if source is None:
         source = display
