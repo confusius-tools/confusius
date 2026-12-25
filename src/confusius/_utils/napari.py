@@ -400,6 +400,50 @@ def build_napari_layer_data(
     return layers
 
 
+def map_labels_to_source(
+    data: npt.ArrayLike, display: xr.DataArray, source: xr.DataArray
+) -> xr.DataArray:
+    """Return a snapshot of painted labels on the source voxel grid.
+
+    Parameters
+    ----------
+    data : array-like
+        Integer labels painted on the display grid.
+    display : xarray.DataArray
+        VoxelData array describing the grid of the napari layer.
+    source : xarray.DataArray
+        VoxelData array defining the output grid and metadata.
+
+    Returns
+    -------
+    xarray.DataArray
+        VoxelData array with the painted IDs on the source grid. Voxels outside
+        the display grid are background (zero).
+
+    Raises
+    ------
+    ValueError
+        If the layer shape does not match the display grid.
+    """
+    from confusius.registration.resampling import resample_like
+
+    values = np.asarray(data)
+    if values.shape != display.shape:
+        raise ValueError("Labels layer shape does not match its voxel grid.")
+    # Equal shapes can hide a physical offset. On identical grids, detach the
+    # snapshot from napari's mutable paint buffer without resampling.
+    if display.xindexes["z"].equals(source.xindexes["z"]):
+        return source.copy(data=values.copy())
+    mapped = resample_like(
+        display.copy(data=values),
+        source,
+        np.eye(4),
+        interpolation="nearest",
+        fill_value=0,
+    )
+    return source.copy(data=mapped.values)
+
+
 def share_image_contrast_limits(
     layers: list[tuple[Any, dict[str, Any], Literal["image", "labels"]]],
 ) -> None:
