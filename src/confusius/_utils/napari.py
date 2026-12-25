@@ -431,9 +431,9 @@ def map_layer_to_source(
     Returns
     -------
     xarray.DataArray
-        Copy of `source` holding `data`. Voxels outside the display grid are zero. Data
-        that needs no resampling is not loaded when lazy, nor copied when already in
-        the order of `source`.
+        Copy of `source` holding `data`, without the storage encoding of `source`.
+        Voxels outside the display grid are zero. Data that needs no resampling is not
+        loaded when lazy, nor copied when already in the order of `source`.
 
     Raises
     ------
@@ -445,6 +445,9 @@ def map_layer_to_source(
     if np.shape(data) != display.shape:
         raise ValueError("Labels layer shape does not match its voxel grid.")
     layer_data = display.copy(data=data)
+    # `source` lends its grid and metadata, not how its own values were stored: an
+    # integer dtype on disk would round the layer data when it is saved to Zarr.
+    source = source.drop_encoding()
 
     # Positions in the sorted display of the entries of `source`. Comparing ranks rather
     # than looking labels up supports repeated labels.

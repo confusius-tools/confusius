@@ -16,7 +16,7 @@ from qtpy.QtWidgets import QComboBox, QFormLayout, QLineEdit
 import confusius._napari._data._save_panel as save_module
 from confusius._napari._data._save_panel import SavePanel
 from confusius._napari._signals._panel import SignalPanel
-from confusius.io import load
+from confusius.io import load, save
 from confusius.plotting.napari import (
     draw_napari_labels,
     extract_labels_from_layer,
@@ -387,6 +387,33 @@ def test_image_with_oblique_template_is_saved_on_its_grid(
     npt.assert_allclose(
         loaded.values[1:-1, 1:-1, 1:-1], volume.values[1:-1, 1:-1, 1:-1]
     )
+
+
+@pytest.mark.parametrize(
+    "volume_fixture", ["sample_voxeldata_3d", "sample_voxeldata_3d_oblique"]
+)
+def test_image_with_integer_template_keeps_fractional_values(
+    viewer, save_panel, qtbot, tmp_path, request, volume_fixture, notifications
+):
+    """An image is not stored with the integer dtype its template was loaded with."""
+    volume = request.getfixturevalue(volume_fixture)
+    save(volume.astype(np.int16), tmp_path / "template.zarr")
+    template = load(tmp_path / "template.zarr")
+    assert template.encoding["dtype"] == np.int16
+    _, [image] = plot_napari(template, viewer=viewer)
+    processed = viewer.add_image(
+        np.full(image.data.shape, 1.25, dtype=np.float32), name="processed"
+    )
+    save_panel._layer_combo.setCurrentText(processed.name)
+    save_panel._template_combo.setCurrentText(image.name)
+
+    _save(save_panel, qtbot, tmp_path / "processed.zarr")
+
+    assert notifications["error"] == []
+    loaded = load(tmp_path / "processed.zarr")
+    assert np.issubdtype(loaded.dtype, np.floating)
+    npt.assert_allclose(loaded.values, 1.25)
+    npt.assert_allclose(loaded.vd.voxel_to_world, volume.vd.voxel_to_world)
 
 
 @pytest.mark.filterwarnings("ignore:.*non-uniform spacing")
