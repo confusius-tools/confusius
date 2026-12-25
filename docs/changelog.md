@@ -10,6 +10,19 @@ icon: lucide/history
 
 Current development version for the next ConfUSIus release.
 
+### :boom: Breaking changes
+
+- [`extract_labels_from_layer`][confusius.plotting.extract_labels_from_layer]
+  now returns a single integer label map matching the saved layer. The extra
+  `mask` dimension is gone. Replace `labels.sel(mask=2)` with
+  `labels.where(labels == 2, 0)` to isolate label 2
+  ([#652](https://github.com/confusius-tools/confusius/pull/652)).
+- Napari layers created by ConfUSIus keep the DataArray they display in
+  `layer.metadata["displayed_xarray"]` instead of `layer.metadata["xarray"]`. Scripts
+  reading `layer.metadata["xarray"]` must be updated. `layer.metadata["source_xarray"]`,
+  the DataArray the layer was created from, is unchanged
+  ([#655](https://github.com/confusius-tools/confusius/pull/655)).
+
 ### :frame_photo: Napari plugin
 
 - Saving a Labels layer created by
@@ -18,16 +31,6 @@ Current development version for the next ConfUSIus release.
   even when the layer itself is selected under **Coordinates from**. The saved
   map excludes the background image and its acquisition timing
   ([#652](https://github.com/confusius-tools/confusius/pull/652)).
-- **Breaking change**. [`extract_labels_from_layer`][confusius.plotting.extract_labels_from_layer]
-  now returns a single integer label map matching the saved layer. The extra
-  `mask` dimension is gone. Replace `labels.sel(mask=2)` with
-  `labels.where(labels == 2, 0)` to isolate label 2
-  ([#652](https://github.com/confusius-tools/confusius/pull/652)).
-- **Breaking:** napari layers created by ConfUSIus keep the DataArray they display in
-  `layer.metadata["displayed_xarray"]` instead of `layer.metadata["xarray"]`. Scripts
-  reading `layer.metadata["xarray"]` must be updated. `layer.metadata["source_xarray"]`,
-  the DataArray the layer was created from, is unchanged
-  ([#655](https://github.com/confusius-tools/confusius/pull/655)).
 - Labels drawn over an oblique image are saved on the image's own grid instead of the
   axis-aligned grid it is displayed on. This applies to Labels layers added from the
   Signals panel and to layers saved from the Data I/O Save panel with a "Coordinates
