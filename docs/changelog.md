@@ -10,6 +10,14 @@ icon: lucide/history
 
 Current development version for the next ConfUSIus release.
 
+### :boom: Breaking changes
+
+- [`extract_labels_from_layer`][confusius.plotting.extract_labels_from_layer]
+  now returns a single integer label map matching the saved layer. The extra
+  `mask` dimension is gone. Replace `labels.sel(mask=2)` with
+  `labels.where(labels == 2, 0)` to isolate label 2
+  ([#652](https://github.com/confusius-tools/confusius/pull/652)).
+
 ### :frame_photo: Napari plugin
 
 - Saving a Labels layer created by
@@ -17,11 +25,6 @@ Current development version for the next ConfUSIus release.
   UI now writes the painted integer labels on the background's original grid,
   even when the layer itself is selected under **Coordinates from**. The saved
   map excludes the background image and its acquisition timing
-  ([#652](https://github.com/confusius-tools/confusius/pull/652)).
-- **Breaking change**. [`extract_labels_from_layer`][confusius.plotting.extract_labels_from_layer]
-  now returns a single integer label map matching the saved layer. The extra
-  `mask` dimension is gone. Replace `labels.sel(mask=2)` with
-  `labels.where(labels == 2, 0)` to isolate label 2
   ([#652](https://github.com/confusius-tools/confusius/pull/652)).
 - **Breaking:** napari layers created by ConfUSIus keep the DataArray they display in
   `layer.metadata["displayed_xarray"]` instead of `layer.metadata["xarray"]`. Scripts
