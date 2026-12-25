@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import xarray as xr
@@ -13,8 +13,11 @@ from qtpy.QtWidgets import QDockWidget, QWidget
 from confusius._dims import TIME_DIM
 from confusius._napari._qt import find_main_window
 from confusius._napari._registration._panel_utils import (
+    _get_displayed_dataarray,
     _get_image_display_kwargs_from_layer,
+    _prepare_between_scan_data,
     _preserve_view,
+    _set_layer_dataarray,
 )
 from confusius._napari._registration._progress import (
     NapariRegistrationProgressPlotterBridge,
@@ -52,9 +55,10 @@ def setup_volumewise_progress(
     panel : RegistrationPanel
         Registration panel whose viewer and progress widgets are updated.
     moving_layer : napari.layers.Image
-        Source moving layer shown in the viewer.
+        Source moving layer shown in the viewer. The previews are on the grid it
+        displays.
     moving : xarray.DataArray
-        Moving data used to seed the preview layer.
+        Moving data the layer was created from.
     layer_name : str
         Name for the live output layer.
 
@@ -72,17 +76,10 @@ def setup_volumewise_progress(
     display_kwargs["colormap"] = "cyan"
     display_kwargs["blending"] = "additive"
     contrast_limits = tuple(calc_data_range(moving.data))
-    preview_data = np.full(
-        moving.shape,
-        fill_value=float(np.min(moving.data)),
-        dtype=np.asarray(moving.data).dtype,
-    )
-    preview = xr.DataArray(
-        preview_data,
-        dims=moving.dims,
-        coords=moving.coords,
-        attrs=moving.attrs.copy(),
-    )
+    # The previews reuse the copy the moving layer already displays: resampling an
+    # oblique series for display again froze the viewer when the run started.
+    displayed_moving = _get_displayed_dataarray(moving_layer)
+    preview = xr.full_like(displayed_moving, float(np.min(moving.data)))
 
     with _preserve_view(panel.viewer):
         try:
@@ -91,7 +88,7 @@ def setup_volumewise_progress(
             )
             if moving_preview_layer is None:
                 _, [moving_preview_layer] = plot_napari(
-                    moving,
+                    displayed_moving,
                     viewer=panel.viewer,
                     name=panel._volumewise_moving_preview_layer_name(),
                     show_colorbar=False,
@@ -100,14 +97,13 @@ def setup_volumewise_progress(
                 )
             else:
                 moving_preview_layer = cast("Image", moving_preview_layer)
-                panel._set_image_layer_data(
-                    moving_preview_layer, np.asarray(moving.data)
-                )
+                _set_layer_dataarray(moving_preview_layer, displayed_moving)
                 moving_preview_layer.colormap = moving_display_kwargs["colormap"]
                 moving_preview_layer.gamma = float(
                     moving_display_kwargs.get("gamma", 1.0)
                 )
                 moving_preview_layer.contrast_limits = contrast_limits
+            moving_preview_layer.metadata["source_xarray"] = moving
 
             fixed_preview_layer = panel._get_layer_by_name(
                 panel._volume_fixed_preview_layer_name()
@@ -148,6 +144,9 @@ def setup_volumewise_progress(
     return NapariRegistrationProgressReporter(
         bridge,
         n_frames=panel._volumewise_progress_total,
+        # Converting frames for display on the GUI thread froze the viewer on
+        # oblique data.
+        emit_displayed_frames=True,
     )
 
 
@@ -187,7 +186,7 @@ def update_volumewise_progress_frame(
     frame_index : int
         Time index of the completed frame.
     frame_data : object
-        Registered frame data emitted by the worker.
+        Registered frame emitted by the worker, as the layer displays it.
 
     Returns
     -------
@@ -204,7 +203,10 @@ def update_volumewise_progress_frame(
         return
     slicer: list[int | slice] = [slice(None) for _ in range(layer.data.ndim)]
     slicer[time_axis] = frame_index
-    np.asarray(layer.data)[tuple(slicer)] = frame_data
+    displayed_frame = np.asarray(layer.data)[tuple(slicer)]
+    if frame_data.shape != displayed_frame.shape:
+        return
+    displayed_frame[...] = frame_data
     layer.refresh()
 
 
@@ -255,7 +257,8 @@ def create_volume_progress_plotter(
     moving_layer : napari.layers.Image
         Source moving layer shown in the viewer.
     fixed_layer : napari.layers.Image
-        Source fixed layer shown in the viewer.
+        Source fixed layer shown in the viewer. The previews are on the grid it
+        displays.
     moving : xarray.DataArray
         Moving data used to seed the live preview.
     fixed : xarray.DataArray
@@ -287,6 +290,9 @@ def create_volume_progress_plotter(
     display_kwargs["colormap"] = "cyan"
     display_kwargs["blending"] = "additive"
 
+    # The previews are built on the grid the fixed layer already displays: resampling
+    # oblique volumes for display again froze the viewer when the run started.
+    displayed_fixed = _prepare_between_scan_data(_get_displayed_dataarray(fixed_layer))
     try:
         seed_transform = (
             np.asarray(initial_transform, dtype=float)
@@ -295,19 +301,14 @@ def create_volume_progress_plotter(
         )
         preview = resample_like(
             moving,
-            fixed,
+            displayed_fixed,
             seed_transform,
             interpolation="linear",
         )
         preview_contrast_limits = tuple(calc_data_range(preview.data))
     except Exception as exc:  # noqa: BLE001
         panel._set_error(f"Could not seed progress layer: {exc}")
-        preview = xr.DataArray(
-            np.zeros(fixed.shape, dtype=np.float32),
-            coords=fixed.coords,
-            dims=fixed.dims,
-            attrs=fixed.attrs.copy(),
-        )
+        preview = xr.zeros_like(displayed_fixed, dtype=np.float32)
         preview_contrast_limits = tuple(calc_data_range(preview.data))
 
     with _preserve_view(panel.viewer):
@@ -317,7 +318,7 @@ def create_volume_progress_plotter(
             )
             if fixed_preview_layer is None:
                 _, [fixed_preview_layer] = plot_napari(
-                    fixed,
+                    displayed_fixed,
                     viewer=panel.viewer,
                     name=panel._volume_fixed_preview_layer_name(),
                     show_colorbar=False,
@@ -325,12 +326,13 @@ def create_volume_progress_plotter(
                 )
             else:
                 fixed_preview_layer = cast("Image", fixed_preview_layer)
-                panel._set_image_layer_data(fixed_preview_layer, np.asarray(fixed.data))
+                _set_layer_dataarray(fixed_preview_layer, displayed_fixed)
                 fixed_preview_layer.colormap = fixed_display_kwargs["colormap"]
                 fixed_preview_layer.gamma = float(
                     fixed_display_kwargs.get("gamma", 1.0)
                 )
                 fixed_preview_layer.visible = True
+            fixed_preview_layer.metadata["source_xarray"] = fixed
 
             moving_preview_layer = panel._get_layer_by_name(
                 panel._volume_moving_preview_layer_name()
@@ -346,9 +348,7 @@ def create_volume_progress_plotter(
                 )
             else:
                 moving_preview_layer = cast("Image", moving_preview_layer)
-                panel._set_image_layer_data(
-                    moving_preview_layer, np.asarray(preview.data)
-                )
+                _set_layer_dataarray(moving_preview_layer, preview)
                 moving_preview_layer.colormap = moving_display_kwargs["colormap"]
                 moving_preview_layer.blending = moving_display_kwargs["blending"]
                 moving_preview_layer.gamma = float(
@@ -382,7 +382,15 @@ def create_volume_progress_plotter(
     if plotter is not None:
         plotter.reset()
         bridge.metric_updated.connect(plotter.add_metric)
-    return make_napari_progress_factory(bridge)
+    # Previews are resampled by the worker straight onto the grid the layer displays:
+    # converting them for display on the GUI thread froze the viewer on oblique data.
+    displayed = layer.metadata["displayed_xarray"]
+    displays_fixed_grid = displayed.shape == fixed.shape and np.allclose(
+        displayed.vd.voxel_to_world, fixed.vd.voxel_to_world
+    )
+    return make_napari_progress_factory(
+        bridge, display_reference=None if displays_fixed_grid else displayed
+    )
 
 
 def update_progress_layer(panel: RegistrationPanel, arr: object) -> None:
@@ -393,7 +401,8 @@ def update_progress_layer(panel: RegistrationPanel, arr: object) -> None:
     panel : RegistrationPanel
         Registration panel whose between-scan preview layer is updated.
     arr : object
-        Intermediate resampled array emitted by the worker.
+        Intermediate resampled array emitted by the worker, on the grid the layer
+        displays.
 
     Returns
     -------
@@ -407,7 +416,8 @@ def update_progress_layer(panel: RegistrationPanel, arr: object) -> None:
         return
     if arr.shape != layer.data.shape:
         return
-    panel._set_image_layer_data(layer, arr)
+    # napari's stubs declare `data` read-only on the base layer class.
+    cast("Any", layer).data = arr
 
 
 def teardown_volume_progress(panel: RegistrationPanel) -> None:

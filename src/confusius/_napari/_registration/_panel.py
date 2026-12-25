@@ -48,6 +48,7 @@ from confusius._napari._registration._panel_progress import (
 from confusius._napari._registration._panel_results import (
     on_volume_registration_finished,
     on_volumewise_registration_finished,
+    with_layer_data,
 )
 from confusius._napari._registration._panel_selection import (
     current_metric,
@@ -76,6 +77,7 @@ from confusius._napari._registration._panel_transforms import (
 )
 from confusius._napari._registration._panel_utils import (
     ScientificDoubleSpinBox,
+    _get_displayed_dataarray,
     _get_mask_dataarray,
     _get_source_dataarray,
     _is_registration_source_layer,
@@ -91,7 +93,10 @@ from confusius._napari._registration._transform_payloads import (
     OutputGridPayload,
     TransformPayload,
 )
-from confusius._utils.napari import get_napari_layer_geometry
+from confusius._utils.napari import (
+    build_labels_layer_metadata,
+    get_napari_layer_geometry,
+)
 from confusius.registration import register_volume, register_volumewise
 
 if TYPE_CHECKING:
@@ -1209,23 +1214,6 @@ class RegistrationPanel(QWidget):
     _current_resample_interpolation = current_resample_interpolation
     _current_transform_model = current_transform_model
 
-    def _set_image_layer_data(self, layer: Image, data: npt.NDArray[Any]) -> None:
-        """Assign image data despite the current napari stub mismatch.
-
-        Parameters
-        ----------
-        layer : napari.layers.Image
-            Image layer whose data should be replaced.
-        data : numpy.ndarray
-            Replacement array.
-
-        Returns
-        -------
-        None
-            Updates `layer` in place.
-        """
-        cast("Any", layer).data = data
-
     def _make_unique_layer_name(self, base_name: str) -> str:
         """Return a viewer-unique layer name based on `base_name`.
 
@@ -1459,12 +1447,15 @@ class RegistrationPanel(QWidget):
         """Add a mask Labels layer aligned to the selected reference layer's grid.
 
         The grid (spatial dims, shape, scale, and translate) is taken from the
-        source DataArray of the layer selected in `reference_combo`, so the mask
-        passes coordinate validation against that layer during registration.
-        `_get_source_dataarray` always returns VoxelData (a real ConfUSIus DataArray,
-        or a reconstruction that ends with `assign_index`), so scale and translate come
-        from its voxel-to-world geometry through `get_napari_layer_geometry`, like those
-        of the reference layer itself.
+        displayed DataArray of the layer selected in `reference_combo`, so the mask
+        is painted on the grid the viewer shows and passes coordinate validation
+        against that layer during registration. `_get_displayed_dataarray` always
+        returns VoxelData (a real ConfUSIus DataArray, or a reconstruction that ends
+        with `assign_index`), so scale and translate come from its voxel-to-world
+        geometry through `get_napari_layer_geometry`, like those of the reference
+        layer itself. The mask carries the same label templates as labels added from
+        the Signals panel, so it is saved on the grid of the reference layer's own
+        array.
 
         Parameters
         ----------
@@ -1478,7 +1469,7 @@ class RegistrationPanel(QWidget):
             self._set_error(f"Select a layer before creating the {name.lower()}.")
             return
         try:
-            source = _get_source_dataarray(layer)
+            source = _get_displayed_dataarray(layer)
         except Exception as exc:  # noqa: BLE001
             self._set_error(str(exc))
             return
@@ -1503,6 +1494,17 @@ class RegistrationPanel(QWidget):
             scale=scale,
             translate=translate,
             axis_labels=axis_labels,
+            metadata=build_labels_layer_metadata(
+                {
+                    key: layer.metadata[key]
+                    for key in ("displayed_xarray", "source_xarray")
+                    # A `source_xarray` key holding `None` must fall back to the
+                    # displayed array.
+                    if layer.metadata.get(key) is not None
+                },
+                name,
+                spatial.shape,
+            ),
             **kwargs,
         )
 
@@ -1721,12 +1723,12 @@ class RegistrationPanel(QWidget):
             try:
                 fixed_mask_layer = self._selected_layer(self._fixed_mask_combo)
                 if fixed_mask_layer is not None:
-                    fixed_mask = _get_mask_dataarray(fixed_mask_layer, fixed)
+                    fixed_mask = _get_mask_dataarray(fixed_mask_layer, fixed_layer)
                     fixed_mask_layer_name = fixed_mask_layer.name
 
                 moving_mask_layer = self._selected_layer(self._moving_mask_combo)
                 if moving_mask_layer is not None:
-                    moving_mask = _get_mask_dataarray(moving_mask_layer, moving)
+                    moving_mask = _get_mask_dataarray(moving_mask_layer, moving_layer)
                     moving_mask_layer_name = moving_mask_layer.name
             except ValueError as exc:
                 self._set_error(str(exc))
@@ -1812,7 +1814,7 @@ class RegistrationPanel(QWidget):
             except Exception:  # noqa: BLE001
                 return
 
-            worker = thread_worker(register_volume)(
+            worker = thread_worker(with_layer_data(register_volume))(
                 moving,
                 fixed,
                 fixed_mask=fixed_mask,
@@ -1844,7 +1846,7 @@ class RegistrationPanel(QWidget):
             self._begin_work()
             worker.returned.connect(
                 lambda result: on_volume_registration_finished(
-                    self, volume_payload, result
+                    self, volume_payload, *result
                 )
             )
         else:
@@ -1917,7 +1919,7 @@ class RegistrationPanel(QWidget):
                 ),
             )
 
-            worker = thread_worker(register_volumewise)(
+            worker = thread_worker(with_layer_data(register_volumewise))(
                 moving,
                 reference_time=volumewise_payload["reference_time"],
                 fixed=fixed_dataarray,
@@ -1948,7 +1950,7 @@ class RegistrationPanel(QWidget):
             self._begin_work()
             worker.returned.connect(
                 lambda result: on_volumewise_registration_finished(
-                    self, volumewise_payload, result
+                    self, volumewise_payload, *result
                 )
             )
         worker.errored.connect(lambda exc: on_registration_failed(self, exc))

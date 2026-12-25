@@ -17,7 +17,8 @@ thread starts:
   implements the [`RegistrationProgress`][confusius.registration.RegistrationProgress]
   protocol. It is constructed inside `register_volume` (i.e. on the worker thread) and
   resamples the moving image at every iteration using the current tentative transform,
-  forwarding the resulting array to the bridge.
+  onto the grid the preview layer displays, forwarding the resulting array to the
+  bridge.
 
 Connection lifecycle:
 
@@ -40,6 +41,8 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import numpy as np
 from qtpy.QtCore import QObject, Signal
 
+from confusius._utils.napari import build_napari_layer_data
+from confusius.registration._utils import voxeldata_to_sitk_image
 from confusius.registration.progress import _resample_intermediate
 
 if TYPE_CHECKING:
@@ -65,7 +68,7 @@ class NapariRegistrationProgressPlotterBridge(QObject):
 
     iterated = Signal(object)
     """Emitted at every optimizer iteration with the resampled moving image as a numpy
-    array in numpy axis order (matching `fixed`)."""
+    array in numpy axis order, on the grid the preview layer displays."""
 
     metric_updated = Signal(float)
     """Emitted at every optimizer iteration with the current optimizer metric value (a
@@ -109,6 +112,10 @@ class NapariRegistrationProgressPlotter:
         Kept for signature compatibility with the matplotlib plotter factory. The
         napari preview streams the full resampled moving image directly, so no
         slice count is applied here.
+    reference_img : SimpleITK.Image, optional
+        Image defining the grid of the emitted preview, such as the axis-aligned grid
+        napari displays an oblique fixed image on. If not provided, the preview is on
+        the grid of `fixed_img`.
     """
 
     def __init__(
@@ -122,10 +129,11 @@ class NapariRegistrationProgressPlotter:
         plot_composite: bool = True,
         resample_kwargs: dict[str, Any] | None = None,
         max_composite_slices: int | None = 9,
+        reference_img: sitk.Image | None = None,
     ) -> None:
         self._bridge = bridge
         self._method = registration_method
-        self._fixed_img = fixed_img
+        self._reference_img = fixed_img if reference_img is None else reference_img
         self._moving_img = moving_img
         _kw = dict(resample_kwargs or {})
         self._interpolation = cast(
@@ -156,7 +164,7 @@ class NapariRegistrationProgressPlotter:
         resampled = _resample_intermediate(
             self._method,
             self._moving_img,
-            self._fixed_img,
+            self._reference_img,
             interpolation=self._interpolation,
             fill_value=self._fill_value,
             sitk_threads=self._sitk_threads,
@@ -201,6 +209,10 @@ class NapariRegistrationProgressReporter:
         GUI-thread signal bridge used to forward progress updates.
     n_frames : int
         Number of frames that will be registered.
+    emit_displayed_frames : bool, default: False
+        Whether to emit each frame as napari displays it, which resamples oblique
+        frames onto an axis-aligned grid, instead of its own values. The conversion
+        runs in the thread reporting the frame, keeping it off the GUI thread.
     """
 
     def __init__(
@@ -208,9 +220,11 @@ class NapariRegistrationProgressReporter:
         bridge: NapariRegistrationProgressReporterBridge,
         *,
         n_frames: int,
+        emit_displayed_frames: bool = False,
     ) -> None:
         self._bridge = bridge
         self._n_frames = n_frames
+        self._emit_displayed_frames = emit_displayed_frames
         self._completed_frames: set[int] = set()
         self._lock = Lock()
 
@@ -227,7 +241,8 @@ class NapariRegistrationProgressReporter:
         frame_index : int
             Index of the completed frame.
         registered_frame : xarray.DataArray
-            Registered frame data to write into the napari output layer.
+            Registered frame data to write into the napari output layer. Must be a
+            VoxelData array when displayed frames are emitted.
         diagnostics : confusius.registration.RegistrationDiagnostics
             Diagnostics collected for the completed frame.
         """
@@ -237,9 +252,12 @@ class NapariRegistrationProgressReporter:
             completed = len(self._completed_frames)
             total = self._n_frames
         self._bridge.frame_progress.emit(completed, total)
-        self._bridge.frame_completed.emit(
-            frame_index, np.asarray(registered_frame.values)
+        frame_data = (
+            build_napari_layer_data(registered_frame, layer_type="image")[0][0]
+            if self._emit_displayed_frames
+            else registered_frame.values
         )
+        self._bridge.frame_completed.emit(frame_index, np.asarray(frame_data))
 
     def close(self) -> None:
         """Signal the end of the volumewise run."""
@@ -248,6 +266,7 @@ class NapariRegistrationProgressReporter:
 
 def make_napari_progress_factory(
     bridge: NapariRegistrationProgressPlotterBridge,
+    display_reference: xr.DataArray | None = None,
 ) -> Callable[..., RegistrationProgress]:
     """Return a progress-plotter factory bound to a bridge.
 
@@ -262,6 +281,10 @@ def make_napari_progress_factory(
     ----------
     bridge : NapariRegistrationProgressPlotterBridge
         GUI-thread bridge the constructed reporter will emit through.
+    display_reference : xarray.DataArray, optional
+        VoxelData array whose grid the previews are resampled onto, such as the
+        `displayed_xarray` of the preview layer of an oblique fixed image. If not
+        provided, previews are on the grid of the fixed image.
 
     Returns
     -------
@@ -269,6 +292,14 @@ def make_napari_progress_factory(
         Factory suitable as the `progress_plotter` argument of
         [`register_volume`][confusius.registration.register_volume].
     """
+
+    # Converted like `register_volume` converts the fixed image, so the emitted array
+    # is in the axis order of `display_reference`.
+    reference_img = (
+        None
+        if display_reference is None
+        else voxeldata_to_sitk_image(display_reference)
+    )
 
     def factory(
         registration_method: sitk.ImageRegistrationMethod,
@@ -316,6 +347,7 @@ def make_napari_progress_factory(
             plot_composite=plot_composite,
             resample_kwargs=resample_kwargs,
             max_composite_slices=max_composite_slices,
+            reference_img=reference_img,
         )
 
     return factory
