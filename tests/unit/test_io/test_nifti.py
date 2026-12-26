@@ -1114,36 +1114,6 @@ class TestLoadNifti:
             loaded.vd.transforms["bspline_initialization"], extra_affine
         )
 
-    def test_load_nifti_renames_former_sidecar_transforms(self, tmp_path: Path) -> None:
-        """Sidecars saved before 0.11.0 name transforms `world_to_<space>`."""
-        brain = np.diag([2.0, 2.0, 2.0, 1.0]).tolist()
-        path = _write_nifti(
-            tmp_path / "old.nii.gz",
-            _make_image((2, 3, 4)),
-            {"ConfUSIusAffines": {"world_to_brain": brain}},
-        )
-
-        with pytest.warns(FutureWarning, match="'world_to_brain' was renamed 'brain'"):
-            loaded = load_nifti(path)
-
-        assert "world_to_brain" not in loaded.vd.transforms
-        np.testing.assert_array_equal(loaded.vd.transforms["brain"], brain)
-
-    def test_save_nifti_accepts_former_transform_names(self, tmp_path: Path) -> None:
-        """`sform="world_to_<space>"` selects the transform renamed `<space>`."""
-        brain = np.diag([2.0, 2.0, 2.0, 1.0])
-        data = create_voxeldata(
-            np.zeros((2, 3, 4), np.float32),
-            dims=("k", "j", "i"),
-            voxel_to_world=np.eye(4),
-        ).vd.assign_transforms(brain=brain)
-
-        with pytest.warns(FutureWarning, match="'world_to_brain' was renamed 'brain'"):
-            save_nifti(data, tmp_path / "data.nii.gz", sform="world_to_brain")
-
-        image = nib.nifti1.Nifti1Image.from_filename(tmp_path / "data.nii.gz")
-        np.testing.assert_array_equal(image.get_sform(), brain)
-
 
 class TestSaveNifti:
     """Tests for `save_nifti` function."""

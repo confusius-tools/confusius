@@ -220,28 +220,6 @@ def canonicalize_voxeldata(data: xr.DataArray, **validate_kwargs: Any) -> xr.Dat
     return result
 
 
-def ensure_voxeldata(data: xr.DataArray, **validate_kwargs: Any) -> xr.DataArray:
-    """Canonicalize and validate. Deprecated: use `canonicalize_voxeldata`.
-
-    Parameters
-    ----------
-    data : xarray.DataArray
-        DataArray to canonicalize and validate.
-    **validate_kwargs : Any
-        Keyword arguments forwarded to
-        [canonicalize_voxeldata][confusius.validation.canonicalize_voxeldata].
-
-    Returns
-    -------
-    xarray.DataArray
-        Canonicalized VoxelData array.
-    """
-    from confusius._utils.deprecation import warn_deprecated
-
-    warn_deprecated("ensure_voxeldata", "canonicalize_voxeldata", removed_in="0.12.0")
-    return canonicalize_voxeldata(data, **validate_kwargs)
-
-
 def validate_voxeldata(
     data: xr.DataArray,
     *,

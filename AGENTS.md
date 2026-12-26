@@ -33,8 +33,6 @@ Ownership:
 - VoxelData owns geometry, space transforms, generic mask/label validation, extraction
   (`.vd.extract_with_mask`/`.vd.extract_with_labels`/`.vd.unmask`), and Zarr
   persistence. Use `voxeldata` or `.vd` directly; never re-export or reimplement them.
-  Don't extend the deprecated stubs removed in 0.12.0 (`confusius.extract`, the affine
-  functions in `confusius.xarray`, `.fusi.translate`/`rotate`/..., `ensure_voxeldata`).
 - ConfUSIus owns acquisition policy: constructor defaults, loaders, timing and
   `slice_time` semantics, and the acquisition-aware validators in
   `confusius.validation`.
@@ -119,7 +117,6 @@ src/confusius/
 ├── datasets/       # Downloaders for public fUSI/atlas datasets
 ├── decoding/       # Searchlight decoding
 ├── decomposition/  # PCA/ICA/NMF on VoxelData (_base.py)
-├── extract/        # Deprecated stubs forwarding to VoxelData, removed in 0.12.0
 ├── glm/            # First-/second-level GLM (design, contrasts, HRF models)
 ├── io/             # NIfTI, AUTC, EchoFrame, SCAN readers/writers (I/O boundary)
 ├── iq/             # IQ data clutter filtering and power reduction

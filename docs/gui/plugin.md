@@ -410,7 +410,3 @@ and manual napari layer transforms.
 | **Load** | Read a transform from a `.json`, `.nii`, `.nii.gz`, or `.zarr` file. |
 | **Forward** | Apply the transform onto its target grid. |
 | **Inverse** | Apply the inverse transform onto its source grid. For B-spline transforms the inverse is approximate: the transform is sampled on the source grid and the resulting displacement field is inverted. |
-
-B-spline transforms saved by earlier ConfUSIus versions still load with their affine
-initialization, with a `FutureWarning`: ConfUSIus 0.12.0 will ignore it. Run the
-registration again to save a current file.
