@@ -10,7 +10,9 @@ Writer functions are plain Python, no napari viewer required. Tests verify that:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 import numpy.testing as npt
@@ -350,3 +352,171 @@ class TestWriteEditedLabels:
         write_zarr_labels(str(path), np.asarray(data), dict(meta))
 
         npt.assert_array_equal(load(path).values, rotated_labels.values)
+
+
+class TestWriteDrawnLabels:
+    """Labels painted on a `draw_napari_labels` layer are saved as a label map."""
+
+    @pytest.mark.parametrize("writer", [write_nifti_labels, write_zarr_labels])
+    @pytest.mark.parametrize(
+        "background_name", ["sample_voxeldata_3d", "sample_voxeldata_3dt"]
+    )
+    def test_painted_labels_are_saved_on_background_grid(
+        self,
+        tmp_path: Path,
+        request: pytest.FixtureRequest,
+        background_name: str,
+        writer: Callable[[str, Any, dict], list[str]],
+    ) -> None:
+        """The saved file is an integer label map usable for signal extraction."""
+        from napari import Viewer
+        from napari.components import ViewerModel
+
+        from confusius.plotting import draw_napari_labels, extract_labels_from_layer
+
+        background = request.getfixturevalue(background_name)
+        if "time" not in background.dims:
+            # A single frame can still carry absolute acquisition times per slice.
+            background = background.assign_coords(
+                slice_time=xr.DataArray(
+                    np.arange(background.sizes["k"]) * 0.1,
+                    dims="k",
+                    attrs={
+                        "units": "s",
+                        "volume_acquisition_reference": "start",
+                        "volume_acquisition_duration": 0.05,
+                    },
+                )
+            )
+        # A headless ViewerModel stands in for a Viewer, which needs OpenGL.
+        viewer = cast("Viewer", ViewerModel())
+        _, labels_layer = draw_napari_labels(background, viewer=viewer)
+        # napari's paint tool writes into the layer data in place.
+        painted = np.asarray(labels_layer.data)
+        painted[0, :3] = 2
+        painted[2:, 4:] = 5
+
+        suffix = ".nii.gz" if writer is write_nifti_labels else ".zarr"
+        path = tmp_path / f"labels{suffix}"
+        writer(str(path), labels_layer.data, {"metadata": labels_layer.metadata})
+
+        loaded = load(path).compute()
+        assert loaded.dims == ("k", "j", "i")
+        assert "time" not in loaded.coords
+        assert "slice_time" not in loaded.coords
+        assert np.issubdtype(loaded.dtype, np.integer)
+        npt.assert_array_equal(loaded.values, painted)
+        npt.assert_allclose(loaded.vd.voxel_to_world, background.vd.voxel_to_world)
+
+        extracted = extract_labels_from_layer(labels_layer, background)
+        assert "slice_time" not in extracted.coords
+        assert "time" not in extracted.coords
+        # NIfTI stores the affine at single precision. Label IDs must match exactly.
+        npt.assert_array_equal(extracted.values, loaded.values)
+        npt.assert_allclose(extracted.vd.voxel_to_world, loaded.vd.voxel_to_world)
+
+        recording = (
+            background
+            if "time" in background.dims
+            else background.expand_dims(time=[0.0])
+        )
+        signals = recording.vd.extract_with_labels(loaded)
+        for label in (2, 5):
+            npt.assert_allclose(
+                signals.sel(region=label).values,
+                recording.where(loaded == label).mean(("k", "j", "i")).values,
+            )
+
+    def test_labels_painted_over_oblique_background_are_saved_on_its_grid(
+        self, tmp_path: Path, rotated_labels: xr.DataArray
+    ) -> None:
+        """Labels painted on the display grid map back to the background's voxels."""
+        from napari import Viewer
+        from napari.components import ViewerModel
+
+        from confusius.plotting import draw_napari_labels, extract_labels_from_layer
+
+        background = rotated_labels.astype(np.float32)
+        # A headless ViewerModel stands in for a Viewer, which needs OpenGL.
+        viewer = cast("Viewer", ViewerModel())
+        _, labels_layer = draw_napari_labels(background, viewer=viewer)
+        painted = np.asarray(labels_layer.data)
+        painted[...] = np.random.default_rng(1).integers(4, 9, size=painted.shape)
+
+        path = tmp_path / "labels.zarr"
+        write_zarr_labels(
+            str(path), labels_layer.data, {"metadata": labels_layer.metadata}
+        )
+
+        # Naive nearest-neighbour oracle: each background voxel takes the label
+        # painted on the display voxel closest to its world position.
+        display_grid = np.eye(4)
+        display_grid[:3, :3] = np.diag(labels_layer.scale)
+        display_grid[:3, 3] = labels_layer.translate
+        source_grid = background.vd.voxel_to_world
+        voxels = np.indices(background.shape).reshape(3, -1)
+        world = source_grid[:3, :3] @ voxels + source_grid[:3, 3:]
+        display_voxels = np.linalg.solve(
+            display_grid[:3, :3], world - display_grid[:3, 3:]
+        )
+        nearest = tuple(np.rint(display_voxels).astype(int))
+        expected = painted[nearest].reshape(background.shape)
+
+        loaded = load(path)
+        npt.assert_allclose(loaded.vd.voxel_to_world, source_grid)
+        assert loaded.dtype == np.int32
+        npt.assert_array_equal(loaded.values, expected)
+        xr.testing.assert_equal(
+            extract_labels_from_layer(labels_layer, background), loaded
+        )
+
+    def test_replaced_data_with_another_shape_raises(
+        self, tmp_path: Path, sample_voxeldata_3d: xr.DataArray
+    ) -> None:
+        """A cropped layer is rejected rather than saved as an empty label map."""
+        from napari import Viewer
+        from napari.components import ViewerModel
+
+        from confusius.plotting import draw_napari_labels
+
+        # A headless ViewerModel stands in for a Viewer, which needs OpenGL.
+        viewer = cast("Viewer", ViewerModel())
+        _, labels_layer = draw_napari_labels(sample_voxeldata_3d, viewer=viewer)
+        cropped = np.ones_like(labels_layer.data)[..., :-1]
+
+        path = tmp_path / "labels.nii.gz"
+        with pytest.raises(ValueError, match="shape does not match"):
+            write_nifti_labels(str(path), cropped, {"metadata": labels_layer.metadata})
+        assert not path.exists()
+
+    def test_labels_do_not_inherit_storage_encoding_of_zarr_background(
+        self, tmp_path: Path, sample_voxeldata_3d: xr.DataArray
+    ) -> None:
+        """Labels stay integers when their background was loaded from Zarr."""
+        from napari import Viewer
+        from napari.components import ViewerModel
+
+        from confusius.io import save
+        from confusius.plotting import draw_napari_labels, extract_labels_from_layer
+
+        save(sample_voxeldata_3d.astype(np.float32), tmp_path / "background.zarr")
+        background = load(tmp_path / "background.zarr")
+        # A headless ViewerModel stands in for a Viewer, which needs OpenGL.
+        viewer = cast("Viewer", ViewerModel())
+        _, labels_layer = draw_napari_labels(background, viewer=viewer)
+
+        # An unpainted layer is saved from its template.
+        unpainted_path = tmp_path / "unpainted.zarr"
+        write_zarr_labels(
+            str(unpainted_path),
+            labels_layer.data,
+            {"metadata": labels_layer.metadata},
+        )
+        assert load(unpainted_path).dtype == np.int32
+
+        np.asarray(labels_layer.data)[0, :2, :2] = 300
+        extracted = extract_labels_from_layer(labels_layer, background)
+        save(extracted, tmp_path / "extracted.zarr")
+        loaded = load(tmp_path / "extracted.zarr")
+        assert loaded.dtype == np.int32
+        npt.assert_array_equal(loaded.values, labels_layer.data)

@@ -15,15 +15,14 @@ import napari
 import numpy as np
 import xarray as xr
 
-from confusius._dims import CORE_DIMS, POSE_DIM, TIME_DIM, VOXEL_DIMS, WORLD_DIMS
+from confusius._dims import POSE_DIM, TIME_DIM, VOXEL_DIMS, WORLD_DIMS
 from confusius._utils.napari import (
     build_napari_layer_data,
     get_napari_layer_geometry,
+    map_labels_to_source,
     share_image_contrast_limits,
 )
-from confusius.registration import resample_like
 from confusius.validation import canonicalize_voxeldata
-from confusius.xarray import create_voxeldata
 
 if TYPE_CHECKING:
     from napari import Viewer
@@ -281,6 +280,55 @@ def plot_napari(
     return viewer, layers
 
 
+def _get_label_grid(data: xr.DataArray) -> xr.DataArray:
+    """Remove acquisition timing and storage encoding from a reference grid.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        VoxelData array used as the painting background.
+
+    Returns
+    -------
+    xarray.DataArray
+        VoxelData array without time, timing coordinates, or storage encoding.
+    """
+    # Selecting a single frame leaves a scalar time and a slice_time coordinate
+    # indexed only by the sweep dimension. Neither belongs on a label map.
+    data = data.drop_vars(
+        [
+            coord_name
+            for coord_name, coord in data.coords.items()
+            if coord_name in (TIME_DIM, "slice_time") or TIME_DIM in coord.dims
+        ]
+    )
+    if TIME_DIM in data.dims:
+        data = data.isel({TIME_DIM: 0})
+    # Labels must not be stored with the dtype, scale, or fill value of the background.
+    return data.drop_encoding()
+
+
+def _make_label_template(data: xr.DataArray, name: str) -> xr.DataArray:
+    """Return an all-zero int32 label map on the spatial grid of a VoxelData array.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        VoxelData array whose spatial grid the label map uses.
+    name : str
+        Name of the label map.
+
+    Returns
+    -------
+    xarray.DataArray
+        All-zero label map, without the time dimension or attributes of `data`.
+    """
+    data = _get_label_grid(data)
+    template = data.copy(data=np.zeros(data.shape, dtype=np.int32))
+    template.attrs = {}
+    return template.rename(name)
+
+
 def draw_napari_labels(
     data: xr.DataArray,
     labels_layer_name: str = "labels",
@@ -331,7 +379,11 @@ def draw_napari_labels(
     -----
     The Labels layer is initialised with the same `scale` and `translate`
     parameters as the image layer so that the napari canvas shows a consistent
-    world coordinate frame regardless of voxel spacing or data origin.
+    world space regardless of voxel spacing or data origin.
+
+    Each voxel holds one label. Enable **Preserve labels** in napari to protect
+    existing labels when painting another region. Use separate layers for
+    overlapping regions.
 
     Oblique or sheared input is interpolated onto an axis-aligned grid for display;
     extraction then uses nearest-neighbor interpolation to return painted labels
@@ -374,7 +426,13 @@ def draw_napari_labels(
         "scale": [scale[i] for i in spatial_indices],
         "translate": [translate[i] for i in spatial_indices],
         "axis_labels": [axis_labels[i] for i in spatial_indices],
-        "metadata": {"xarray": display_data, "source_xarray": data},
+        # The napari writers save the layer's `source_xarray` with the painted edits,
+        # so the metadata holds label templates rather than the background image,
+        # which would otherwise be saved in place of the labels.
+        "metadata": {
+            "xarray": _make_label_template(display_data, labels_layer_name),
+            "source_xarray": _make_label_template(data, labels_layer_name),
+        },
     }
     units = [all_units[i] for i in spatial_indices]
     if any(unit is not None for unit in units):
@@ -418,14 +476,9 @@ def extract_labels_from_layer(
     Returns
     -------
     xarray.DataArray
-        Stacked integer VoxelData array where the `mask` coordinate holds each unique
-        non-zero label integer. Each layer has values `m` where the user painted label
-        `m` and `0` elsewhere. This format is directly compatible with
-        [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels],
-        [`plot_contours`][confusius.plotting.plot_contours], and
-        [`VolumePlotter.add_contours`][confusius.plotting.VolumePlotter.add_contours],
-        and can be sliced by label (e.g. `label_map.sel(mask=2)`) for per-label display.
-        The `attrs` dict carries:
+        One integer VoxelData array on the reference grid, without a time
+        dimension. Each voxel holds its painted label ID or zero for background.
+        The following attributes describe the layer and its colors.
 
         - `"long_name"`: "Drawn label map"
         - `"labels_layer_name"`: name of the source napari layer.
@@ -458,97 +511,37 @@ def extract_labels_from_layer(
     >>> # … paint labels in the viewer …
     >>> label_map = extract_labels_from_layer(labels_layer, pwd.mean("time"))
     >>> label_map.dims
-    ('mask', 'k', 'j', 'i')
-    >>> # Slice a single label for display alongside a seed map.
-    >>> label_map.sel(mask=2)
+    ('k', 'j', 'i')
+    >>> # Keep label 2 and set all other voxels to background.
+    >>> label_map.where(label_map == 2, 0)
     >>> # Use the label map for region-based analysis.
     >>> from voxeldata.extract import extract_with_labels
     >>> signals = extract_with_labels(pwd, label_map)
     """
-    data = canonicalize_voxeldata(data)
-
-    label_array = np.asarray(labels_layer.data)
-    all_dims = [str(dim) for dim in data.dims]
-    time_dim = TIME_DIM if TIME_DIM in all_dims else None
-    spatial_dims = [d for d in all_dims if d != time_dim]
+    source = _get_label_grid(canonicalize_voxeldata(data))
     metadata_data = labels_layer.metadata.get("xarray")
-    display_data = (
-        canonicalize_voxeldata(metadata_data)
+    display = (
+        _get_label_grid(canonicalize_voxeldata(metadata_data))
         if isinstance(metadata_data, xr.DataArray)
-        else data
+        else source
     )
-    display_dims = [str(dim) for dim in display_data.dims if dim != TIME_DIM]
-    if label_array.shape != tuple(display_data.sizes[dim] for dim in display_dims):
-        raise ValueError("labels_layer shape does not match its voxel grid.")
-
-    # Equal array shapes do not imply equal physical grids after display resampling.
-    if not display_data.xindexes["z"].equals(data.xindexes["z"]):
-        painted = create_voxeldata(
-            label_array,
-            dims=display_dims,
-            k=display_data.coords["k"],
-            j=display_data.coords["j"],
-            i=display_data.coords["i"],
-            pose=display_data.coords.get(POSE_DIM)
-            if POSE_DIM in display_dims
-            else None,
-            voxel_to_world=display_data.vd.voxel_to_world,
-            units=display_data.vd.world_units,
-        )
-        label_array = resample_like(
-            painted, data, np.eye(4), interpolation="nearest", fill_value=0
-        ).values
-
-    # Copy auxiliary spatial coordinates only. Native voxel coords and `pose` are
-    # passed through `create_voxeldata`; derived `z`/`y`/`x` are rebuilt from the index.
-    aux_coords = {
-        name: coord
-        for name, coord in data.coords.items()
-        if set(coord.dims).issubset(spatial_dims)
-        and name not in WORLD_DIMS
-        and name not in CORE_DIMS
-    }
-
-    # Build a color lookup from the napari layer so downstream consumers
-    # (plot_napari, VolumePlotter.add_volume, add_contours) can render each
-    # label with exactly the color the user painted in the viewer.
-    # get_color() returns RGBA in [0, 1] for any non-zero label and works for
-    # both the default CyclicLabelColormap and any DirectLabelColormap.
-    unique_labels = np.unique(label_array)
+    label_map = map_labels_to_source(np.asarray(labels_layer.data), display, source)
+    unique_labels = np.unique(label_map.values)
     unique_labels = unique_labels[unique_labels != 0]
-    rgb_lookup: dict[int, list[int]] = {}
-    for label in unique_labels:
-        label_id = np.int64(label).item()
-        rgba = labels_layer.get_color(label_id)
-        if rgba is not None:
-            # Store 0-255 RGB (drop alpha) to match the atlas annotation convention.
-            rgb_lookup[label_id] = [round(c * 255) for c in rgba[:3]]
-
-    # Build one layer per label so the output matches the stacked mask format
-    # returned by the atlas accessor's get_masks: dims=["mask", *spatial_dims] with the
-    # mask coordinate holding integer label IDs. This allows per-label slicing
-    # (e.g. label_map.sel(mask=2)) and is directly accepted by
-    # extract_with_labels, plot_contours, and add_contours.
-    if len(unique_labels) == 0:
+    if not unique_labels.size:
         raise ValueError("No non-zero labels remain on the reference grid.")
 
-    layers = [np.where(label_array == k, k, 0).astype(np.int32) for k in unique_labels]
-    stacked = np.stack(layers, axis=0)
+    # Store 0-255 RGB (drop alpha) to match the atlas annotation convention.
+    rgb_lookup: dict[int, list[int]] = {}
+    for label in unique_labels:
+        label_id = int(label)
+        rgba = labels_layer.get_color(label_id)
+        if rgba is not None:
+            rgb_lookup[label_id] = [round(c * 255) for c in rgba[:3]]
 
-    label_map = create_voxeldata(
-        stacked,
-        dims=["mask", *spatial_dims],
-        extra_coords={"mask": unique_labels.astype(np.int32)},
-        pose=data.coords.get(POSE_DIM) if POSE_DIM in spatial_dims else None,
-        k=data.coords.get("k") if "k" in spatial_dims else None,
-        j=data.coords.get("j") if "j" in spatial_dims else None,
-        i=data.coords.get("i") if "i" in spatial_dims else None,
-        voxel_to_world=data.vd.voxel_to_world,
-        units=data.vd.world_units,
-        attrs={
-            "long_name": "Drawn label map",
-            "labels_layer_name": labels_layer.name,
-            "rgb_lookup": rgb_lookup,
-        },
-    )
-    return label_map.assign_coords(aux_coords) if aux_coords else label_map
+    label_map.attrs = {
+        "long_name": "Drawn label map",
+        "labels_layer_name": labels_layer.name,
+        "rgb_lookup": rgb_lookup,
+    }
+    return label_map.rename(labels_layer.name)

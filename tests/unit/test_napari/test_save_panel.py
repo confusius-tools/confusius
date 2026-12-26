@@ -17,7 +17,7 @@ import confusius._napari._data._save_panel as save_module
 from confusius._napari._data._save_panel import SavePanel
 from confusius._napari._signals._panel import SignalPanel
 from confusius.io import load
-from confusius.plotting.napari import plot_napari
+from confusius.plotting.napari import draw_napari_labels, plot_napari
 
 
 @pytest.fixture
@@ -155,6 +155,42 @@ def test_drawn_labels_are_saved_on_the_image_grid(
     assert notifications["error"] == []
 
 
+def test_drawn_labels_as_own_template_keep_source_grid(
+    viewer, save_panel, qtbot, tmp_path, sample_voxeldata_3d_oblique
+):
+    """Selecting the labels themselves must not save the resampled display grid."""
+    background = sample_voxeldata_3d_oblique
+    _, labels = draw_napari_labels(background, viewer=viewer)
+    np.asarray(labels.data)[...] = 7
+    save_panel._layer_combo.setCurrentText(labels.name)
+    save_panel._template_combo.setCurrentText(labels.name)
+    assert save_panel._template_combo.currentData() is labels
+    path = tmp_path / "labels.nii.gz"
+    _save(save_panel, qtbot, path)
+
+    saved = load(path)
+    npt.assert_array_equal(saved.values, np.full(background.shape, 7, dtype=np.int32))
+    npt.assert_allclose(saved.vd.voxel_to_world, background.vd.voxel_to_world)
+
+
+def test_image_as_own_template_saves_replaced_data(
+    viewer, save_panel, qtbot, tmp_path, sample_voxeldata_3d
+):
+    """An image processed in the viewer is saved, not the array it was opened from."""
+    _, [image] = plot_napari(sample_voxeldata_3d, viewer=viewer)
+    processed = np.asarray(sample_voxeldata_3d) * 2 + 1
+    image.data = processed  # ty: ignore[invalid-assignment]
+    save_panel._layer_combo.setCurrentText(image.name)
+    save_panel._template_combo.setCurrentText(image.name)
+    assert save_panel._template_combo.currentData() is image
+    path = tmp_path / "image.zarr"
+    _save(save_panel, qtbot, path)
+
+    saved = load(path)
+    npt.assert_array_equal(saved.values, processed)
+    npt.assert_allclose(saved.vd.voxel_to_world, sample_voxeldata_3d.vd.voxel_to_world)
+
+
 def test_loaded_layers_are_saved_from_their_source_with_label_edits(
     viewer,
     save_panel,
@@ -236,4 +272,25 @@ def test_invalid_saves_report_an_error_and_unlock_the_panel(
     assert str(reraised[0][1]) == notifications["error"][-1]
     assert notifications["info"] == []
     assert not (tmp_path / "out.zarr").exists()
+    assert save_panel._save_btn.isEnabled()
+
+
+def test_labels_with_another_shape_report_an_error(
+    viewer, save_panel, tmp_path, sample_voxeldata_3d, notifications
+):
+    """A cropped labels layer is reported by the panel, not raised from its slot."""
+    _, labels = draw_napari_labels(sample_voxeldata_3d, viewer=viewer)
+    cropped = np.ones(labels.data.shape, dtype=np.int32)[..., :-1]
+    labels.data = cropped  # ty: ignore[invalid-assignment]
+    save_panel._layer_combo.setCurrentText(labels.name)
+    save_panel._template_combo.setCurrentIndex(-1)
+    path = tmp_path / "labels.nii.gz"
+    save_panel._path_edit.setText(str(path))
+    save_panel._save_btn.click()
+
+    assert notifications["error"] == [
+        "Labels layer shape does not match its voxel grid."
+    ]
+    assert notifications["info"] == []
+    assert not path.exists()
     assert save_panel._save_btn.isEnabled()

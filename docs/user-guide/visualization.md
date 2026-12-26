@@ -248,7 +248,7 @@ with the image whatever its voxel size or origin.
 
 When you're done,
 [`extract_labels_from_layer`][confusius.plotting.extract_labels_from_layer] converts the
-Labels layer into a stacked integer DataArray for
+Labels layer into an integer label map for
 [`extract_with_labels`][voxeldata.extract.labels.extract_with_labels],
 [`plot_contours`][confusius.plotting.plot_contours], and
 [`VolumePlotter.add_contours`][confusius.plotting.VolumePlotter.add_contours]:
@@ -256,9 +256,11 @@ Labels layer into a stacked integer DataArray for
 ```python
 from confusius.plotting import extract_labels_from_layer
 
-# Convert the painted layer to a stacked DataArray.
-# label_map has dims ("mask", "k", "j", "i"), one layer per painted label.
+# The map has dims ("k", "j", "i"). Zero is background.
 label_map = extract_labels_from_layer(labels_layer, mean_vol)
+
+# To display just one region, set the other labels to zero.
+label_2 = label_map.where(label_map == 2, 0)
 
 # Each label's color as painted in napari is stored in attrs["rgb_lookup"]
 # and will be reused automatically by plot_contours and add_contours.

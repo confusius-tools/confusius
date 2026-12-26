@@ -34,6 +34,11 @@ Current development version for the next ConfUSIus release.
     - [`add_contours`][confusius.plotting.VolumePlotter.add_contours] and
       [`plot_contours`][confusius.plotting.plot_contours] fill voxels outside the
       mask's field of view with `0` by default instead of the mask's minimum.
+- [`extract_labels_from_layer`][confusius.plotting.extract_labels_from_layer]
+  now returns a single integer label map matching the saved layer. The extra
+  `mask` dimension is gone. Replace `labels.sel(mask=2)` with
+  `labels.where(labels == 2, 0)` to isolate label 2
+  ([#652](https://github.com/confusius-tools/confusius/pull/652)).
 
 ### :bug: Fixes
 
@@ -50,6 +55,15 @@ Current development version for the next ConfUSIus release.
   the `-inf` voxels of oblique volumes, such as zero-power voxels after dB scaling,
   and no longer raises for them with B-spline interpolation
   ([#497](https://github.com/confusius-tools/confusius/pull/497)).
+
+### :frame_photo: Napari plugin
+
+- Saving a Labels layer created by
+  [`draw_napari_labels`][confusius.plotting.draw_napari_labels] from the napari
+  UI now writes the painted integer labels on the background's original grid,
+  even when the layer itself is selected under **Coordinates from**. The saved
+  map excludes the background image and its acquisition timing
+  ([#652](https://github.com/confusius-tools/confusius/pull/652)).
 
 ## 0.11.2
 
