@@ -25,12 +25,12 @@ Current development version for the next ConfUSIus release.
   functions, and
   [`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata] instead;
   the [0.11.0 notes](#0110) list each replacement
-  ([#PRNUM](https://github.com/confusius-tools/confusius/pull/PRNUM)).
+  ([#703](https://github.com/confusius-tools/confusius/pull/703)).
 - [`cf.load`][confusius.io.load] raises for a Zarr store with several data variables
   unless [`variable`][confusius.io.load(variable)] is given, and for a Zarr store
   that keeps space transforms in the pre-0.11.0 layout. Upgrade such stores with the
   [metadata migration script](downloads/migrate_voxeldata_zarr.py)
-  ([#PRNUM](https://github.com/confusius-tools/confusius/pull/PRNUM)).
+  ([#703](https://github.com/confusius-tools/confusius/pull/703)).
 - Space transform names starting with `world_to_` are no longer renamed: NIfTI
   sidecars saved with 0.10 keep such names when loaded, and the
   [`sform`][confusius.io.save_nifti(sform)] and
@@ -38,7 +38,7 @@ Current development version for the next ConfUSIus release.
   [`save_nifti`][confusius.io.save_nifti] only accept the names in
   [`.vd.transforms`][voxeldata.accessors.VoxelDataAccessor.transforms]. Save old
   files again with 0.11 to store the new names
-  ([#PRNUM](https://github.com/confusius-tools/confusius/pull/PRNUM)).
+  ([#703](https://github.com/confusius-tools/confusius/pull/703)).
 
 ### :frame_photo: Napari plugin
 
