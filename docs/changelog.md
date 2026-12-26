@@ -12,11 +12,49 @@ Current development version for the next ConfUSIus release.
 
 ### :boom: Breaking changes
 
+- Resampling settings for oblique data are given per plotting call instead of being
+  stored on the plotter
+  ([#497](https://github.com/confusius-tools/confusius/pull/497)):
+    - [`VolumePlotter`][confusius.plotting.VolumePlotter] no longer accepts
+      `resample_interpolation` and `resample_fill_value`. Pass them to
+      [`add_volume`][confusius.plotting.VolumePlotter.add_volume],
+      [`add_stat_map`][confusius.plotting.VolumePlotter.add_stat_map], or
+      [`add_composite`][confusius.plotting.VolumePlotter.add_composite] instead.
+      [`add_contours`][confusius.plotting.VolumePlotter.add_contours] accepts only
+      `resample_fill_value`, since it always resamples with `"nearest"`.
+    - The settings given to [`plot_volume`][confusius.plotting.plot_volume],
+      [`plot_stat_map`][confusius.plotting.plot_stat_map],
+      [`plot_composite`][confusius.plotting.plot_composite], or
+      [`plot_contours`][confusius.plotting.plot_contours] no longer carry over to
+      later `add_*` calls on the returned plotter: repeat them in each call that
+      needs them.
+    - `resample_interpolation` defaults to `"auto"` instead of `"linear"`, so
+      integer volumes are resampled with `"nearest"`. Composites use `"nearest"`
+      only if both volumes are integer.
+    - [`add_contours`][confusius.plotting.VolumePlotter.add_contours] and
+      [`plot_contours`][confusius.plotting.plot_contours] fill voxels outside the
+      mask's field of view with `0` by default instead of the mask's minimum.
 - [`extract_labels_from_layer`][confusius.plotting.extract_labels_from_layer]
   now returns a single integer label map matching the saved layer. The extra
   `mask` dimension is gone. Replace `labels.sel(mask=2)` with
   `labels.where(labels == 2, 0)` to isolate label 2
   ([#652](https://github.com/confusius-tools/confusius/pull/652)).
+
+### :bug: Fixes
+
+- [`add_contours`][confusius.plotting.VolumePlotter.add_contours] no longer raises
+  when an integer mask is drawn over an oblique volume plotted with
+  `resample_fill_value=np.nan`, and no longer outlines the field of view when that
+  fill value is a non-zero number
+  ([#497](https://github.com/confusius-tools/confusius/pull/497)).
+- [`plot_composite`][confusius.plotting.plot_composite] no longer shows red/cyan
+  fringes between an integer and a float copy of the same oblique volume, and scales
+  `resample_fill_value` like the data in `slice_mode="pose"` panels
+  ([#497](https://github.com/confusius-tools/confusius/pull/497)).
+- [`plot_composite`][confusius.plotting.plot_composite] draws finite colours around
+  the `-inf` voxels of oblique volumes, such as zero-power voxels after dB scaling,
+  and no longer raises for them with B-spline interpolation
+  ([#497](https://github.com/confusius-tools/confusius/pull/497)).
 
 ### :frame_photo: Napari plugin
 
