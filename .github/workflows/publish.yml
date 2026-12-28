@@ -2,7 +2,11 @@ name: Publish to PyPI
 
 on:
   push:
-    tags: ["v*"]
+    tags:
+      - "v*"
+  # Dispatching on a branch is a dry run: it waits for the gate and builds.
+  # Only tag refs publish.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,40 +16,151 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  lint:
-    uses: ./.github/workflows/lint.yml
+  gate:
+    # Lint, Tests and Docs already ran when this commit was pushed to main. Wait for
+    # those runs instead of repeating the whole matrix on the tag.
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for Lint, Tests and Docs on this commit
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const headSha = context.sha;
+            const required = ["Lint", "Tests", "Docs"];
+            const timeoutMs = 60 * 60 * 1000;
+            const pollMs = 30 * 1000;
+            const startedAt = Date.now();
 
-  tests:
-    uses: ./.github/workflows/test.yml
-    secrets:
-      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+            while (Date.now() - startedAt < timeoutMs) {
+              const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, {
+                owner,
+                repo,
+                event: "push",
+                head_sha: headSha,
+                per_page: 100,
+              });
+
+              const latestByName = new Map();
+              for (const run of runs) {
+                if (!required.includes(run.name)) {
+                  continue;
+                }
+
+                const current = latestByName.get(run.name);
+                if (!current || new Date(run.created_at) > new Date(current.created_at)) {
+                  latestByName.set(run.name, run);
+                }
+              }
+
+              const missing = required.filter((name) => !latestByName.has(name));
+              const pending = Array.from(latestByName.values()).filter(
+                (run) => run.status !== "completed",
+              );
+
+              if (missing.length === 0 && pending.length === 0) {
+                const failed = Array.from(latestByName.values()).filter(
+                  (run) => run.conclusion !== "success",
+                );
+
+                for (const run of latestByName.values()) {
+                  core.info(`${run.name}: ${run.conclusion} (${run.html_url})`);
+                }
+
+                if (failed.length > 0) {
+                  core.setFailed(
+                    `Required workflows did not all succeed for ${headSha}: ${failed
+                      .map((run) => `${run.name}=${run.conclusion}`)
+                      .join(", ")}. Re-run their failed jobs, then re-run this workflow.`,
+                  );
+                }
+                return;
+              }
+
+              core.info(
+                `Waiting for workflows on ${headSha}. Missing: ${missing.join(", ") || "none"}. Pending: ${pending
+                  .map((run) => run.name)
+                  .join(", ") || "none"}.`,
+              );
+              await new Promise((resolve) => setTimeout(resolve, pollMs));
+            }
+
+            core.setFailed(
+              `Timed out waiting for Lint, Tests and Docs on ${headSha}. Release only commits pushed to main; re-run this workflow once their runs have finished.`,
+            );
+
+
+  build:
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v8.1.0
+        with:
+          python-version: "3.14"
+          # A release must not restore a cache that another run could have written.
+          enable-cache: false
+
+      - name: Check release version
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python - <<'PY'
+          import os
+          import tomllib
+          from pathlib import Path
+
+          version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+          expected = f"v{version}"
+          if os.environ["RELEASE_TAG"] != expected:
+              raise SystemExit(f"Release tag must be {expected!r} to match pyproject.toml.")
+          PY
+
+      - name: Build package
+        run: uv build
+
+      - name: Upload distributions
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
 
   docs:
-    # Release docs deploy as `latest`, so never deploy them from a red tag.
-    needs: [lint, tests]
+    # The Docs run on main deployed `dev`; on a tag, the same workflow deploys the
+    # release as `latest`. It needs the gate so that a red commit never becomes `latest`.
+    needs: gate
+    if: startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/docs.yml
     secrets:
       DOCS_DEPLOY_TOKEN: ${{ secrets.DOCS_DEPLOY_TOKEN }}
 
   publish:
-    needs: [lint, tests, docs]
+    needs: [build, docs]
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     environment:
       name: pypi
       url: https://pypi.org/p/confusius
     permissions:
       id-token: write
-      contents: read
     steps:
-      - uses: actions/checkout@v7
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
+      - name: Download distributions
+        uses: actions/download-artifact@v8
         with:
-          python-version: "3.14"
+          name: dist
+          path: dist/
 
-      - name: Build package
-        run: uv build
-
+      # This action signs an attestation for each file and uploads it with it;
+      # `uv publish` uploads attestations but does not make them.
       - name: Publish to PyPI
-        run: uv publish
+        uses: pypa/gh-action-pypi-publish@release/v1
