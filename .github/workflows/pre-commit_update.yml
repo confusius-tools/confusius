@@ -2,7 +2,7 @@ name: Pre-commit auto-update
 
 on:
   schedule:
-    - cron: '0 0 * * *'
+    - cron: "0 0 * * *"
   workflow_dispatch:
 
 permissions:
@@ -13,15 +13,16 @@ jobs:
   auto-update:
     runs-on: ubuntu-latest
     steps:
+      # Credentials stay configured so that the pull request step can push its branch.
       - uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
+        uses: astral-sh/setup-uv@v8.1.0
 
-      - name: Run prek auto-update
-        run: uv run prek auto-update
+      # prek runs on its own, without the project: updating the hook versions needs
+      # none of its dependencies.
+      - name: Update the hook versions
+        run: uvx prek update
 
       - name: Create Pull Request
         uses: peter-evans/create-pull-request@v8
