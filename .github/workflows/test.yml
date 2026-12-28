@@ -6,17 +6,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-  workflow_call:
-    secrets:
-      CODECOV_TOKEN:
-        required: false
 
 permissions:
   contents: read
 
-# A new push to a pull request cancels the run of its previous push. Runs on `main`
-# and runs called by the publish workflow each get their own group, so they are never
-# cancelled.
+# A new push to a pull request cancels the run of its previous push. Every other run
+# gets its own group, so a run on `main`, which a release waits for, is never cancelled.
 concurrency:
   group: tests-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
@@ -31,6 +26,8 @@ jobs:
         python-version: ["3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup headless display
         uses: pyvista/setup-headless-display-action@v5
@@ -39,15 +36,15 @@ jobs:
           install-mesa3d-offscreen: true
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@v8.1.0
         with:
           python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
-        run: uv sync --frozen --all-extras
+        run: uv sync --locked --all-extras
 
-      - name: Run pytest with coverage
-        run: uv run pytest tests/ --mpl
+      - name: Run pytest
+        run: uv run --no-sync pytest tests/ --mpl
 
       - name: Upload coverage to Codecov
         if: matrix.python-version == '3.14' && matrix.os == 'ubuntu-latest'
@@ -63,6 +60,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup headless display
         uses: pyvista/setup-headless-display-action@v5
@@ -71,7 +70,7 @@ jobs:
           install-mesa3d-offscreen: true
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@v8.1.0
         with:
           python-version: "3.12"
 
