@@ -80,7 +80,7 @@ def read_time_units(layer: Layer | None) -> str | None:
     """
     if layer is None:
         return None
-    da = layer.metadata.get("xarray")
+    da = layer.metadata.get("displayed_xarray")
     if da is not None and TIME_DIM in da.coords:
         return da.coords[TIME_DIM].attrs.get("units", "s")
     # Fallback for non-xarray layers (e.g., video).
@@ -146,7 +146,7 @@ def read_time_value(layer: Layer | None, viewer: napari.Viewer) -> float | None:
     """
     if layer is None:
         return None
-    da = layer.metadata.get("xarray")
+    da = layer.metadata.get("displayed_xarray")
     if da is None or TIME_DIM not in da.coords:
         return None
     step = _resolve_time_step(layer, viewer, da)
@@ -185,7 +185,7 @@ def read_frame_window(
     """
     if layer is None:
         return None
-    da = layer.metadata.get("xarray")
+    da = layer.metadata.get("displayed_xarray")
     if da is None or TIME_DIM not in da.coords:
         return None
     step = _resolve_time_step(layer, viewer, da)

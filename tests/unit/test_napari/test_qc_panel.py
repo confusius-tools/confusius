@@ -10,12 +10,14 @@ from __future__ import annotations
 import numpy as np
 import numpy.testing as npt
 import pytest
+import xarray as xr
 
 import confusius._napari._qc._panel as qc_module
 from confusius._napari._qc._panel import QCPanel
 from confusius._napari._signals._store import SignalStore
 from confusius.plotting import plot_napari
 from confusius.qc import compute_cv, compute_dvars, compute_tsnr
+from confusius.xarray import create_voxeldata
 
 
 @pytest.fixture
@@ -100,7 +102,7 @@ def test_compute_stores_dvars_and_adds_spatial_maps(
 
     # Recomputing after the layer's data changed (as registration does) updates the
     # stored trace instead of adding a second one.
-    viewer.layers["pwd"].metadata["xarray"] = sample_voxeldata_3dt * 2
+    viewer.layers["pwd"].metadata["source_xarray"] = sample_voxeldata_3dt * 2
     _compute(panel, qtbot, dvars=True)
 
     [recomputed] = store.stored_signals()
@@ -150,3 +152,45 @@ def test_closing_the_dock_before_the_deferred_resize_is_harmless(viewer, qtbot):
     qtbot.wait(250)
 
     assert qc_plots.parent() is None
+
+
+def test_oblique_recording_metrics_are_computed_on_its_own_grid(
+    viewer, qtbot, sample_voxeldata_3d_oblique, errors
+):
+    """tSNR and CV maps come from the recording itself, not its resampled display."""
+    volume = sample_voxeldata_3d_oblique
+    offsets = np.random.default_rng(0).random(5)
+    recording = create_voxeldata(
+        volume.values[None] + offsets[:, None, None, None],
+        dims=("time", "k", "j", "i"),
+        time=xr.DataArray(np.arange(5.0), dims=("time",), attrs={"units": "s"}),
+        voxel_to_world=volume.vd.voxel_to_world,
+    )
+    _, [layer] = plot_napari(recording, viewer=viewer, name="rec")
+    assert layer.data.shape[1:] != volume.shape
+
+    _compute(QCPanel(viewer), qtbot, tsnr=True, cv=True)
+
+    assert errors == []
+    for name, metric in (("tSNR", compute_tsnr), ("CV", compute_cv)):
+        source = viewer.layers[f"rec — {name}"].metadata["source_xarray"]
+        npt.assert_allclose(source.vd.voxel_to_world, volume.vd.voxel_to_world)
+        npt.assert_allclose(source.values, metric(recording).values)
+
+
+def test_compute_falls_back_to_displayed_array_without_source(
+    viewer, qtbot, sample_voxeldata_3dt, errors
+):
+    """A layer whose source array is `None` is computed on the array it displays."""
+    viewer.add_image(
+        sample_voxeldata_3dt.values,
+        name="pwd",
+        metadata={"displayed_xarray": sample_voxeldata_3dt, "source_xarray": None},
+    )
+
+    _compute(QCPanel(viewer), qtbot, tsnr=True)
+
+    assert errors == []
+    npt.assert_allclose(
+        viewer.layers["pwd — tSNR"].data, compute_tsnr(sample_voxeldata_3dt).values
+    )

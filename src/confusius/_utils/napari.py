@@ -2,6 +2,7 @@
 
 import warnings
 from collections import defaultdict
+from collections.abc import Hashable
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -280,10 +281,10 @@ def build_napari_layer_data(
         world-space `scale`/`translate`, world `axis_labels`, `units` when the
         coordinates carry them, a `colormap` (from `data.attrs` for images, falling
         back to `"gray"`, or a per-label colormap for labels when available), and
-        `metadata` with the displayed (`"xarray"`) and input (`"source_xarray"`)
-        DataArrays. Image layers also get `rgb=False`, and labels carrying
-        `roi_labels` attrs get matching `features`. `layer_type` is the napari layer
-        type that was built, `"image"` or `"labels"`.
+        `metadata` with the displayed (`"displayed_xarray"`) and input
+        (`"source_xarray"`) DataArrays. Image layers also get `rgb=False`, and labels
+        carrying `roi_labels` attrs get matching `features`. `layer_type` is the
+        napari layer type that was built, `"image"` or `"labels"`.
 
     Raises
     ------
@@ -360,7 +361,10 @@ def build_napari_layer_data(
             "scale": scale,
             "translate": translate,
             "axis_labels": axis_labels,
-            "metadata": {"xarray": display_data, "source_xarray": source_data},
+            "metadata": {
+                "displayed_xarray": display_data,
+                "source_xarray": source_data,
+            },
         }
         if any(u is not None for u in all_units):
             kwargs["units"] = all_units
@@ -371,7 +375,7 @@ def build_napari_layer_data(
                 display_data = display_data.astype(np.int32)
             else:
                 # napari paints into the layer data in place. Sharing that buffer
-                # with `metadata["xarray"]` hid edits from the writers, which
+                # with `metadata["displayed_xarray"]` hid edits from the writers, which
                 # compare the two to detect them.
                 display_data = display_data.copy()
             colormap = build_direct_label_colormap(display_data)
@@ -400,25 +404,36 @@ def build_napari_layer_data(
     return layers
 
 
-def map_labels_to_source(
-    data: npt.ArrayLike, display: xr.DataArray, source: xr.DataArray
+def map_layer_to_source(
+    data: Any,
+    display: xr.DataArray,
+    source: xr.DataArray,
+    interpolation: Literal["linear", "nearest"],
 ) -> xr.DataArray:
-    """Return a snapshot of painted labels on the source voxel grid.
+    """Return napari layer data on the grid of the array the layer was created from.
+
+    Displaying an array sorts its coordinates and resamples oblique geometry onto an
+    axis-aligned grid. This undoes both: values are put back in the order of `source`,
+    and resampled only when its grid still differs.
 
     Parameters
     ----------
     data : array-like
-        Integer labels painted on the display grid.
+        Layer data, on the grid of `display`.
     display : xarray.DataArray
         VoxelData array describing the grid of the napari layer.
     source : xarray.DataArray
         VoxelData array defining the output grid and metadata.
+    interpolation : {"linear", "nearest"}
+        Interpolation used when the grids differ: `"nearest"` keeps label IDs intact,
+        `"linear"` suits intensities.
 
     Returns
     -------
     xarray.DataArray
-        VoxelData array with the painted IDs on the source grid. Voxels outside
-        the display grid are background (zero).
+        Copy of `source` holding `data`, without the storage encoding of `source`.
+        Voxels outside the display grid are zero. Data that needs no resampling is not
+        loaded when lazy, nor copied when already in the order of `source`.
 
     Raises
     ------
@@ -427,21 +442,150 @@ def map_labels_to_source(
     """
     from confusius.registration.resampling import resample_like
 
-    values = np.asarray(data)
-    if values.shape != display.shape:
+    if np.shape(data) != display.shape:
         raise ValueError("Labels layer shape does not match its voxel grid.")
-    # Equal shapes can hide a physical offset. On identical grids, detach the
-    # snapshot from napari's mutable paint buffer without resampling.
-    if display.xindexes["z"].equals(source.xindexes["z"]):
-        return source.copy(data=values.copy())
+    layer_data = display.copy(data=data)
+    # `source` lends its grid and metadata, not how its own values were stored: an
+    # integer dtype on disk would round the layer data when it is saved to Zarr.
+    source = source.drop_encoding()
+
+    # Positions in the sorted display of the entries of `source`. Comparing ranks rather
+    # than looking labels up supports repeated labels.
+    order: dict[Hashable, npt.NDArray[np.intp]] = {}
+    for dim in source.dims:
+        if dim not in display.dims:
+            continue
+        labels, displayed = source.get_index(dim), display.get_index(dim)
+        if labels.equals(displayed):
+            continue
+        ranks = np.argsort(labels, kind="stable")
+        if labels[ranks].equals(displayed):
+            order[dim] = np.argsort(ranks)
+    layer_data = layer_data.isel(
+        {dim: index for dim, index in order.items() if dim not in VOXEL_DIMS}
+    )
+
+    # Equal shapes can hide a physical offset, so compare the grids themselves.
+    reordered = layer_data.isel(
+        {dim: index for dim, index in order.items() if dim in VOXEL_DIMS}
+    )
+    if reordered.xindexes["z"].equals(source.xindexes["z"]):
+        return source.copy(data=reordered.data)
     mapped = resample_like(
-        display.copy(data=values),
-        source,
+        layer_data,
+        # The reference only provides the spatial grid.
+        source.isel(
+            {dim: 0 for dim in source.dims if dim not in VOXEL_DIMS}, drop=True
+        ),
         np.eye(4),
-        interpolation="nearest",
+        interpolation=interpolation,
         fill_value=0,
     )
     return source.copy(data=mapped.values)
+
+
+def build_labels_layer_metadata(
+    metadata: dict[str, Any], name: str, shape: tuple[int, ...]
+) -> dict[str, xr.DataArray]:
+    """Return the metadata of a labels layer drawn over a layer built from a DataArray.
+
+    The napari writers save a labels layer's `"source_xarray"` holding the painted
+    labels, mapped back from the displayed grid with nearest-neighbor interpolation,
+    so oblique data keeps its own grid. This builds all-zero integer label templates
+    on the displayed and source grids of the reference layer: without them, labels
+    drawn over oblique data are saved on the resampled display grid, and the reference
+    image would be saved in place of the labels.
+
+    Parameters
+    ----------
+    metadata : dict
+        Metadata of the reference layer, holding the displayed
+        (`"displayed_xarray"`) and, optionally, the source (`"source_xarray"`)
+        VoxelData arrays.
+    name : str
+        Name of the label maps.
+    shape : tuple[int, ...]
+        Shape of the labels layer data.
+
+    Returns
+    -------
+    dict[str, xarray.DataArray]
+        Label templates keyed `"displayed_xarray"` and `"source_xarray"`, without the
+        time dimension or attributes of the reference arrays, nor the extra dimensions
+        that the labels layer does not have. Empty when the reference layer has no
+        DataArray or when the labels layer does not cover its grid.
+    """
+    display = metadata.get("displayed_xarray")
+    if display is None:
+        return {}
+    # The key can be present with no source array, so `get` with a default would not
+    # fall back to the displayed one.
+    source = metadata.get("source_xarray")
+    templates = {
+        key: _make_label_template(data, name, len(shape))
+        for key, data in (
+            ("displayed_xarray", display),
+            ("source_xarray", display if source is None else source),
+        )
+    }
+    if templates["displayed_xarray"].shape != tuple(shape):
+        return {}
+    return templates
+
+
+def get_label_grid(data: xr.DataArray) -> xr.DataArray:
+    """Remove acquisition timing and storage encoding from a reference grid.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        VoxelData array used as the painting background.
+
+    Returns
+    -------
+    xarray.DataArray
+        VoxelData array without time, timing coordinates, or storage encoding.
+    """
+    # Selecting a single frame leaves a scalar time and a slice_time coordinate
+    # indexed only by the sweep dimension. Neither belongs on a label map.
+    data = data.drop_vars(
+        [
+            coord_name
+            for coord_name, coord in data.coords.items()
+            if coord_name in (TIME_DIM, "slice_time") or TIME_DIM in coord.dims
+        ]
+    )
+    if TIME_DIM in data.dims:
+        data = data.isel({TIME_DIM: 0})
+    # Labels must not be stored with the dtype, scale, or fill value of the background.
+    return data.drop_encoding()
+
+
+def _make_label_template(data: xr.DataArray, name: str, ndim: int) -> xr.DataArray:
+    """Return an all-zero int32 label map on the spatial grid of a VoxelData array.
+
+    Parameters
+    ----------
+    data : xarray.DataArray
+        VoxelData array whose spatial grid the label map uses.
+    name : str
+        Name of the label map.
+    ndim : int
+        Number of dimensions of the labels layer. Extra leading dimensions of `data`,
+        such as `component`, are dropped.
+
+    Returns
+    -------
+    xarray.DataArray
+        All-zero label map, without the time dimension or attributes of `data`.
+    """
+    data = get_label_grid(data)
+    # 3D labels cover a single volume of an image with extra dimensions.
+    extra_dims = [dim for dim in data.dims[:-ndim] if dim not in VOXEL_DIMS]
+    data = data.isel(dict.fromkeys(extra_dims, 0), drop=True)
+    template = data.copy(data=np.zeros(data.shape, dtype=np.int32))
+    template.attrs = {}
+    return template.rename(name)
 
 
 def share_image_contrast_limits(

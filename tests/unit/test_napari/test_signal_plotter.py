@@ -141,7 +141,7 @@ def _add_scan(viewer, data, name):
     napari.layers.Image
         The new layer, carrying `data` as its xarray metadata.
     """
-    return viewer.add_image(data.values, name=name, metadata={"xarray": data})
+    return viewer.add_image(data.values, name=name, metadata={"displayed_xarray": data})
 
 
 @pytest.fixture

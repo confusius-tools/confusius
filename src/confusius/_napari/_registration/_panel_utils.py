@@ -251,7 +251,7 @@ def _is_registration_source_layer(layer: Layer) -> bool:
     # listed label maps as moving and fixed images.
     if layer._type_string != "image":
         return False
-    if layer.metadata.get("xarray") is not None:
+    if layer.metadata.get("displayed_xarray") is not None:
         return True
     if layer.metadata.get("confusius_cached_registration_xarray") is not None:
         return True
@@ -279,7 +279,7 @@ def _get_source_dataarray(layer: Layer) -> xr.DataArray:
         If the layer is backed by a lazy non-NumPy array that the registration
         panel should ignore.
     """
-    existing = layer.metadata.get("xarray")
+    existing = layer.metadata.get("displayed_xarray")
     if existing is not None:
         return cast("xr.DataArray", existing)
 

@@ -149,7 +149,7 @@ def finalize_registration_layer(
             **display_kwargs,
         )
     layer.metadata.update(metadata)
-    layer.metadata["xarray"] = registered
+    layer.metadata["displayed_xarray"] = registered
     # A progress layer was created from the preview, and saving writes the array a
     # layer was created from, so it must become the registered result too.
     layer.metadata["source_xarray"] = registered
