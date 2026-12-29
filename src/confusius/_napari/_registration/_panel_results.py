@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import wraps
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
@@ -15,14 +16,18 @@ from confusius._napari._registration._panel_utils import (
     _get_image_display_kwargs_from_layer,
     _get_source_dataarray,
     _prepare_between_scan_data,
+    _set_layer_dataarray,
 )
 from confusius._napari._registration._transform_payloads import (
     make_affine_transform_payload,
     make_bspline_transform_payload,
 )
+from confusius._utils.napari import build_napari_layer_data
 from confusius.plotting.napari import plot_napari
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import numpy.typing as npt
 
     from confusius._napari._registration._panel import (
@@ -31,6 +36,50 @@ if TYPE_CHECKING:
         VolumewiseRegistrationRunPayload,
     )
     from confusius.registration import RegistrationDiagnostics
+
+
+def with_layer_data(register: Callable[..., Any]) -> Callable[..., Any]:
+    """Make a registration function also build the napari layer data of its result.
+
+    Run in a worker thread, the wrapped function keeps the resampling of an oblique
+    result for display off the GUI thread, where it froze the viewer.
+
+    Parameters
+    ----------
+    register : callable
+        Registration function returning the registered VoxelData array, alone or as
+        the first element of a tuple.
+
+    Returns
+    -------
+    callable
+        Function returning the result of `register` and the napari layer data of
+        the registered array, as built by `build_napari_layer_data`.
+    """
+
+    @wraps(register)
+    def run(*args: Any, **kwargs: Any) -> tuple[Any, tuple[Any, ...]]:
+        """Run `register` and build the napari layer data of its result.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments of `register`.
+        **kwargs
+            Keyword arguments of `register`.
+
+        Returns
+        -------
+        result : Any
+            Result of `register`.
+        layer_data : tuple
+            Napari layer data of the registered array.
+        """
+        result = register(*args, **kwargs)
+        registered = result[0] if isinstance(result, tuple) else result
+        return result, build_napari_layer_data(registered, layer_type="image")[0]
+
+    return run
 
 
 def coerce_volume_registration_payload(
@@ -91,6 +140,7 @@ def finalize_registration_layer(
     layer_name: str,
     metadata: dict[str, Any],
     registration_status: Literal["completed", "aborted"],
+    layer_data: tuple[Any, ...] | None = None,
 ) -> None:
     """Attach registration metadata and add or update the result layer.
 
@@ -108,6 +158,9 @@ def finalize_registration_layer(
         Extra layer metadata to attach.
     registration_status : {"completed", "aborted"}
         Final run status used for user feedback and layer naming.
+    layer_data : tuple, optional
+        Napari layer data of `registered` built by the worker (see
+        `with_layer_data`). If not provided, it is built here.
     """
     metadata["registration_operation"] = payload["operation"]
     metadata["registration_parameters"] = payload.copy()
@@ -125,7 +178,7 @@ def finalize_registration_layer(
 
     if payload["operation"] == "register_volume" and panel._progress_layer is not None:
         layer = panel._progress_layer
-        panel._set_image_layer_data(layer, np.asarray(registered.data))
+        _set_layer_dataarray(layer, registered, layer_data)
         if hasattr(layer, "contrast_limits"):
             layer.contrast_limits = contrast_limits
         panel._progress_bridge = None
@@ -135,7 +188,7 @@ def finalize_registration_layer(
         and panel._volumewise_progress_layer is not None
     ):
         layer = panel._volumewise_progress_layer
-        panel._set_image_layer_data(layer, np.asarray(registered.data))
+        _set_layer_dataarray(layer, registered, layer_data)
         if hasattr(layer, "contrast_limits"):
             layer.contrast_limits = contrast_limits
         teardown_volumewise_progress(panel, remove_layer=False)
@@ -149,10 +202,6 @@ def finalize_registration_layer(
             **display_kwargs,
         )
     layer.metadata.update(metadata)
-    layer.metadata["displayed_xarray"] = registered
-    # A progress layer was created from the preview, and saving writes the array a
-    # layer was created from, so it must become the registered result too.
-    layer.metadata["source_xarray"] = registered
     panel.viewer.layers.selection.active = layer
     refresh_transform_controls(panel)
 
@@ -171,6 +220,7 @@ def on_registration_finished(
     panel: RegistrationPanel,
     payload: dict[str, Any],
     result: object,
+    layer_data: tuple[Any, ...] | None = None,
 ) -> None:
     """Dispatch a finished registration callback to the typed handler.
 
@@ -182,6 +232,9 @@ def on_registration_finished(
         Untyped compatibility payload captured when the worker started.
     result : object
         Worker result to forward to the operation-specific handler.
+    layer_data : tuple, optional
+        Napari layer data of the registered array built by the worker (see
+        `with_layer_data`). If not provided, it is built when the layer is updated.
 
     Raises
     ------
@@ -196,6 +249,7 @@ def on_registration_finished(
                 "tuple[xr.DataArray, npt.NDArray[np.floating] | xr.DataArray, RegistrationDiagnostics]",
                 result,
             ),
+            layer_data,
         )
         return
     if payload.get("operation") == "register_volumewise":
@@ -203,6 +257,7 @@ def on_registration_finished(
             panel,
             coerce_volumewise_registration_payload(payload),
             cast("xr.DataArray", result),
+            layer_data,
         )
         return
     raise ValueError(f"Unknown registration operation: {payload.get('operation')!r}.")
@@ -216,6 +271,7 @@ def on_volume_registration_finished(
         npt.NDArray[np.floating] | xr.DataArray,
         RegistrationDiagnostics,
     ],
+    layer_data: tuple[Any, ...] | None = None,
 ) -> None:
     """Add a between-scan registration result back to the viewer.
 
@@ -227,6 +283,9 @@ def on_volume_registration_finished(
         Typed UI snapshot captured before the worker started.
     result : tuple
         Registered volume, estimated transform, and diagnostics.
+    layer_data : tuple, optional
+        Napari layer data of the registered volume built by the worker (see
+        `with_layer_data`). If not provided, it is built when the layer is updated.
     """
     registered, transform, diagnostics = result
     registered = registered.copy(deep=False)
@@ -286,6 +345,7 @@ def on_volume_registration_finished(
         ),
         metadata=metadata,
         registration_status=diagnostics.status,
+        layer_data=layer_data,
     )
 
 
@@ -293,6 +353,7 @@ def on_volumewise_registration_finished(
     panel: RegistrationPanel,
     payload: VolumewiseRegistrationRunPayload,
     result: xr.DataArray,
+    layer_data: tuple[Any, ...] | None = None,
 ) -> None:
     """Add a within-scan registration result back to the viewer.
 
@@ -304,6 +365,9 @@ def on_volumewise_registration_finished(
         Typed UI snapshot captured before the worker started.
     result : xarray.DataArray
         Motion-corrected time series returned by the worker.
+    layer_data : tuple, optional
+        Napari layer data of the time series built by the worker (see
+        `with_layer_data`). If not provided, it is built when the layer is updated.
     """
     registered = result.copy(deep=False)
     registered.attrs = registered.attrs.copy()
@@ -328,4 +392,5 @@ def on_volumewise_registration_finished(
             "fixed_layer_name": payload.get("fixed_layer_name"),
         },
         registration_status=registration_status,
+        layer_data=layer_data,
     )

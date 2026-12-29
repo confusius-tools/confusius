@@ -935,7 +935,6 @@ def on_apply_transform_finished(
         contrast_limits=contrast_limits,
         **display_kwargs,
     )
-    layer.metadata["displayed_xarray"] = registered
     layer.metadata["transform_source"] = payload["transform_source"]
     layer.metadata["registration_operation"] = registered.attrs[
         "registration_operation"
