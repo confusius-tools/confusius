@@ -17,6 +17,28 @@ Current development version for the next ConfUSIus release.
   `mask` dimension is gone. Replace `labels.sel(mask=2)` with
   `labels.where(labels == 2, 0)` to isolate label 2
   ([#652](https://github.com/confusius-tools/confusius/pull/652)).
+- The APIs deprecated in 0.11.0 are removed: `.fusi.affine`, `.fusi.extract`,
+  `.fusi.origin`, `.fusi.spacing`, `.fusi.direction`, `.fusi.translate()`,
+  `.fusi.rotate()`, `.fusi.zoom()`, `.fusi.flip()`, the `confusius.extract` module,
+  the geometry functions of `confusius.xarray`, and `ensure_voxeldata`. Use the
+  [`.vd`][voxeldata.accessors.VoxelDataAccessor] accessor, the `voxeldata`
+  functions, and
+  [`canonicalize_voxeldata`][confusius.validation.canonicalize_voxeldata] instead;
+  the [0.11.0 notes](#0110) list each replacement
+  ([#703](https://github.com/confusius-tools/confusius/pull/703)).
+- [`cf.load`][confusius.io.load] raises for a Zarr store with several data variables
+  unless [`variable`][confusius.io.load(variable)] is given, and for a Zarr store
+  that keeps space transforms in the pre-0.11.0 layout. Upgrade such stores with the
+  [metadata migration script](downloads/migrate_voxeldata_zarr.py)
+  ([#703](https://github.com/confusius-tools/confusius/pull/703)).
+- Space transform names starting with `world_to_` are no longer renamed: NIfTI
+  sidecars saved with 0.10 keep such names when loaded, and the
+  [`sform`][confusius.io.save_nifti(sform)] and
+  [`qform`][confusius.io.save_nifti(qform)] arguments of
+  [`save_nifti`][confusius.io.save_nifti] only accept the names in
+  [`.vd.transforms`][voxeldata.accessors.VoxelDataAccessor.transforms]. Save old
+  files again with 0.11 to store the new names
+  ([#703](https://github.com/confusius-tools/confusius/pull/703)).
 
 ### :frame_photo: Napari plugin
 

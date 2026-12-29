@@ -182,8 +182,8 @@ class TestLoadZarr:
             assert isinstance(result.data, dask_array.Array)
             npt.assert_array_equal(result.compute(), np.zeros((4, 3, 2)))
 
-    def test_zarr_reads_legacy_affines_attr(self, tmp_path, sample_voxeldata_3d):
-        """Transforms in the legacy `attrs["affines"]` format load onto the index."""
+    def test_zarr_rejects_legacy_affines_attr(self, tmp_path, sample_voxeldata_3d):
+        """Transforms in the pre-0.11.0 `attrs["affines"]` format raise."""
         brain = np.diag([2.0, 2.0, 2.0, 1.0])
         path = tmp_path / "legacy.zarr"
         legacy = sample_voxeldata_3d.assign_attrs(
@@ -192,12 +192,8 @@ class TestLoadZarr:
         # Bypass ConfUSIus, which would migrate the transforms before saving.
         vd.save(legacy, path)
 
-        with pytest.warns(FutureWarning, match="migration script"):
-            loaded = load(path)
-
-        assert "affines" not in loaded.attrs
-        assert list(loaded.vd.transforms) == ["brain"]
-        np.testing.assert_array_equal(loaded.vd.transforms["brain"], brain)
+        with pytest.raises(ValueError, match="migration script"):
+            load(path)
 
     def test_zarr_backend_indexing_can_be_requested(self, single_var_zarr):
         """Explicit chunks=None opts into backend indexing instead of Dask."""
@@ -205,12 +201,10 @@ class TestLoadZarr:
             assert not isinstance(result.data, dask_array.Array)
             npt.assert_array_equal(result, np.zeros((4, 3, 2)))
 
-    def test_zarr_multiple_variables_load_first_with_deprecation(self, multi_var_zarr):
-        """Omitting variable= loads the first variable, warning until 0.12.0."""
-        with pytest.warns(FutureWarning, match="0.12.0"):
-            result = load(multi_var_zarr)
-        first = str(next(iter(xr.open_zarr(multi_var_zarr).data_vars)))
-        xr.testing.assert_identical(result, load(multi_var_zarr, variable=first))
+    def test_zarr_multiple_variables_require_variable(self, multi_var_zarr):
+        """Omitting variable= raises for a store with several variables."""
+        with pytest.raises(ValueError, match="Specify variable"):
+            load(multi_var_zarr)
 
 
 class TestLoadRestoresAtlasCmapAndNorm:

@@ -27,9 +27,6 @@ from confusius.validation.voxeldata import (
     validate_voxeldata,
 )
 
-# Deprecated, so kept out of `__all__` and the API docs; removed in 0.12.0.
-from confusius.validation.voxeldata import ensure_voxeldata as ensure_voxeldata
-
 __all__ = [
     "canonicalize_labels",
     "canonicalize_mask",

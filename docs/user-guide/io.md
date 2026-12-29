@@ -114,8 +114,8 @@ Attributes:
     python migrate_voxeldata_zarr.py store.zarr
     ```
 
-    Without it, atlases and multi-pose recordings fail to load, and other recordings
-    load without their space transforms.
+    Without it, atlases, multi-pose recordings, and recordings holding space
+    transforms fail to load.
 
 ### Loading EchoFrame DAT Files
 
