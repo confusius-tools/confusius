@@ -453,6 +453,7 @@ def test_plot_wrappers_forward_calls(
         "fg_color": "black",
         "figure": "fig",
         "axes": "axes",
+        "resample_fill_value": 2,
         "zorder": 3,
     }
     assert sample_voxeldata_3d.fusi.plot.contours(**contours_kwargs) == "plotter"
@@ -514,7 +515,7 @@ def test_plot_wrappers_forward_calls(
             "nrows": 1,
             "ncols": 1,
             "dpi": 120,
-            "resample_interpolation": "linear",
+            "resample_interpolation": "auto",
             "resample_fill_value": None,
         },
     )

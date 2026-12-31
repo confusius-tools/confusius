@@ -2,7 +2,7 @@
 
 import warnings
 from collections.abc import Hashable, Sequence
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 import xarray as xr
@@ -14,19 +14,50 @@ from confusius._utils.stack import find_stack_level
 from confusius.validation import canonicalize_voxeldata
 
 
-def scale_min_max(arr: NDArray[np.floating]) -> NDArray[np.floating]:
+def compute_finite_bounds(*arrays: NDArray[Any]) -> tuple[float, float]:
+    """Compute the joint minimum and maximum of the finite values in `arrays`.
+
+    Parameters
+    ----------
+    *arrays : numpy.ndarray
+        Input arrays, of any shapes.
+
+    Returns
+    -------
+    lower : float
+        Smallest finite value.
+    upper : float
+        Largest finite value.
+
+    Raises
+    ------
+    ValueError
+        If `arrays` contain no finite values.
+    """
+    finite = np.concatenate([arr[np.isfinite(arr)] for arr in arrays])
+    if finite.size == 0:
+        raise ValueError("Cannot scale an array with no finite values.")
+    return float(finite.min()), float(finite.max())
+
+
+def scale_min_max(
+    arr: NDArray[Any], bounds: tuple[float, float] | None = None
+) -> NDArray[np.floating]:
     """Linearly scale `arr` to [0, 1], handling flat arrays gracefully.
 
     Parameters
     ----------
     arr : numpy.ndarray
         Input array.
+    bounds : tuple[float, float], optional
+        Values mapped to 0 and 1; values outside them are clipped. If not provided,
+        uses the minimum and maximum of the finite values in `arr`.
 
     Returns
     -------
     numpy.ndarray
         Float array with the same shape as `arr`, rescaled to `[0, 1]`. Returns an
-        all-zero array when `arr` is flat (`arr.min() == arr.max()`). `-inf`/`inf` values
+        all-zero array when the two bounds are equal. `-inf`/`inf` values
         (e.g. from [`db_scale`][confusius.xarray.scale.db_scale] on zero-valued voxels)
         are excluded when computing the scaling bounds and clipped to `0`/`1` in the
         output. `nan` elements are likewise excluded from the bounds but remain `nan`
@@ -35,12 +66,11 @@ def scale_min_max(arr: NDArray[np.floating]) -> NDArray[np.floating]:
     Raises
     ------
     ValueError
-        If `arr` contains no finite values.
+        If `bounds` is not provided and `arr` contains no finite values.
     """
-    finite = arr[np.isfinite(arr)]
-    if finite.size == 0:
-        raise ValueError("Cannot scale an array with no finite values.")
-    lo, hi = finite.min(), finite.max()
+    # Low-precision floats would overflow in the arithmetic below.
+    arr = np.asarray(arr, dtype=float)
+    lo, hi = compute_finite_bounds(arr) if bounds is None else bounds
     if hi == lo:
         return np.zeros_like(arr, dtype=float)
     return np.clip((arr - lo) / (hi - lo), 0.0, 1.0)
@@ -238,7 +268,7 @@ def compute_oblique_axis_aligned_grid_geometry(
 def resample_to_axis_aligned_world_grid(
     data: xr.DataArray,
     *,
-    interpolation: Literal["linear", "nearest", "bspline"] = "linear",
+    interpolation: Literal["auto", "linear", "nearest", "bspline"] = "auto",
     fill_value: float | None = None,
 ) -> xr.DataArray:
     """Resample voxel-to-world data onto an axis-aligned world grid for display.
@@ -248,9 +278,12 @@ def resample_to_axis_aligned_world_grid(
     data : xarray.DataArray
         Three-dimensional or three-dimensional-plus-time DataArray. VoxelData
         arrays are resampled using their voxel-to-world index.
-    interpolation : {"linear", "nearest", "bspline"}, default: "linear"
-        Interpolation method used during resampling. Use `"nearest"` for label/mask
-        data, where blending distinct integer labels together is never meaningful.
+    interpolation : {"auto", "linear", "nearest", "bspline"}, default: "auto"
+        Interpolation method used during resampling. `"auto"` picks `"nearest"` for
+        integer dtype and `"linear"` otherwise (see
+        [`resample_volume`][confusius.registration.resample_volume]). Use
+        `"nearest"` for label/mask data, where blending distinct integer labels
+        together is never meaningful.
     fill_value : float, optional
         Value assigned to voxels outside `data`'s field of view after resampling.
         If not provided, defaults to `float(data.min())` (see

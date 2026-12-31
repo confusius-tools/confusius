@@ -305,6 +305,123 @@ class TestAddCompositeNormalize:
             assert rgb.min() >= 0.0
             assert rgb.max() <= 1.0
 
+    @pytest.mark.parametrize("slice_mode", ["z", "pose"])
+    @pytest.mark.parametrize("resample_interpolation", ["linear", "bspline"])
+    def test_neg_inf_voxel_does_not_spread_when_resampled(
+        self, matplotlib_pyplot, slice_mode, resample_interpolation
+    ):
+        """One -inf voxel of an oblique volume leaves every drawn channel finite.
+
+        Interpolating a -inf voxel (zero power in dB) turns its neighbours into NaN,
+        or the whole panel with B-splines.
+        """
+        values = np.linspace(1, 100, 144).reshape(1, 1, 12, 12)
+        values[0, 0, 6, 6] = 0
+        data = (
+            create_voxeldata(
+                values,
+                dims=("pose", "k", "j", "i"),
+                pose=[0],
+                voxel_to_world=np.eye(4)[None],
+            )
+            .vd.rotate(20, "z")
+            .fusi.scale.db()
+        )
+        if slice_mode == "z":
+            data = data.isel(pose=0)
+
+        plotter = plot_composite(
+            data,
+            data,
+            resample=False,
+            slice_mode=slice_mode,
+            resample_interpolation=resample_interpolation,
+        )
+
+        rgb = np.asarray(_axes(plotter)[0, 0].collections[0].get_array())
+        assert np.isfinite(rgb).all()
+        assert rgb.min() == 0
+        assert 0.9 < rgb.max() <= 1
+
+
+class TestAddCompositeAutoInterpolation:
+    """`resample_interpolation="auto"` follows the input dtypes of both volumes."""
+
+    @pytest.mark.parametrize("normalize_strategy", ["per_volume", "shared"])
+    def test_draws_integer_poses_with_nearest(
+        self, matplotlib_pyplot, normalize_strategy
+    ):
+        """Normalizing to float does not switch integer panels to linear.
+
+        Nearest-neighbour resampling of a 0/1 volume can only draw 0 and 1.
+        """
+        values = np.zeros((1, 12, 12), dtype=np.int16)
+        values[0, 4:8, 4:8] = 1
+        pose = create_voxeldata(values, dims=("k", "j", "i"), voxel_to_world=np.eye(4))
+        data = create_voxeldata(
+            np.stack([values, values]),
+            dims=("pose", "k", "j", "i"),
+            pose=[0, 1],
+            voxel_to_world=np.stack(
+                [pose.vd.rotate(angle, "z").vd.voxel_to_world for angle in (20, 30)]
+            ),
+        )
+
+        plotter = plot_composite(
+            data,
+            data,
+            resample=False,
+            slice_mode="pose",
+            normalize_strategy=normalize_strategy,
+        )
+
+        for ax in _axes(plotter).ravel()[:2]:
+            rgb = np.asarray(ax.collections[0].get_array())
+            npt.assert_array_equal(np.unique(rgb), [0, 1])
+
+    def test_resamples_mixed_dtypes_alike(self, matplotlib_pyplot):
+        """An integer and a float copy of the same volume composite to pure gray.
+
+        Resampling each volume with its own method would add red/cyan fringes that
+        look like misalignment.
+        """
+        values = np.zeros((1, 12, 12), dtype=np.int32)
+        values[0, 4:8, 4:8] = 1  # Blended values must not be cut back to integers.
+        data = create_voxeldata(
+            values, dims=("k", "j", "i"), voxel_to_world=np.eye(4)
+        ).vd.rotate(20, "z")
+
+        plotter = plot_composite(data, data.astype(np.float64), slice_mode="z")
+
+        rgb = np.asarray(_axes(plotter)[0, 0].collections[0].get_array())
+        assert rgb[..., 0].max() == 1
+        assert ((rgb > 0.1) & (rgb < 0.9)).any()  # Edges are blended, not nearest.
+        npt.assert_allclose(rgb[..., 0], rgb[..., 1], atol=1e-12)
+
+    @pytest.mark.parametrize("normalize_strategy", ["per_volume", "shared"])
+    def test_pose_fill_value_is_normalized(self, matplotlib_pyplot, normalize_strategy):
+        """`resample_fill_value` is in data units, so filling with the minimum is black."""
+        values = np.linspace(10, 11, 144).reshape(1, 1, 12, 12)
+        data = create_voxeldata(
+            values,
+            dims=("pose", "k", "j", "i"),
+            pose=[0],
+            voxel_to_world=np.eye(4)[None],
+        ).vd.rotate(20, "z")
+
+        plotter = plot_composite(
+            data,
+            data,
+            resample=False,
+            slice_mode="pose",
+            normalize_strategy=normalize_strategy,
+            resample_fill_value=10,
+        )
+
+        rgb = np.asarray(_axes(plotter)[0, 0].collections[0].get_array())
+        npt.assert_array_equal(rgb[0, 0], 0)  # Corner outside the field of view.
+        assert 0.9 < rgb.max() <= 1
+
 
 class TestAddCompositeValidation:
     """Validation guards on add_composite inputs."""
